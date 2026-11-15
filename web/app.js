@@ -1,0 +1,595 @@
+// Wisp web client — vanilla ES module, no build step.
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+async function api(method, url, body) {
+  const r = await fetch(url, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || `${r.status} ${r.statusText}`);
+  return data;
+}
+const GET = (u) => api("GET", u);
+const POST = (u, b = {}) => api("POST", u, b);
+
+const S = { state: null, profile: null, approvals: {}, view: "chat", threadId: null, drawerTab: "activity", scopeLabels: {} };
+const SCOPE_LABELS = { once: "Allow once", run: "Allow for this conversation turn", task: "Allow for this task", hour: "Allow for 1 hour", always: "Always allow" };
+const CONNECTOR_LABEL = { mail: "Mail", calendar: "Calendar", shop: "Shopping", web: "Web browsing" };
+const CLASS_LABEL = { read: "read", write: "write", egress: "network", purchase: "purchase" };
+
+function toast(text) {
+  const t = $("#toast");
+  t.textContent = text; t.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), 2600);
+}
+function ago(ts) {
+  const s = Date.now() / 1000 - ts;
+  if (s < 60) return "now";
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / 86400)}d`;
+}
+function until(ts) {
+  const s = ts - Date.now() / 1000;
+  if (s <= 60) return "any moment";
+  if (s < 3600) return `in ${Math.round(s / 60)} min`;
+  if (s < 86400) return `in ${Math.round(s / 3600)} h`;
+  return `in ${Math.round(s / 86400)} days`;
+}
+function every(min) {
+  if (min % 10080 === 0) return min === 10080 ? "every week" : `every ${min / 10080} weeks`;
+  if (min % 1440 === 0) return min === 1440 ? "every day" : `every ${min / 1440} days`;
+  if (min % 60 === 0) return min === 60 ? "every hour" : `every ${min / 60} hours`;
+  return `every ${min} min`;
+}
+
+// ------------------------------------------------------------------ identity / shell
+function applyProfile(p) {
+  S.profile = p;
+  document.documentElement.style.setProperty("--agent", p.color || "#5b4bff");
+  $("#orb-face").textContent = p.avatar;
+  $("#me-name").textContent = p.name;
+  document.title = p.name;
+}
+function setStatus(text, busy) {
+  $("#me-status").textContent = text === "Idle" ? idleLine() : text;
+  $("#orb").classList.toggle("busy", !!busy);
+}
+function idleLine() {
+  const n = S.state?.next_task;
+  return n ? `Next: ${n.title}, ${until(n.next_run)}` : "Ready when you are";
+}
+async function refreshState() {
+  S.state = await GET("/api/state");
+  applyProfile(S.state.profile);
+  setStatus(S.state.status, S.state.busy);
+  for (const a of S.state.pending_approvals) S.approvals[a.id] = a;
+  renderThreads();
+  renderBanner();
+  const c = S.state.counts.ideas;
+  $("#ideas-count").hidden = !c; $("#ideas-count").textContent = c;
+  $("#brain-note").textContent = S.state.brain === "demo"
+    ? "Running the offline demo brain. Set WISP_BRAIN=openai to use a real model."
+    : "Connected to a language model.";
+}
+function renderThreads() {
+  const ul = $("#thread-list");
+  ul.innerHTML = S.state.threads.map((t) => `<li><a href="#/chat/${t.id}" class="${S.view === "chat" && S.threadId === t.id ? "on" : ""}">
+    <span class="dot ${S.state.running.includes(t.id) ? "run" : ""}"></span><span class="t">${t.kind === "main" ? "Main conversation" : esc(t.title)}</span></a></li>`).join("");
+}
+function renderBanner() {
+  const n = Object.values(S.approvals).filter((a) => a.status === "pending").length;
+  const b = $("#approval-banner");
+  b.hidden = n === 0;
+  b.textContent = `${n} action${n === 1 ? "" : "s"} waiting for your approval`;
+}
+$("#approval-banner").onclick = () => openDrawer("approvals");
+
+// ------------------------------------------------------------------ router
+const views = { chat: viewChat, goals: viewGoals, ideas: viewIdeas, library: viewLibrary, connections: viewConnections, settings: viewSettings };
+async function route() {
+  const [, name = "chat", arg] = location.hash.replace(/^#/, "").split("/");
+  S.view = views[name] ? name : "chat";
+  if (S.profile?.onboarded && !$("#modal").hidden) closeModal();
+  $$("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.view === S.view));
+  if (S.view === "chat") S.threadId = Number(arg) || S.state.threads.find((t) => t.kind === "main").id;
+  renderThreads();
+  await views[S.view]();
+}
+window.addEventListener("hashchange", route);
+
+// ------------------------------------------------------------------ chat
+const SUGGESTIONS = ["Triage my inbox", "What's on my calendar this week?", "Help me run a 10k by spring", "Make me a spending tracker", "Remind me every 2 hours to drink water", "Buy a dotted notebook"];
+
+async function viewChat() {
+  const t = S.state.threads.find((x) => x.id === S.threadId) || S.state.threads[0];
+  S.threadId = t.id;
+  $("#view").innerHTML = `<section class="chat">
+    <header class="chat-head">
+      <h2>${t.kind === "main" ? `You and ${esc(S.profile.name)}` : esc(t.title)}</h2>
+      <div class="row">${t.kind === "side" ? `<button class="link" id="archive">Archive</button>` : ""}
+      <input id="search" type="search" placeholder="Search all chats" aria-label="Search all chats"></div>
+    </header>
+    <div class="stream" id="stream" aria-live="polite"></div>
+    <div>
+      <div class="working" id="working"></div>
+      <form class="composer" id="composer">
+        <textarea id="input" rows="1" placeholder="Message ${esc(S.profile.name)} — you can keep typing while it works" aria-label="Message"></textarea>
+        <button type="button" class="ghost" id="stop" hidden>Stop</button>
+        <button class="primary" id="send">Send</button>
+      </form>
+    </div></section>`;
+  const msgs = await GET(`/api/threads/${t.id}/messages`);
+  const stream = $("#stream");
+  stream.innerHTML = "";
+  if (!msgs.length) stream.innerHTML = emptyChat();
+  msgs.forEach((m) => appendMessage(m, false));
+  stream.scrollTop = stream.scrollHeight;
+  updateRunning();
+  const input = $("#input");
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#composer").requestSubmit(); } });
+  input.addEventListener("input", () => { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 180) + "px"; });
+  $("#composer").onsubmit = async (e) => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = ""; input.style.height = "";
+    await sendText(text);
+  };
+  $("#stop").onclick = () => POST(`/api/threads/${S.threadId}/stop`);
+  if ($("#archive")) $("#archive").onclick = async () => { await api("PATCH", `/api/threads/${t.id}`, { archived: 1 }); await refreshState(); location.hash = "#/chat"; };
+  let st;
+  $("#search").addEventListener("input", (e) => { clearTimeout(st); st = setTimeout(() => runSearch(e.target.value), 250); });
+  stream.addEventListener("click", onStreamClick);
+  input.focus();
+}
+function emptyChat() {
+  return `<div class="empty" data-empty><h3>Give ${esc(S.profile.name)} something to do</h3>
+    <p class="muted">A goal, a chore, something to keep an eye on. It keeps working after you close the tab and asks before anything hard to undo.</p>
+    <div class="chips">${SUGGESTIONS.map((s) => `<button data-suggest="${esc(s)}">${esc(s)}</button>`).join("")}</div></div>`;
+}
+async function sendText(text) {
+  try { await POST(`/api/threads/${S.threadId}/messages`, { text }); } catch (e) { toast(e.message); }
+}
+async function runSearch(q) {
+  if (!q.trim()) return viewChat();
+  const hits = await GET(`/api/search?q=${encodeURIComponent(q)}`);
+  $("#stream").innerHTML = hits.length ? hits.map((h) => `<a class="item" href="#/chat/${h.thread_id}" style="text-decoration:none;color:inherit">
+    <span><span class="faint">${esc(h.thread_title === "Main" ? "Main conversation" : h.thread_title)}, ${ago(h.created)} ago</span><br>${esc(h.content.slice(0, 160))}</span></a>`).join("")
+    : `<div class="empty">No messages match “${esc(q)}”.</div>`;
+}
+let lastRole = null;
+function appendMessage(m, scroll = true) {
+  const stream = $("#stream");
+  if (!stream) return;
+  stream.querySelector("[data-empty]")?.remove();
+  const role = m.kind === "notice" ? "notice" : m.role;
+  const prev = stream.lastElementChild;
+  const prevRole = prev?.dataset.role;
+  if (role !== prevRole && role !== "notice") {
+    const who = document.createElement("div");
+    who.className = "who" + (role === "user" ? " right" : "");
+    who.textContent = role === "user" ? "You" : S.profile.name;
+    who.dataset.role = role;
+    stream.appendChild(who);
+  }
+  const el = document.createElement("div");
+  el.dataset.role = role;
+  el.dataset.mid = m.id;
+  el.innerHTML = renderMessage(m);
+  el.className = el.firstElementChild?.classList.contains("ticket") ? "" : `msg-wrap ${role}`;
+  stream.appendChild(el);
+  if (scroll) stream.scrollTop = stream.scrollHeight;
+}
+function renderMessage(m) {
+  if (m.kind === "approval") return ticketHTML(S.approvals[m.meta.approval_id] || { id: m.meta.approval_id, purpose: m.content, status: "pending", options: ["once"] }, m.meta.background);
+  if (m.kind === "artifact") return `<button class="art-card" data-artifact="${m.meta.artifact_id}"><span class="glyph">◧</span><span><b>${esc(m.content)}</b><br><span class="faint">Open artifact</span></span></button>`;
+  if (m.kind === "options") return `<div class="options"><span>${esc(m.content)}</span><div class="row">${(m.meta.options || []).map((o) => `<button data-option="${esc(o)}">${esc(o)}</button>`).join("")}</div></div>`;
+  if (m.kind === "proactive") return `<div class="msg proactive"><span class="via">From your background task “${esc(m.meta.task_title || "")}”</span>${esc(m.content)}</div>`;
+  if (m.kind === "notice") return `<div class="msg notice">${esc(m.content)}</div>`;
+  return `<div class="msg ${m.role}">${esc(m.content)}</div><div class="msg-actions"><button class="link" data-del="${m.id}">Delete</button></div>`;
+}
+function ticketHTML(a, background) {
+  const decided = a.status !== "pending";
+  const scopes = (a.options || ["once"]).map((s) => `<option value="${s}">${SCOPE_LABELS[s] || s}</option>`).join("");
+  const cls = CONNECTOR_LABEL[a.connector] ? `${CONNECTOR_LABEL[a.connector]}, ${CLASS_LABEL[a.action_class] || a.action_class} access` : "";
+  return `<div class="ticket ${decided ? "decided " + a.status : ""}" data-ticket="${a.id}">
+    <div class="row" style="justify-content:space-between"><span class="faint">${background ? "A background task needs your OK" : "Needs your OK"}</span><span class="badge ${a.status}">${a.status}</span></div>
+    <div class="what">${esc(a.purpose)}</div>
+    ${a.reason ? `<div class="why">Why I'm asking: ${esc(a.reason)}</div>` : ""}
+    ${cls ? `<div class="meta">${esc(cls)}${a.target && a.connector !== "web" ? `, to ${esc(a.target)}` : ""}</div>` : ""}
+    ${decided ? (a.grant_scope ? `<div class="meta">${esc(SCOPE_LABELS[a.grant_scope])}</div>` : "") : `<div class="row">
+      <select aria-label="How long to allow" data-scope>${scopes}</select>
+      <button class="ok" data-decide="allow">Allow</button><button class="danger" data-decide="deny">Deny</button></div>`}
+  </div>`;
+}
+async function onStreamClick(e) {
+  const t = e.target.closest("button");
+  if (!t) return;
+  if (t.dataset.suggest) return sendText(t.dataset.suggest);
+  if (t.dataset.option) { t.closest(".options").querySelectorAll("button").forEach((b) => (b.disabled = true)); return sendText(t.dataset.option); }
+  if (t.dataset.artifact) return openArtifact(Number(t.dataset.artifact));
+  if (t.dataset.del) { await api("DELETE", `/api/messages/${t.dataset.del}`); return; }
+  if (t.dataset.decide) return decideFromTicket(t);
+}
+async function decideFromTicket(btn) {
+  const tk = btn.closest("[data-ticket]");
+  const scope = tk.querySelector("[data-scope]")?.value || "once";
+  try {
+    await POST(`/api/approvals/${tk.dataset.ticket}`, { decision: btn.dataset.decide, scope });
+  } catch (e) { toast(e.message); }
+}
+function updateTickets(a) {
+  S.approvals[a.id] = a;
+  $$(`[data-ticket="${a.id}"]`).forEach((el) => {
+    const bg = el.querySelector(".faint")?.textContent.startsWith("A background");
+    el.outerHTML = ticketHTML(a, bg);
+  });
+  renderBanner();
+  if (!$("#drawer").hidden && S.drawerTab === "approvals") renderDrawer();
+}
+function updateRunning() {
+  const running = S.state.running.includes(S.threadId);
+  if ($("#stop")) $("#stop").hidden = !running;
+  if ($("#working")) $("#working").textContent = running ? `${S.profile.name}: ${$("#me-status").textContent}…` : "";
+}
+
+async function openArtifact(id) {
+  const a = await GET(`/api/artifacts/${id}`);
+  modal(`<div class="row" style="justify-content:space-between"><h2>${esc(a.title)}</h2>
+    <div class="row"><a class="link" href="/a/${id}" target="_blank" rel="noopener">Open in new tab</a><button class="icon" data-close aria-label="Close">✕</button></div></div>
+    <iframe src="/a/${id}" sandbox="allow-scripts allow-forms" title="${esc(a.title)}"></iframe>`, "wide");
+}
+function modal(html, cls = "") {
+  const m = $("#modal"), c = $("#modal-card");
+  c.className = "modal-card " + cls;
+  c.innerHTML = html;
+  m.hidden = false;
+  c.querySelector("[data-close]")?.addEventListener("click", closeModal);
+}
+function closeModal() { $("#modal").hidden = true; $("#modal-card").innerHTML = ""; }
+$("#modal").addEventListener("click", (e) => { if (e.target.id === "modal" && S.profile?.onboarded) closeModal(); });
+
+// ------------------------------------------------------------------ goals
+async function viewGoals() {
+  const goals = await GET("/api/goals");
+  const active = goals.filter((g) => g.status === "active"), done = goals.filter((g) => g.status === "done");
+  const cats = [...new Set(active.map((g) => g.category))];
+  $("#view").innerHTML = `<div class="page">
+    <div class="page-head"><div><h1>Goals</h1><p>What ${esc(S.profile.name)} is tracking for you, and the plan to get there. Tick steps off here or talk them through in chat.</p></div></div>
+    <form class="add-goal" id="add-goal"><input id="goal-title" placeholder="Add a goal, e.g. Read 12 books this year" aria-label="New goal"><button class="primary">Add goal</button></form>
+    <p class="faint">Tip: describe a goal in chat and ${esc(S.profile.name)} will draft the plan and a weekly check-in.</p>
+    ${active.length ? cats.map((c) => `<h2 class="cat">${esc(c)}</h2>${active.filter((g) => g.category === c).map(goalHTML).join("")}`).join("")
+      : `<div class="empty">No goals yet. Try “Help me save $2,000 by summer” in chat, or add one above.</div>`}
+    ${done.length ? `<details class="section"><summary>Completed (${done.length})</summary>${done.map(goalHTML).join("")}</details>` : ""}
+  </div>`;
+  $("#add-goal").onsubmit = async (e) => {
+    e.preventDefault();
+    const title = $("#goal-title").value.trim();
+    if (!title) return;
+    await POST("/api/goals", { title });
+    viewGoals();
+  };
+  $("#view").onclick = onGoalClick;
+  $("#view").onchange = async (e) => {
+    if (e.target.dataset.step) { await api("PATCH", `/api/goals/${e.target.dataset.step}`, { status: e.target.checked ? "done" : "active" }); viewGoals(); }
+  };
+  $("#view").onsubmit = async (e) => {
+    if (!e.target.dataset.addstep) return;
+    e.preventDefault();
+    const input = e.target.querySelector("input");
+    if (input.value.trim()) await POST("/api/goals", { title: input.value.trim(), parent_id: Number(e.target.dataset.addstep) });
+    viewGoals();
+  };
+}
+function goalHTML(g) {
+  const pct = Math.round(g.progress * 100);
+  return `<article class="goal ${g.status}" data-goal="${g.id}">
+    <div class="goal-top"><h3>${esc(g.title)}</h3>
+      <button class="link" data-act="discuss">Discuss</button>
+      <button class="link" data-act="rename">Rename</button>
+      <button class="link" data-act="${g.status === "done" ? "reactivate" : "complete"}">${g.status === "done" ? "Reactivate" : "Mark done"}</button>
+      <button class="link" data-act="delete" style="color:var(--deny)">Delete</button></div>
+    ${g.children.length ? `<div class="progress" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Progress"><div style="width:${pct}%"></div></div>` : ""}
+    <ul class="steps">${g.children.map((s) => `<li class="${s.status}"><input type="checkbox" data-step="${s.id}" ${s.status === "done" ? "checked" : ""} aria-label="${esc(s.title)}"><span>${esc(s.title)}</span></li>`).join("")}</ul>
+    <form data-addstep="${g.id}" class="row" style="margin-top:6px"><input placeholder="Add a step" aria-label="Add a step" style="max-width:320px"></form>
+    ${g.tasks.length ? `<div class="tracking">Tracking: ${g.tasks.map((t) => `${esc(t.title)} (${every(t.interval_minutes)})`).join("; ")}</div>` : ""}
+  </article>`;
+}
+async function onGoalClick(e) {
+  const b = e.target.closest("button[data-act]");
+  if (!b) return;
+  const id = b.closest("[data-goal]").dataset.goal;
+  const act = b.dataset.act;
+  if (act === "discuss") { const t = await POST(`/api/goals/${id}/discuss`); await refreshState(); location.hash = `#/chat/${t.id}`; return; }
+  if (act === "rename") { const title = prompt("Rename goal", b.closest(".goal").querySelector("h3").textContent); if (title) await api("PATCH", `/api/goals/${id}`, { title }); }
+  if (act === "complete") await api("PATCH", `/api/goals/${id}`, { status: "done" });
+  if (act === "reactivate") await api("PATCH", `/api/goals/${id}`, { status: "active" });
+  if (act === "delete" && confirm("Delete this goal and its steps?")) await api("DELETE", `/api/goals/${id}`);
+  viewGoals();
+}
+
+// ------------------------------------------------------------------ ideas
+async function viewIdeas() {
+  const ideas = await GET("/api/ideas");
+  $("#view").innerHTML = `<div class="page">
+    <div class="page-head"><div><h1>Ideas</h1><p>Suggestions built from your goals, inbox and calendar. Start one and ${esc(S.profile.name)} picks it up in chat.</p></div>
+    <button class="ghost" id="refresh">Look for new ideas</button></div>
+    ${ideas.length ? `<div class="ideas">${ideas.map((i) => `<article class="idea" data-idea="${i.id}"><h3>${esc(i.title)}</h3><p>${esc(i.body)}</p>
+      <div class="row"><button class="primary" data-act="start">Start</button><button class="link" data-act="dismiss">Not for me</button></div></article>`).join("")}</div>`
+      : `<div class="empty">No new ideas right now. Add a goal and new ones will show up here.</div>`}</div>`;
+  $("#refresh").onclick = async () => { const r = await POST("/api/ideas/refresh"); toast(r.added ? `${r.added} new idea${r.added > 1 ? "s" : ""}` : "Nothing new yet"); viewIdeas(); refreshState(); };
+  $("#view").onclick = async (e) => {
+    const b = e.target.closest("button[data-act]");
+    if (!b) return;
+    const id = b.closest("[data-idea]").dataset.idea;
+    if (b.dataset.act === "start") { await POST(`/api/ideas/${id}/start`); await refreshState(); location.hash = "#/chat"; }
+    else { await POST(`/api/ideas/${id}/dismiss`, { feedback: "not for me" }); viewIdeas(); refreshState(); }
+  };
+}
+
+// ------------------------------------------------------------------ library
+async function viewLibrary() {
+  const [arts, files] = await Promise.all([GET("/api/artifacts"), GET("/api/files")]);
+  $("#view").innerHTML = `<div class="page">
+    <div class="page-head"><div><h1>Library</h1><p>Everything ${esc(S.profile.name)} has made for you. Artifacts are live mini-apps; files live in its workspace.</p></div></div>
+    <section class="section"><h2>Artifacts</h2>
+    ${arts.length ? `<div class="list">${arts.map((a) => `<div class="item"><span><span class="t">${esc(a.title)}</span><br><span class="faint">Updated ${ago(a.updated)} ago</span></span>
+      <span class="row"><button class="ghost" data-open="${a.id}">Open</button><button class="link" data-delart="${a.id}" style="color:var(--deny)">Delete</button></span></div>`).join("")}</div>`
+      : `<div class="empty">No artifacts yet. Ask for a tracker, a planner or a checklist.</div>`}</section>
+    <section class="section"><h2>Files</h2>
+    ${files.length ? `<div class="list">${files.map((f) => `<div class="item"><span class="t">${esc(f.path)}</span><a class="link" href="/api/files/${encodeURI(f.path)}" target="_blank" rel="noopener">Download</a></div>`).join("")}</div>`
+      : `<div class="empty">The workspace is empty.</div>`}</section></div>`;
+  $("#view").onclick = async (e) => {
+    const b = e.target.closest("button");
+    if (b?.dataset.open) openArtifact(Number(b.dataset.open));
+    if (b?.dataset.delart && confirm("Delete this artifact?")) { await api("DELETE", `/api/artifacts/${b.dataset.delart}`); viewLibrary(); }
+  };
+}
+
+// ------------------------------------------------------------------ connections
+const CONN_INFO = {
+  mail: "Read your inbox and send email for you. Sending asks first by default; one-time codes and reset links are hidden from the agent.",
+  calendar: "See your schedule and add events. Adding events asks first by default.",
+  shop: "Search connected stores and check out with a single-use card. Every purchase asks first.",
+  web: "Browse the web. Always on; every request passes Sentinel's network rules.",
+};
+async function viewConnections() {
+  const conns = await GET("/api/connections");
+  $("#view").innerHTML = `<div class="page">
+    <div class="page-head"><div><h1>Connections</h1><p>Choose which services ${esc(S.profile.name)} can reach. You decide what it may read and what it may change in Settings.</p></div></div>
+    <div class="list">${conns.map((c) => `<div class="item"><span><span class="t">${esc(c.label)}</span><br><span class="faint">${esc(CONN_INFO[c.id])}</span></span>
+      <button class="switch" role="switch" aria-label="${esc(c.label)}" aria-checked="${c.connected}" data-conn="${c.id}" ${c.always_on ? "disabled" : ""}></button></div>`).join("")}</div>
+    <p class="faint" style="margin-top:16px">These are local demo services seeded with sample data, so nothing leaves your machine except web browsing.</p></div>`;
+  $("#view").onclick = async (e) => {
+    const b = e.target.closest("[data-conn]");
+    if (!b || b.disabled) return;
+    await POST(`/api/connections/${b.dataset.conn}`, { connected: b.getAttribute("aria-checked") !== "true" });
+    viewConnections();
+  };
+}
+
+// ------------------------------------------------------------------ settings
+const COLORS = ["#5b4bff", "#e0457b", "#0f9d8a", "#f07b16", "#2f7de1", "#8a4fd8", "#3f8f2f"];
+async function viewSettings() {
+  const [perm, secrets] = await Promise.all([GET("/api/permissions"), GET("/api/secrets")]);
+  const p = S.profile;
+  const sel = (c, cls, mode) => `<select data-perm="${c}" data-cls="${cls}" aria-label="${CONNECTOR_LABEL[c]} ${cls}">
+      ${["allow", "ask", "deny"].filter((m) => !(cls === "purchase" && m === "allow")).map((m) => `<option ${m === mode ? "selected" : ""} value="${m}">${{ allow: "Allow", ask: "Ask me", deny: "Never" }[m]}</option>`).join("")}</select>`;
+  $("#view").innerHTML = `<div class="page">
+    <div class="page-head"><div><h1>Settings</h1></div></div>
+    <section class="section"><h2>Your agent</h2><p>How ${esc(p.name)} looks, sounds and how often it speaks up on its own.</p>
+      <form class="form-grid" id="profile-form">
+        <label for="pf-name">Name</label><input id="pf-name" value="${esc(p.name)}">
+        <label for="pf-avatar">Avatar</label><input id="pf-avatar" value="${esc(p.avatar)}" maxlength="4" style="max-width:90px">
+        <span>Colour</span><div class="swatches" id="pf-colors">${COLORS.map((c) => `<button type="button" style="background:${c}" data-color="${c}" class="${c === p.color ? "on" : ""}" aria-label="Colour ${c}"></button>`).join("")}</div>
+        <label for="pf-vibe">Style</label><textarea id="pf-vibe" rows="2">${esc(p.vibe)}</textarea>
+        <span>Speaks up</span><div class="seg" id="pf-pro">${["off", "low", "normal", "high"].map((x) => `<button type="button" data-pro="${x}" class="${x === p.proactivity ? "on" : ""}">${{ off: "Never", low: "Only urgent", normal: "When useful", high: "Often" }[x]}</button>`).join("")}</div>
+        <span></span><div><button class="primary">Save</button></div>
+      </form></section>
+    <section class="section"><h2>Permissions</h2><p>Sentinel enforces these for every action. Reads are allowed by default; anything that changes things or spends money asks you first.</p>
+      <table class="perm"><thead><tr><th>Connection</th><th>Read</th><th>Change / send</th><th>Spend money</th><th>Network</th></tr></thead><tbody>
+      ${perm.connectors.map((c) => `<tr><td>${esc(c.label)}${c.connected ? "" : ` <span class="faint">(off)</span>`}</td>
+        ${["read", "write", "purchase", "egress"].map((cls) => `<td>${c.classes[cls] ? sel(c.connector, cls, c.classes[cls]) : `<span class="faint">n/a</span>`}</td>`).join("")}</tr>`).join("")}
+      </tbody></table>
+      <h3 style="margin:20px 0 8px">Standing permissions</h3>
+      ${perm.grants.length ? `<div class="list">${perm.grants.map((g) => `<div class="item"><span>${esc(CONNECTOR_LABEL[g.connector] || g.connector)} ${esc(g.method)}${g.target !== "*" ? ` to ${esc(g.target)}` : ""}<br>
+        <span class="faint">${esc(SCOPE_LABELS[g.scope])}${g.expires ? `, until ${new Date(g.expires * 1000).toLocaleTimeString()}` : ""}</span></span><button class="danger" data-revoke="${g.id}">Revoke</button></div>`).join("")}</div>`
+        : `<p class="faint">None. When you approve something with a longer scope it shows up here.</p>`}</section>
+    <section class="section"><h2>Secure storage</h2><p>API keys and passwords for ${esc(p.name)} to use. It only ever sees a stand-in token; the real value is swapped in at the network boundary, and only for the site you name.</p>
+      <form class="form-grid" id="secret-form">
+        <label for="sc-name">Name</label><input id="sc-name" placeholder="e.g. weather-api">
+        <label for="sc-value">Secret</label><input id="sc-value" type="password" autocomplete="off">
+        <label for="sc-host">Only for site</label><input id="sc-host" placeholder="api.example.com (recommended)">
+        <span></span><div><button class="primary">Store securely</button></div></form>
+      <div class="list" style="margin-top:10px">${secrets.map((s) => `<div class="item"><span><span class="t">${esc(s.name)}</span><br><span class="faint">${s.host ? `Only sent to ${esc(s.host)}` : "Any site"}; agent sees ${esc(s.surrogate)}</span></span><button class="danger" data-delsecret="${esc(s.name)}">Delete</button></div>`).join("")}</div></section>
+    <section class="section"><h2>Try it out</h2><p>Simulate the world changing so you can watch background tasks react.</p>
+      <div class="row"><button class="ghost" id="sim-mail">Deliver a new email</button><button class="ghost" id="theme">Switch light or dark</button></div></section>
+  </div>`;
+  let color = p.color, pro = p.proactivity;
+  $("#pf-colors").onclick = (e) => { const b = e.target.closest("[data-color]"); if (!b) return; color = b.dataset.color; $$("#pf-colors button").forEach((x) => x.classList.toggle("on", x === b)); };
+  $("#pf-pro").onclick = (e) => { const b = e.target.closest("[data-pro]"); if (!b) return; pro = b.dataset.pro; $$("#pf-pro button").forEach((x) => x.classList.toggle("on", x === b)); };
+  $("#profile-form").onsubmit = async (e) => {
+    e.preventDefault();
+    applyProfile(await api("PUT", "/api/profile", { name: $("#pf-name").value.trim() || p.name, avatar: $("#pf-avatar").value || p.avatar, color, vibe: $("#pf-vibe").value, proactivity: pro }));
+    toast("Saved");
+  };
+  $("#secret-form").onsubmit = async (e) => {
+    e.preventDefault();
+    try { await POST("/api/secrets", { name: $("#sc-name").value, value: $("#sc-value").value, host: $("#sc-host").value }); toast("Stored securely"); viewSettings(); }
+    catch (err) { toast(err.message); }
+  };
+  $("#view").onchange = async (e) => {
+    const s = e.target.closest("[data-perm]");
+    if (s) { try { await api("PUT", "/api/permissions", { connector: s.dataset.perm, action_class: s.dataset.cls, mode: s.value }); toast("Permission updated"); } catch (err) { toast(err.message); viewSettings(); } }
+  };
+  $("#view").onclick = async (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.revoke) { await api("DELETE", `/api/grants/${b.dataset.revoke}`); viewSettings(); }
+    if (b.dataset.delsecret) { await api("DELETE", `/api/secrets/${encodeURIComponent(b.dataset.delsecret)}`); viewSettings(); }
+    if (b.id === "sim-mail") { await POST("/api/dev/incoming-mail", {}); toast("A new email arrived in the demo inbox"); }
+    if (b.id === "theme") {
+      const dark = document.documentElement.dataset.theme === "dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
+      document.documentElement.dataset.theme = dark ? "light" : "dark";
+      try { localStorage.setItem("wisp-theme", document.documentElement.dataset.theme); } catch {}
+    }
+  };
+}
+
+// ------------------------------------------------------------------ status drawer
+function openDrawer(tab) {
+  S.drawerTab = tab || S.drawerTab;
+  $("#drawer").hidden = false;
+  $("#drawer-title").textContent = `What ${S.profile.name} is up to`;
+  renderDrawer();
+}
+$("#me").onclick = () => ($("#drawer").hidden ? openDrawer() : ($("#drawer").hidden = true));
+$("#drawer-close").onclick = () => ($("#drawer").hidden = true);
+$("#drawer-tabs").onclick = (e) => { const b = e.target.closest("[data-tab]"); if (b) { S.drawerTab = b.dataset.tab; renderDrawer(); } };
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") { if (!$("#modal").hidden && S.profile?.onboarded) closeModal(); else $("#drawer").hidden = true; } });
+
+async function renderDrawer() {
+  $$("#drawer-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === S.drawerTab));
+  const body = $("#drawer-body");
+  if (S.drawerTab === "activity") {
+    const acts = await GET("/api/activity?limit=120");
+    body.innerHTML = acts.length ? acts.map((a) => `<div class="act k-${a.kind}"><time>${ago(a.ts)} ago</time><span>${esc(a.summary)}</span></div>`).join("")
+      : `<div class="empty">Nothing yet. Everything ${esc(S.profile.name)} does will be logged here.</div>`;
+  } else if (S.drawerTab === "upcoming") {
+    const tasks = await GET("/api/tasks");
+    body.innerHTML = tasks.length ? tasks.map((t) => `<div class="task" data-task="${t.id}">
+      <div class="row" style="justify-content:space-between"><b>${esc(t.title)}</b><span class="faint">${every(t.interval_minutes)}</span></div>
+      <div class="faint">${t.enabled ? `Next run ${until(t.next_run)}` : "Paused"}</div>
+      <div class="row" style="margin-top:6px"><button class="ghost" data-t="run">Run now</button><button class="link" data-t="toggle">${t.enabled ? "Pause" : "Resume"}</button><button class="link" data-t="delete" style="color:var(--deny)">Delete</button></div>
+      ${t.runs.length ? `<details class="runs"><summary>Recent runs</summary>${t.runs.map((r) => `<p>${ago(r.started)} ago${r.surfaced ? ", told you" : ", kept quiet"}: ${esc(r.summary.slice(0, 200))}</p>`).join("")}</details>` : ""}
+    </div>`).join("") : `<div class="empty">No background tasks. Ask something like “Monitor my inbox every hour”.</div>`;
+    body.onclick = async (e) => {
+      const b = e.target.closest("[data-t]");
+      if (!b) return;
+      const id = b.closest("[data-task]").dataset.task;
+      if (b.dataset.t === "run") { b.disabled = true; b.textContent = "Running…"; try { await POST(`/api/tasks/${id}/run`); } catch (err) { toast(err.message); } }
+      if (b.dataset.t === "toggle") { const t = tasks.find((x) => x.id == id); await api("PATCH", `/api/tasks/${id}`, { enabled: t.enabled ? 0 : 1 }); }
+      if (b.dataset.t === "delete" && confirm("Delete this background task?")) await api("DELETE", `/api/tasks/${id}`);
+      renderDrawer(); refreshState();
+    };
+  } else if (S.drawerTab === "approvals") {
+    const all = await GET("/api/approvals");
+    all.forEach((a) => (S.approvals[a.id] = a));
+    const pending = all.filter((a) => a.status === "pending"), past = all.filter((a) => a.status !== "pending");
+    body.innerHTML = `<h3 style="margin-bottom:8px">Waiting for you</h3>${pending.length ? pending.map((a) => ticketHTML(a, !a.thread_id || a.task_id)).join("<div class=gap></div>") : `<p class="faint">Nothing waiting.</p>`}
+      <h3 style="margin:22px 0 8px">History</h3>${past.length ? past.map((a) => `<div class="act"><time>${ago(a.created)} ago</time><span>${esc(a.purpose)} <span class="badge ${a.status}">${a.status}</span></span></div>`).join("") : `<p class="faint">No decisions yet.</p>`}`;
+    body.onclick = (e) => { const b = e.target.closest("[data-decide]"); if (b) decideFromTicket(b); };
+  } else {
+    const files = await GET("/api/memory");
+    const current = S.memFile || "user.md";
+    const f = await GET(`/api/memory/${current}`);
+    body.innerHTML = `<p class="faint">These files are ${esc(S.profile.name)}'s memory and personality. Edit them directly; changes apply to the next thing it does.</p>
+      <div class="chips">${files.map((x) => `<button data-mem="${x.name}" class="${x.name === current ? "on" : ""}">${esc(x.name)}</button>`).join("")}</div>
+      <div class="mem"><textarea id="mem-text" aria-label="Memory file ${esc(current)}">${esc(f.content)}</textarea></div>
+      <div class="row" style="margin-top:8px"><button class="primary" id="mem-save">Save ${esc(current)}</button></div>`;
+    body.onclick = async (e) => {
+      const b = e.target.closest("button");
+      if (b?.dataset.mem) { S.memFile = b.dataset.mem; renderDrawer(); }
+      if (b?.id === "mem-save") { await api("PUT", `/api/memory/${current}`, { content: $("#mem-text").value }); toast("Memory saved"); }
+    };
+  }
+}
+
+// ------------------------------------------------------------------ onboarding
+const LOOKS = [["🌀", "#5b4bff"], ["🦊", "#f07b16"], ["🌿", "#0f9d8a"], ["🐙", "#e0457b"], ["🪐", "#2f7de1"], ["🦉", "#8a4fd8"], ["🍀", "#3f8f2f"]];
+const NAMES = ["Wisp", "Juniper", "Pip", "Nova", "Sable", "Fig"];
+const VIBES = ["Warm and encouraging", "Straight to the point", "Playful, with a bit of wit", "Calm and thoughtful"];
+function onboarding() {
+  const st = { step: 0, name: NAMES[Math.floor(Math.random() * NAMES.length)], look: 0, vibe: VIBES[0], connectors: ["mail", "calendar", "shop"], tasks: ["inbox"] };
+  const draw = () => {
+    const [face, color] = LOOKS[st.look];
+    document.documentElement.style.setProperty("--agent", color);
+    const steps = [
+      `<h1>Meet your agent</h1><p class="muted">Give it a name, a look and a way of talking. You can change all of this later.</p>
+       <div class="avatar-pick"><span class="orb"><span>${face}</span></span><div><button class="ghost" data-a="shuffle">Try another look</button></div></div>
+       <label for="ob-name">Name</label><input id="ob-name" value="${esc(st.name)}" maxlength="40">
+       <p style="margin:16px 0 4px">How should it talk to you?</p>
+       <div class="chips">${VIBES.map((v) => `<button data-vibe="${esc(v)}" class="${v === st.vibe ? "on" : ""}">${esc(v)}</button>`).join("")}</div>
+       <input id="ob-vibe" value="${esc(st.vibe)}" aria-label="Describe its style">`,
+      `<h1>Connect your stuff</h1><p class="muted">${esc(st.name)} can only reach what you connect. Reading is fine by default; sending, booking and buying always ask you first.</p>
+       ${["mail", "calendar", "shop"].map((c) => `<label class="choice"><input type="checkbox" data-c="${c}" ${st.connectors.includes(c) ? "checked" : ""}><span><b>${CONNECTOR_LABEL[c]}</b><br><span class="faint">${CONN_INFO[c]}</span></span></label>`).join("")}`,
+      `<h1>Hand over a first job</h1><p class="muted">Pick anything ${esc(st.name)} should start on in the background. It only messages you when there's something worth your attention.</p>
+       ${[["inbox", "Watch my inbox", "Check new mail every hour and flag what matters."], ["week", "Plan my week", "Summarize the week ahead every Monday."], ["stretch", "Remind me to stretch", "A nudge every two hours."]]
+        .map(([k, t, d]) => `<label class="choice"><input type="checkbox" data-t="${k}" ${st.tasks.includes(k) ? "checked" : ""}><span><b>${t}</b><br><span class="faint">${d}</span></span></label>`).join("")}`,
+    ];
+    modal(`<div class="onb"><div class="stepper">Step ${st.step + 1} of 3</div>${steps[st.step]}
+      <div class="onb-foot"><button class="link" data-a="back" ${st.step ? "" : "hidden"}>Back</button><button class="primary" data-a="next">${st.step === 2 ? `Start with ${esc(st.name)}` : "Continue"}</button></div></div>`);
+    const card = $("#modal-card");
+    card.onclick = async (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      if ($("#ob-name")) st.name = $("#ob-name").value.trim() || st.name;
+      if ($("#ob-vibe")) st.vibe = $("#ob-vibe").value.trim() || st.vibe;
+      if (b.dataset.vibe) { st.vibe = b.dataset.vibe; return draw(); }
+      if (b.dataset.a === "shuffle") { st.look = (st.look + 1) % LOOKS.length; return draw(); }
+      if (b.dataset.a === "back") { st.step--; return draw(); }
+      if (b.dataset.a === "next") {
+        if (st.step < 2) { st.step++; return draw(); }
+        b.disabled = true;
+        const prof = await POST("/api/onboarding", { name: st.name, avatar: face, color, vibe: st.vibe, connectors: st.connectors, starter_tasks: st.tasks });
+        applyProfile(prof);
+        closeModal();
+        await refreshState();
+        location.hash = "#/chat";
+        route();
+        toast(`Tap ${prof.name} any time to see its activity, plans and approvals`);
+      }
+    };
+    card.onchange = (e) => {
+      const i = e.target;
+      if (i.dataset.c) st.connectors = i.checked ? [...st.connectors, i.dataset.c] : st.connectors.filter((x) => x !== i.dataset.c);
+      if (i.dataset.t) st.tasks = i.checked ? [...st.tasks, i.dataset.t] : st.tasks.filter((x) => x !== i.dataset.t);
+    };
+  };
+  draw();
+}
+
+// ------------------------------------------------------------------ live events
+function connectEvents() {
+  const es = new EventSource("/api/events");
+  es.onmessage = async (ev) => {
+    const e = JSON.parse(ev.data);
+    switch (e.type) {
+      case "message":
+        if (S.view === "chat" && e.message.thread_id === S.threadId) appendMessage(e.message);
+        else if (e.message.role === "agent" && e.message.kind !== "notice") toast(`${S.profile.name}: ${e.message.content.slice(0, 80)}`);
+        break;
+      case "message_deleted": $(`[data-mid="${e.id}"]`)?.remove(); break;
+      case "approval": updateTickets(e.approval); break;
+      case "status":
+        setStatus(e.text, e.busy);
+        if (S.view === "chat") updateRunning();
+        break;
+      case "run":
+        await refreshState();
+        if (S.view === "chat") updateRunning();
+        break;
+      case "goals": if (S.view === "goals") viewGoals(); break;
+      case "ideas": refreshState(); if (S.view === "ideas") viewIdeas(); break;
+      case "artifact": if (S.view === "library") viewLibrary(); break;
+      case "threads": case "profile": refreshState(); break;
+      case "tasks": refreshState(); break;
+    }
+    if (!$("#drawer").hidden && ["activity", "upcoming"].includes(S.drawerTab) && ["status", "tasks", "approval", "run"].includes(e.type)) {
+      clearTimeout(connectEvents._d); connectEvents._d = setTimeout(renderDrawer, 300);
+    }
+  };
+  es.addEventListener("open", () => refreshState().catch(() => {}));
+}
+
+// ------------------------------------------------------------------ boot
+$("#new-thread").onclick = async () => { const t = await POST("/api/threads", {}); await refreshState(); location.hash = `#/chat/${t.id}`; };
+(async function boot() {
+  try { const th = localStorage.getItem("wisp-theme"); if (th) document.documentElement.dataset.theme = th; } catch {}
+  await refreshState();
+  connectEvents();
+  await route();
+  if (!S.profile.onboarded) onboarding();
+  setInterval(() => { if (S.state && !S.state.busy) setStatus("Idle", false); }, 30000);
+})();

@@ -1,0 +1,364 @@
+"""Brains decide the next step: reply text and/or tool calls, OpenAI chat-completions style.
+
+* OpenAIBrain — any OpenAI-compatible endpoint (local llama-server with Qwen, DeepSeek, OpenAI...).
+* DemoBrain   — deterministic, offline, rule-based. Lets the product be demoed and tested
+                without a model; it drives the very same tool/Sentinel pipeline.
+"""
+from __future__ import annotations
+
+import json
+import re
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Any
+
+import httpx
+
+
+@dataclass
+class ToolCall:
+    name: str
+    arguments: dict[str, Any]
+    id: str = field(default_factory=lambda: "call_" + uuid.uuid4().hex[:10])
+
+
+@dataclass
+class BrainReply:
+    content: str = ""
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    # False when this reply finished an *earlier* request and the newest message still needs an answer.
+    answered_latest: bool = True
+
+
+class Brain:
+    name = "base"
+
+    async def complete(self, messages: list[dict], tools: list[dict]) -> BrainReply:  # pragma: no cover
+        raise NotImplementedError
+
+
+# =====================================================================================
+class OpenAIBrain(Brain):
+    name = "openai"
+
+    def __init__(self, base_url: str, model: str, api_key: str = "none", timeout: float = 300,
+                 transport: httpx.AsyncBaseTransport | None = None):
+        self.transport = transport
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self.api_key = api_key
+        self.timeout = timeout
+
+    async def complete(self, messages: list[dict], tools: list[dict]) -> BrainReply:
+        payload = {"model": self.model, "messages": messages, "tools": tools, "tool_choice": "auto",
+                   "temperature": 0.3}
+        async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client:
+            r = await client.post(f"{self.base_url}/chat/completions", json=payload,
+                                  headers={"Authorization": f"Bearer {self.api_key}"})
+            r.raise_for_status()
+        msg = r.json()["choices"][0]["message"]
+        content = re.sub(r"<think>.*?</think>", "", msg.get("content") or "", flags=re.S).strip()
+        calls = []
+        for tc in msg.get("tool_calls") or []:
+            fn = tc.get("function", {})
+            try:
+                args = json.loads(fn.get("arguments") or "{}")
+            except json.JSONDecodeError:
+                args = {"_raw": fn.get("arguments")}
+            calls.append(ToolCall(fn.get("name", ""), args if isinstance(args, dict) else {}, tc.get("id") or ""))
+        return BrainReply(content, calls)
+
+
+# =====================================================================================
+EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+URL_RE = re.compile(r"https?://[^\s)>\]]+")
+EVERY_RE = re.compile(r"every\s+(\d+)?\s*(minute|min|hour|hr|day|week)s?", re.I)
+
+GOAL_TEMPLATES = [
+    (("run", "marathon", "10k", "5k", "fitness", "exercise", "gym"), "Health",
+     ["Pick a target race or date", "Schedule 3 runs per week", "Add one long run each weekend",
+      "Track distance in a simple log", "Taper the week before"]),
+    (("save", "money", "budget", "debt", "spend"), "Money",
+     ["Write down the target amount and deadline", "List fixed monthly costs", "Set an automatic weekly transfer",
+      "Review spending every Sunday", "Celebrate each 25% milestone"]),
+    (("learn", "study", "language", "course", "spanish", "piano", "code"), "Learning",
+     ["Choose one main resource", "Block 30 minutes on 4 days a week", "Practice with a weekly mini-project",
+      "Review what you learned every Friday"]),
+    (("sleep", "health", "meditat", "stress", "water"), "Health",
+     ["Pick a consistent bedtime", "No screens 30 minutes before bed", "Log how you feel each morning",
+      "Review the log after two weeks"]),
+    (("read", "book"), "Personal",
+     ["Pick the next three books", "Read 20 pages a day", "Write a two-line note after each book"]),
+]
+GENERIC_STEPS = ["Define what done looks like", "Break it into weekly milestones", "Do the first small step this week",
+                 "Review progress every Sunday"]
+
+
+def _last_user_index(messages: list[dict]) -> int:
+    for i in range(len(messages) - 1, -1, -1):
+        if messages[i]["role"] == "user":
+            return i
+    return -1
+
+
+def _clean_goal_title(text: str) -> str:
+    t = re.sub(r"^(please\s+)?(help me( to)?|i want to|i'd like to|i would like to|my goal is( to)?|"
+               r"new goal:?|set (a|up a) goal( to)?:?|goal:?)\s*", "", text.strip(), flags=re.I)
+    t = t.rstrip(".!?")
+    return (t[:1].upper() + t[1:]) if t else "New goal"
+
+
+def _parse_when(text: str) -> datetime:
+    now = datetime.now().replace(second=0, microsecond=0)
+    day = now
+    low = text.lower()
+    if "tomorrow" in low:
+        day = now + timedelta(days=1)
+    else:
+        for i, wd in enumerate(["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]):
+            if wd in low:
+                day = now + timedelta(days=(i - now.weekday()) % 7 or 7)
+                break
+    m = re.search(r"\b(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", low) or re.search(r"\bat\s+(\d{1,2})(?::(\d{2}))?\b", low)
+    hour, minute = 9, 0
+    if m:
+        hour, minute = int(m.group(1)), int(m.group(2) or 0)
+        ampm = m.group(3) if m.lastindex and m.lastindex >= 3 else None
+        if ampm == "pm" and hour < 12:
+            hour += 12
+        if ampm == "am" and hour == 12:
+            hour = 0
+    return day.replace(hour=hour % 24, minute=minute)
+
+
+BUDGET_HTML = """<!doctype html><html><head><meta charset="utf-8"><title>Spending tracker</title>
+<style>body{font:15px system-ui;margin:20px;background:#fbfaf7;color:#222}h1{font-size:20px}
+form{display:flex;gap:6px;margin:12px 0}input,select,button{font:inherit;padding:6px 8px;border:1px solid #ccc;border-radius:8px}
+button{background:#5b4bff;color:#fff;border:0}table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid #eee;text-align:left}
+.bar{height:10px;background:#5b4bff;border-radius:5px}.cat{display:grid;grid-template-columns:110px 1fr 70px;gap:8px;align-items:center;margin:4px 0}</style></head>
+<body><h1>Spending tracker</h1><p>Add expenses; totals by category update live.</p>
+<form id="f"><input id="d" placeholder="What" required><input id="a" type="number" step="0.01" placeholder="Amount" required>
+<select id="c"><option>Food</option><option>Transport</option><option>Home</option><option>Fun</option><option>Other</option></select><button>Add</button></form>
+<div id="cats"></div><table><thead><tr><th>What</th><th>Category</th><th>Amount</th></tr></thead><tbody id="rows"></tbody></table>
+<p><b>Total: $<span id="t">0.00</span></b></p>
+<script>const items=[{d:'Groceries',a:42.1,c:'Food'},{d:'Bus pass',a:25,c:'Transport'},{d:'Cinema',a:14,c:'Fun'}];
+function draw(){rows.innerHTML=items.map(i=>`<tr><td>${i.d}</td><td>${i.c}</td><td>$${i.a.toFixed(2)}</td></tr>`).join('');
+const tot=items.reduce((s,i)=>s+i.a,0);t.textContent=tot.toFixed(2);const by={};items.forEach(i=>by[i.c]=(by[i.c]||0)+i.a);
+cats.innerHTML=Object.entries(by).map(([k,v])=>`<div class=cat><span>${k}</span><div class=bar style="width:${(v/tot*100).toFixed(0)}%"></div><span>$${v.toFixed(2)}</span></div>`).join('')}
+f.onsubmit=e=>{e.preventDefault();items.push({d:d.value,a:parseFloat(a.value),c:c.value});f.reset();draw()};draw()</script></body></html>"""
+
+
+def checklist_html(title: str, items: list[str]) -> str:
+    lis = "".join(f'<li><label><input type="checkbox"> {i}</label></li>' for i in items)
+    return f"""<!doctype html><html><head><meta charset="utf-8"><title>{title}</title>
+<style>body{{font:15px system-ui;margin:20px;background:#fbfaf7;color:#222}}li{{list-style:none;margin:8px 0;padding:10px;background:#fff;border-radius:10px;box-shadow:0 1px 2px #0001}}
+#p{{height:8px;background:#eee;border-radius:4px}}#p div{{height:8px;background:#5b4bff;border-radius:4px;width:0}}</style></head>
+<body><h1>{title}</h1><div id="p"><div></div></div><ul>{lis}</ul>
+<script>const boxes=[...document.querySelectorAll('input')];const bar=document.querySelector('#p div');
+const upd=()=>bar.style.width=(boxes.filter(b=>b.checked).length/boxes.length*100)+'%';boxes.forEach(b=>b.onchange=upd)</script></body></html>"""
+
+
+class DemoBrain(Brain):
+    """Keyword-routed, multi-stage planner. Each intent sees the tool results so far."""
+
+    name = "demo"
+
+    async def complete(self, messages: list[dict], tools: list[dict]) -> BrainReply:
+        i = _last_user_index(messages)
+        if i < 0:
+            return BrainReply("Hi! What can I take off your plate?")
+        # A new message may have arrived while an earlier request was mid-flight (the conversation is
+        # not turn-based). Finish the earlier one first if its tool results are in but unanswered.
+        j = _last_user_index(messages[:i])
+        already = any(m["role"] == "assistant" and m.get("content") and not m.get("tool_calls")
+                      for m in messages[i + 1:])
+        if j >= 0 and not already:
+            seg = messages[j + 1:i]
+            if seg and seg[-1]["role"] == "tool":
+                prev = [(m.get("name", ""), m["content"]) for m in seg if m["role"] == "tool"]
+                r = self.route(messages[j]["content"], prev)
+                if not r.tool_calls and r.content:
+                    r.answered_latest = False
+                    return r
+        text = messages[i]["content"]
+        results = [(m.get("name", ""), m["content"]) for m in messages[i + 1:] if m["role"] == "tool"]
+        return self.route(text, results)
+
+    # ------------------------------------------------------------------------------
+    def route(self, text: str, results: list[tuple[str, str]]) -> BrainReply:
+        low = text.lower().strip()
+        call = lambda name, **a: BrainReply(tool_calls=[ToolCall(name, a)])  # noqa: E731
+        denied = any(r.startswith("DENIED") for _, r in results)
+
+        if low.startswith("remind the user:"):  # background reminder task
+            return BrainReply("⏰ Reminder: " + text.split(":", 1)[1].strip())
+
+        if re.match(r"^(hi|hello|hey|what can you do)\b|^help\W*$", low):
+            return BrainReply(
+                "Hi! I can triage your inbox, keep your calendar, turn goals into plans, watch things for you "
+                "in the background, build little apps (trackers, planners), browse the web and shop — and I'll "
+                "always check with you before anything hard to undo.")
+
+        if low.startswith("remember") or low.startswith("note that"):
+            fact = re.sub(r"^(remember|note)( that)?\s*", "", text.strip(), flags=re.I).rstrip(".")
+            if not results:
+                return call("memory_write", file="user.md", content=fact)
+            return BrainReply(f"Got it — I'll remember that {fact}.")
+
+        if "what do you know about me" in low or "your memory" in low:
+            if not results:
+                return call("memory_read", file="user.md")
+            return BrainReply("Here's what I have in my memory about you:\n" + results[-1][1])
+
+        if any(w in low for w in ("credential", "secret", "api key", "token")):
+            if not results:
+                return call("secret_list")
+            return BrainReply("Your stored credentials (I only ever see surrogate tokens):\n" + results[-1][1])
+
+        email = EMAIL_RE.search(text)
+        if email and re.search(r"\b(send|email|write|reply|message)\b", low):
+            if not results:
+                body = re.split(r"\b(?:saying|that says|to say|:)\s*", text, maxsplit=1)
+                body_text = body[1].strip() if len(body) > 1 else "Hi! Just following up."
+                subj = re.search(r"subject\s+\"?([^\"]+)\"?", text, re.I)
+                return call("mail_send", to=email.group(0), subject=subj.group(1) if subj else "Quick note",
+                            body=body_text)
+            if denied:
+                return BrainReply(f"Okay — I did not send the email to {email.group(0)}.")
+            return BrainReply(f"Done — the email to {email.group(0)} is sent.")
+
+        url = URL_RE.search(text)
+        if url:
+            if not results:
+                return call("web_fetch", url=url.group(0))
+            if denied:
+                return BrainReply("I couldn't open that page: " + results[-1][1])
+            body = results[-1][1]
+            lines = [ln for ln in body.splitlines()[1:] if ln.strip()]
+            return BrainReply("Here's what I found on that page:\n" + "\n".join(lines[:6])[:700])
+
+        if re.search(r"\b(buy|order|purchase)\b", low):
+            q = re.sub(r".*?\b(buy|order|purchase)\b( me)?( a| an| some)?", "", low).strip(" .") or low
+            if not results:
+                return call("shop_search", query=q)
+            if len(results) == 1:
+                m = re.search(r"\[(sku-\d+)\]", results[0][1])
+                if not m:
+                    return BrainReply(f"I couldn't find “{q}” in your connected stores.")
+                return call("shop_buy", item_id=m.group(1), qty=1)
+            if denied:
+                return BrainReply("No problem — I didn't buy it. " + results[-1][1].replace("DENIED: ", ""))
+            return BrainReply("Bought it! " + results[-1][1])
+
+        if re.search(r"\b(tracker|dashboard|itinerary|planner|checklist|study guide|app)\b", low):
+            if not results:
+                if re.search(r"spend|budget|expense|money", low):
+                    return call("artifact_create", title="Spending tracker", content=BUDGET_HTML)
+                title = _clean_goal_title(re.sub(r"\b(make|build|create)( me)?( an?| the)?\b", "", text,
+                                                 flags=re.I)).strip() or "Planner"
+                return call("artifact_create", title=title,
+                            content=checklist_html(title, ["Decide the outcome", "List what's needed",
+                                                           "Block time on the calendar", "Do it", "Review"]))
+            return BrainReply("I made it — it's in the chat and in your Library. Tell me what to change.")
+
+        every = EVERY_RE.search(text)
+        if every or low.startswith("remind me") or re.search(r"\b(monitor|keep an eye|watch)\b", low):
+            n = int(every.group(1) or 1) if every else 60
+            unit = every.group(2).lower() if every else "minute"
+            minutes = n * {"minute": 1, "min": 1, "hour": 60, "hr": 60, "day": 1440, "week": 10080}[unit]
+            what = re.sub(r"(remind me( to)?|every\s+\d*\s*\w+|please|monitor|keep an eye on|watch)", "", text,
+                          flags=re.I).strip(" ,.") or "check in"
+            if re.search(r"inbox|email|mail", low):
+                title, instr = "Watch my inbox", "Check the inbox for unread emails and report what's new."
+            elif low.startswith("remind me"):
+                title, instr = f"Reminder: {what}", f"Remind the user: {what}"
+            else:
+                title, instr = what[:1].upper() + what[1:], f"Check on: {what}"
+            if not results:
+                return call("task_schedule", title=title, instruction=instr, every_minutes=minutes)
+            return BrainReply(f"Scheduled “{title}” every {minutes} minutes. I'll only ping you when there's "
+                              "something worth your attention — you can see it under Upcoming.")
+
+        if re.search(r"\b(goal|i want to|help me|my goal)\b", low) and not re.search(r"\b(review|progress)\b", low):
+            title = _clean_goal_title(text)
+            cat, steps = "Personal", GENERIC_STEPS
+            for kws, c, s in GOAL_TEMPLATES:
+                if any(k in low for k in kws):
+                    cat, steps = c, s
+                    break
+            if not results:
+                return call("goal_create", title=title, steps=steps, category=cat)
+            if len(results) == 1:
+                gid = re.search(r"#(\d+)", results[0][1])
+                return call("task_schedule", title=f"Check-in: {title}",
+                            instruction=f"Review progress on goal #{gid.group(1) if gid else '?'} and suggest the next step.",
+                            every_minutes=10080, goal_id=int(gid.group(1)) if gid else None)
+            plan = "\n".join(f"{n}. {s}" for n, s in enumerate(steps, 1))
+            return BrainReply(f"Love it. I set up “{title}” in Goals with a plan:\n{plan}\n\n"
+                              "I'll check in weekly and suggest the next step.")
+
+        if re.search(r"review progress on goal", low):
+            if not results:
+                return call("goal_list")
+            m = re.search(r"goal #(\d+)", low)
+            todo = re.findall(r"\[(\d+)\] ○ (.+)", results[-1][1])
+            if m:
+                block = results[-1][1].split(f"[{m.group(1)}]", 1)[-1].split("\n[", 1)[0]
+                todo = re.findall(r"\[(\d+)\] ○ (.+)", block) or todo
+            return BrainReply(f"Next step: {todo[0][1]}" if todo else "All steps are done — time to celebrate!")
+
+        if re.search(r"\b(inbox|e-?mails?|mail)\b", low):
+            if not results:
+                return call("mail_list", unread_only=True, limit=10)
+            if len(results) == 1:
+                ids = re.findall(r"^\[(\d+)\]", results[0][1], re.M)[:6]
+                if not ids:
+                    return BrainReply("Inbox zero — nothing unread.")
+                return BrainReply(tool_calls=[ToolCall("mail_read", {"id": int(x)}) for x in ids])
+            bullets, flagged, filtered = [], 0, 0
+            for name, r in results[1:]:
+                subj = re.search(r"Subject: (.+)", r)
+                sender = re.search(r"From: (.+)", r)
+                if "possible prompt injection" in r:
+                    flagged += 1
+                    bullets.append(f"• ⚠️ {subj.group(1) if subj else '?'} — looks like spam trying to give me "
+                                   "instructions; I ignored it.")
+                    continue
+                if "filtered out" in r:
+                    filtered += 1
+                bullets.append(f"• {subj.group(1) if subj else '?'} ({sender.group(1) if sender else '?'})")
+            extra = f"\n\nI hid {filtered} one-time code/reset link(s) from myself for safety." if filtered else ""
+            return BrainReply("Here's what's new in your inbox:\n" + "\n".join(bullets) + extra)
+
+        if re.search(r"\b(schedule|book|add)\b.*\b(tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|at \d)", low):
+            if not results:
+                when = _parse_when(text)
+                title = re.sub(r"\b(schedule|book|add)( a| an)?\b|\b(tomorrow|today|on \w+day|\w+day|at \d{1,2}(:\d{2})?\s*(am|pm)?)\b|"
+                               r"\bto my calendar\b", "", text, flags=re.I).strip(" ,.") or "Event"
+                return call("calendar_create", title=title[:1].upper() + title[1:],
+                            start=when.isoformat(timespec="minutes"))
+            if denied:
+                return BrainReply("Okay, I left your calendar alone.")
+            return BrainReply("Added to your calendar. " + results[-1][1])
+
+        if re.search(r"\b(calendar|agenda|week|schedule|today)\b", low):
+            if not results:
+                return call("calendar_list", days=7)
+            return BrainReply("Your next 7 days:\n" + results[-1][1])
+
+        if re.search(r"\b(shop|find|search)\b", low):
+            q = re.sub(r".*\b(shop for|find|search for|search)\b", "", low).strip(" .")
+            if not results:
+                return call("shop_search", query=q)
+            return BrainReply(results[-1][1])
+
+        if low.startswith("check on:"):
+            return BrainReply(f"Checked on {text.split(':', 1)[1].strip()} — nothing new.")
+
+        if not results:
+            return BrainReply(tool_calls=[ToolCall("ask_options", {
+                "question": "I'm not sure what you'd like. Want to start with one of these?",
+                "options": ["Triage my inbox", "What's on my calendar this week?",
+                            "Help me save $2,000 by summer", "Make me a spending tracker"]})])
+        return BrainReply("")

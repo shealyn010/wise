@@ -1,0 +1,503 @@
+"""HTTP API + SSE + static web client."""
+from __future__ import annotations
+
+import asyncio
+import json
+import mimetypes
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import connectors, ideas
+from .agent import Agent, workspace_listing
+from .brain import Brain, DemoBrain, OpenAIBrain
+from .config import Config
+from .db import DB
+from .events import EventBus
+from .scheduler import Scheduler
+from .sentinel import CONNECTORS, DEFAULT_MODES, SCOPE_LABELS, Sentinel
+from .tools import MEMORY_NAME, create_goal, create_task
+
+# Windows' registry often maps .js to text/plain, which browsers refuse for module scripts.
+mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("text/css", ".css")
+
+WEB = Path(__file__).resolve().parent.parent / "web"
+PROACTIVITY = ("off", "low", "normal", "high")
+
+
+class Text(BaseModel):
+    text: str
+
+
+class Onboarding(BaseModel):
+    name: str
+    avatar: str = "🌀"
+    color: str = "#7c5cff"
+    vibe: str = ""
+    connectors: list[str] = []
+    starter_tasks: list[str] = []
+
+
+def make_brain(cfg: Config) -> Brain:
+    if cfg.brain == "openai":
+        return OpenAIBrain(cfg.llm_base_url, cfg.llm_model, cfg.llm_api_key, cfg.llm_timeout)
+    return DemoBrain()
+
+
+STARTER_TASKS = {
+    "inbox": ("Watch my inbox", "Check the inbox for unread emails and report what's new.", 60),
+    "week": ("Weekly planning", "Look at the calendar for the next 7 days and summarize the week.", 10080),
+    "stretch": ("Reminder: stand up and stretch", "Remind the user: stand up and stretch", 120),
+}
+
+
+def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI:
+    cfg = cfg or Config()
+    db = DB(cfg.db_path)
+    connectors.seed(db)
+    bus = EventBus()
+    sentinel = Sentinel(db, bus, allow_private_egress=cfg.allow_private_egress)
+    agent = Agent(cfg, db, bus, sentinel, brain or make_brain(cfg))
+    scheduler = Scheduler(db, agent, cfg.scheduler_tick)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        if cfg.scheduler_enabled:
+            scheduler.start()
+        yield
+        await scheduler.stop()
+        for t in list(agent.runs.values()):
+            t.cancel()
+
+    app = FastAPI(title="Wisp", lifespan=lifespan)
+    app.state.cfg, app.state.db, app.state.bus = cfg, db, bus
+    app.state.sentinel, app.state.agent, app.state.scheduler = sentinel, agent, scheduler
+
+    def need(row: Any, what: str = "item") -> Any:
+        if row is None:
+            raise HTTPException(404, f"{what} not found")
+        return row
+
+    # ---------------------------------------------------------------- state & profile
+    @app.get("/api/state")
+    def state():
+        pending = db.all("SELECT * FROM approvals WHERE status='pending' ORDER BY id")
+        nxt = db.one("SELECT title, next_run FROM tasks WHERE enabled=1 ORDER BY next_run")
+        return {
+            "profile": db.profile(), "status": agent.status, "busy": agent._active > 0, "brain": agent.brain.name,
+            "threads": db.all("SELECT * FROM threads WHERE archived=0 ORDER BY kind='main' DESC, id DESC"),
+            "running": [tid for tid in agent.runs if agent.is_running(tid)],
+            "pending_approvals": pending, "next_task": nxt,
+            "counts": {"ideas": db.one("SELECT COUNT(*) n FROM ideas WHERE status='new'")["n"],
+                       "goals": db.one("SELECT COUNT(*) n FROM goals WHERE parent_id IS NULL AND status='active'")["n"]},
+        }
+
+    @app.post("/api/onboarding")
+    def onboarding(o: Onboarding):
+        if not o.name.strip():
+            raise HTTPException(400, "name required")
+        db.update("profile", 1, name=o.name.strip()[:40], avatar=o.avatar[:8], color=o.color[:16],
+                  vibe=o.vibe.strip()[:300] or db.profile()["vibe"], onboarded=1)
+        for c in o.connectors:
+            if c in CONNECTORS and c != "web":
+                db.execute("UPDATE connections SET connected=1 WHERE id=?", (c,))
+        for key in o.starter_tasks:
+            if key in STARTER_TASKS:
+                title, instr, every = STARTER_TASKS[key]
+                create_task(db, title, instr, every, first_run_in=5)
+        ident = cfg.workspace / "memory" / "identity.md"
+        ident.write_text(ident.read_text(encoding="utf-8").replace("I am Wisp,", f"I am {o.name.strip()},", 1)
+                         if ident.exists() else f"# Identity\nI am {o.name}.\n", encoding="utf-8")
+        ideas.generate(db)
+        db.log("onboarding", f"Met your new agent, {o.name.strip()}")
+        bus.publish("profile")
+        return db.profile()
+
+    @app.put("/api/profile")
+    def update_profile(data: dict = Body(...)):
+        allowed = {k: v for k, v in data.items() if k in {"name", "avatar", "color", "vibe", "proactivity"}}
+        if "proactivity" in allowed and allowed["proactivity"] not in PROACTIVITY:
+            raise HTTPException(400, f"proactivity must be one of {PROACTIVITY}")
+        db.update("profile", 1, **allowed)
+        bus.publish("profile")
+        return db.profile()
+
+    # ---------------------------------------------------------------- threads & chat
+    @app.get("/api/threads")
+    def threads():
+        return db.all("SELECT * FROM threads WHERE archived=0 ORDER BY kind='main' DESC, id DESC")
+
+    @app.post("/api/threads")
+    def new_thread(data: dict = Body(default={})):
+        tid = db.insert("threads", title=(data.get("title") or "New side chat")[:80], kind="side",
+                        created=time.time())
+        bus.publish("threads")
+        return db.get("threads", tid)
+
+    @app.patch("/api/threads/{tid}")
+    def edit_thread(tid: int, data: dict = Body(...)):
+        t = need(db.get("threads", tid), "thread")
+        if t["kind"] == "main" and data.get("archived"):
+            raise HTTPException(400, "the main thread can't be archived")
+        db.update("threads", tid, **{k: v for k, v in data.items() if k in {"title", "archived"}})
+        bus.publish("threads")
+        return db.get("threads", tid)
+
+    @app.get("/api/threads/{tid}/messages")
+    def messages(tid: int, before: int | None = None, limit: int = 200):
+        need(db.get("threads", tid), "thread")
+        rows = db.all("SELECT * FROM messages WHERE thread_id=? AND id<? ORDER BY id DESC LIMIT ?",
+                      (tid, before or 2**62, limit))
+        return list(reversed(rows))
+
+    @app.post("/api/threads/{tid}/messages")
+    async def send(tid: int, body: Text):
+        t = need(db.get("threads", tid), "thread")
+        if not body.text.strip():
+            raise HTTPException(400, "empty message")
+        if t["kind"] == "side" and t["title"] == "New side chat":
+            db.update("threads", tid, title=body.text.strip()[:48])
+            bus.publish("threads")
+        return await agent.send(tid, body.text.strip())
+
+    @app.post("/api/threads/{tid}/stop")
+    async def stop(tid: int):
+        return {"stopped": await agent.stop(tid)}
+
+    @app.delete("/api/messages/{mid}")
+    def delete_message(mid: int):
+        need(db.get("messages", mid), "message")
+        db.execute("DELETE FROM messages WHERE id=?", (mid,))
+        bus.publish("message_deleted", id=mid)
+        return {"ok": True}
+
+    @app.get("/api/search")
+    def search(q: str):
+        like = f"%{q}%"
+        return db.all("SELECT m.*, t.title AS thread_title FROM messages m JOIN threads t ON t.id=m.thread_id "
+                      "WHERE m.content LIKE ? AND m.kind IN ('text','proactive','options') ORDER BY m.id DESC LIMIT 50",
+                      (like,))
+
+    # ---------------------------------------------------------------- approvals & permissions
+    @app.get("/api/approvals")
+    def approvals(status: str | None = None):
+        if status:
+            return db.all("SELECT * FROM approvals WHERE status=? ORDER BY id DESC LIMIT 200", (status,))
+        return db.all("SELECT * FROM approvals ORDER BY id DESC LIMIT 200")
+
+    @app.post("/api/approvals/{aid}")
+    def decide(aid: int, data: dict = Body(...)):
+        decision = data.get("decision")
+        if decision not in ("allow", "deny"):
+            raise HTTPException(400, "decision must be allow or deny")
+        try:
+            return sentinel.decide(aid, decision == "allow", data.get("scope", "once"))
+        except KeyError:
+            raise HTTPException(404, "approval not found")
+        except ValueError as e:
+            raise HTTPException(409, str(e))
+
+    @app.get("/api/permissions")
+    def permissions():
+        matrix = [{"connector": c, "label": meta["label"], "connected": sentinel.is_connected(c),
+                   "classes": {cls: sentinel.mode(c, cls) for cls in meta["classes"]}}
+                  for c, meta in CONNECTORS.items()]
+        return {"connectors": matrix, "defaults": DEFAULT_MODES, "scope_labels": SCOPE_LABELS,
+                "grants": db.all("SELECT * FROM grants ORDER BY id DESC")}
+
+    @app.put("/api/permissions")
+    def set_permission(data: dict = Body(...)):
+        c, cls, mode = data.get("connector"), data.get("action_class"), data.get("mode")
+        if c not in CONNECTORS or cls not in CONNECTORS[c]["classes"]:
+            raise HTTPException(400, "unknown connector/action class")
+        try:
+            sentinel.set_mode(c, cls, mode)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        db.log("settings", f"Set {c} {cls} to {mode}")
+        return permissions()
+
+    @app.delete("/api/grants/{gid}")
+    def revoke(gid: int):
+        sentinel.revoke(gid)
+        db.log("settings", f"Revoked grant #{gid}")
+        return {"ok": True}
+
+    # ---------------------------------------------------------------- connections & secure storage
+    @app.get("/api/connections")
+    def connections_list():
+        return [{"id": c, "label": m["label"], "connected": sentinel.is_connected(c), "always_on": c == "web"}
+                for c, m in CONNECTORS.items()]
+
+    @app.post("/api/connections/{cid}")
+    def set_connection(cid: str, data: dict = Body(...)):
+        if cid not in CONNECTORS or cid == "web":
+            raise HTTPException(400, "unknown or fixed connector")
+        db.execute("INSERT INTO connections (id, connected) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET "
+                   "connected=excluded.connected", (cid, int(bool(data.get("connected")))))
+        db.log("settings", f"{'Connected' if data.get('connected') else 'Disconnected'} {CONNECTORS[cid]['label']}")
+        return connections_list()
+
+    @app.get("/api/secrets")
+    def secrets_list():
+        return [{"name": s["name"], "host": s["host"], "surrogate": sentinel.surrogate(s["name"]),
+                 "created": s["created"]} for s in db.all("SELECT * FROM secrets ORDER BY name")]
+
+    @app.post("/api/secrets")
+    def secrets_add(data: dict = Body(...)):
+        name, value = (data.get("name") or "").strip(), data.get("value") or ""
+        if not name or not value:
+            raise HTTPException(400, "name and value required")
+        db.execute("INSERT INTO secrets (name, value, host, created) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO "
+                   "UPDATE SET value=excluded.value, host=excluded.host",
+                   (name, value, (data.get("host") or "").strip().lower(), time.time()))
+        db.log("settings", f"Stored credential “{name}” in secure storage")
+        return secrets_list()
+
+    @app.delete("/api/secrets/{name}")
+    def secrets_delete(name: str):
+        db.execute("DELETE FROM secrets WHERE name=?", (name,))
+        return secrets_list()
+
+    # ---------------------------------------------------------------- activity
+    @app.get("/api/activity")
+    def activity(limit: int = 200):
+        return db.all("SELECT * FROM activity ORDER BY id DESC LIMIT ?", (limit,))
+
+    # ---------------------------------------------------------------- goals
+    @app.get("/api/goals")
+    def goals():
+        rows = db.all("SELECT * FROM goals ORDER BY position, id")
+        tasks = db.all("SELECT * FROM tasks WHERE goal_id IS NOT NULL")
+        by_parent: dict[Any, list] = {}
+        for r in rows:
+            by_parent.setdefault(r["parent_id"], []).append(r)
+
+        def tree(g):
+            kids = [tree(k) for k in by_parent.get(g["id"], [])]
+            done = sum(1 for k in kids if k["status"] == "done")
+            return {**g, "children": kids, "progress": (done / len(kids)) if kids else (1.0 if g["status"] == "done" else 0.0),
+                    "tasks": [t for t in tasks if t["goal_id"] == g["id"]]}
+        return [tree(g) for g in by_parent.get(None, [])]
+
+    @app.post("/api/goals")
+    def add_goal(data: dict = Body(...)):
+        if not (data.get("title") or "").strip():
+            raise HTTPException(400, "title required")
+        gid = create_goal(db, data["title"].strip(), data.get("steps") or [], data.get("category") or "Personal",
+                          data.get("parent_id"), data.get("notes") or "")
+        bus.publish("goals")
+        return db.get("goals", gid)
+
+    @app.patch("/api/goals/{gid}")
+    def edit_goal(gid: int, data: dict = Body(...)):
+        need(db.get("goals", gid), "goal")
+        changes = {k: v for k, v in data.items() if k in {"title", "notes", "category", "status", "position", "parent_id"}}
+        if "status" in changes:
+            if changes["status"] not in ("active", "done"):
+                raise HTTPException(400, "bad status")
+            changes["completed"] = time.time() if changes["status"] == "done" else None
+        if changes.get("parent_id") == gid:
+            raise HTTPException(400, "a goal can't be its own parent")
+        db.update("goals", gid, **changes)
+        bus.publish("goals")
+        return db.get("goals", gid)
+
+    @app.delete("/api/goals/{gid}")
+    def delete_goal(gid: int):
+        ids, frontier = [gid], [gid]
+        while frontier:
+            kids = [r["id"] for r in db.all(f"SELECT id FROM goals WHERE parent_id IN ({','.join('?' * len(frontier))})", frontier)]
+            ids += kids
+            frontier = kids
+        db.execute(f"DELETE FROM goals WHERE id IN ({','.join('?' * len(ids))})", ids)
+        db.execute(f"UPDATE tasks SET goal_id=NULL WHERE goal_id IN ({','.join('?' * len(ids))})", ids)
+        bus.publish("goals")
+        return {"deleted": ids}
+
+    @app.post("/api/goals/{gid}/discuss")
+    async def discuss_goal(gid: int):
+        g = need(db.get("goals", gid), "goal")
+        tid = db.insert("threads", title=f"Goal: {g['title']}"[:80], kind="side", created=time.time())
+        bus.publish("threads")
+        await agent.send(tid, f"Let's talk about my goal “{g['title']}” (goal #{gid}). Review progress on goal #{gid}.")
+        return db.get("threads", tid)
+
+    # ---------------------------------------------------------------- tasks (upcoming)
+    @app.get("/api/tasks")
+    def tasks():
+        rows = db.all("SELECT * FROM tasks ORDER BY next_run")
+        for t in rows:
+            t["runs"] = db.all("SELECT * FROM task_runs WHERE task_id=? ORDER BY id DESC LIMIT 5", (t["id"],))
+        return rows
+
+    @app.post("/api/tasks")
+    def add_task(data: dict = Body(...)):
+        for k in ("title", "instruction", "interval_minutes"):
+            if not data.get(k):
+                raise HTTPException(400, f"{k} required")
+        tid = create_task(db, data["title"], data["instruction"], int(data["interval_minutes"]), data.get("goal_id"))
+        bus.publish("tasks")
+        return db.get("tasks", tid)
+
+    @app.patch("/api/tasks/{tid}")
+    def edit_task(tid: int, data: dict = Body(...)):
+        need(db.get("tasks", tid), "task")
+        db.update("tasks", tid, **{k: v for k, v in data.items() if k in {"title", "instruction", "interval_minutes", "enabled"}})
+        bus.publish("tasks")
+        return db.get("tasks", tid)
+
+    @app.delete("/api/tasks/{tid}")
+    def delete_task(tid: int):
+        db.execute("DELETE FROM tasks WHERE id=?", (tid,))
+        bus.publish("tasks")
+        return {"ok": True}
+
+    @app.post("/api/tasks/{tid}/run")
+    async def run_task_now(tid: int):
+        need(db.get("tasks", tid), "task")
+        return await scheduler.run_task(tid)
+
+    # ---------------------------------------------------------------- ideas
+    @app.get("/api/ideas")
+    def ideas_list(status: str = "new"):
+        if status == "new":
+            ideas.generate(db)
+        return db.all("SELECT * FROM ideas WHERE status=? ORDER BY id DESC", (status,))
+
+    @app.post("/api/ideas/refresh")
+    def ideas_refresh():
+        ids = ideas.generate(db)
+        bus.publish("ideas")
+        return {"added": len(ids)}
+
+    @app.post("/api/ideas/{iid}/start")
+    async def idea_start(iid: int):
+        idea = need(db.get("ideas", iid), "idea")
+        db.update("ideas", iid, status="started")
+        bus.publish("ideas")
+        return await agent.send(db.main_thread_id, idea["prompt"])
+
+    @app.post("/api/ideas/{iid}/dismiss")
+    def idea_dismiss(iid: int, data: dict = Body(default={})):
+        need(db.get("ideas", iid), "idea")
+        db.update("ideas", iid, status="dismissed", feedback=data.get("feedback"))
+        bus.publish("ideas")
+        return {"ok": True}
+
+    # ---------------------------------------------------------------- library: artifacts, files, memory
+    @app.get("/api/artifacts")
+    def artifacts():
+        return db.all("SELECT id, title, kind, thread_id, created, updated FROM artifacts ORDER BY updated DESC")
+
+    @app.get("/api/artifacts/{aid}")
+    def artifact(aid: int):
+        return need(db.get("artifacts", aid), "artifact")
+
+    @app.get("/a/{aid}", response_class=HTMLResponse)
+    def artifact_page(aid: int):
+        a = need(db.get("artifacts", aid), "artifact")
+        content = a["content"] if a["kind"] == "html" else f"<pre style='white-space:pre-wrap;font:15px system-ui;margin:20px'>{_esc(a['content'])}</pre>"
+        # Artifacts are untrusted code: serve them sandboxed, with no network access.
+        return HTMLResponse(content, headers={
+            "Content-Security-Policy": "sandbox allow-scripts allow-forms; default-src 'none'; "
+                                       "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:"})
+
+    @app.delete("/api/artifacts/{aid}")
+    def artifact_delete(aid: int):
+        db.execute("DELETE FROM artifacts WHERE id=?", (aid,))
+        return {"ok": True}
+
+    @app.get("/api/files")
+    def files():
+        return workspace_listing(cfg.workspace)
+
+    @app.get("/api/files/{path:path}")
+    def file_get(path: str):
+        base = (cfg.workspace / "files").resolve()
+        p = (base / path).resolve()
+        if base not in p.parents or not p.is_file():
+            raise HTTPException(404, "file not found")
+        return FileResponse(p)
+
+    @app.get("/api/memory")
+    def memory_list():
+        d = cfg.workspace / "memory"
+        return [{"name": p.name, "size": p.stat().st_size} for p in sorted(d.glob("*.md"))]
+
+    @app.get("/api/memory/{name}")
+    def memory_get(name: str):
+        if not MEMORY_NAME.match(name):
+            raise HTTPException(400, "bad name")
+        p = cfg.workspace / "memory" / name
+        return {"name": name, "content": p.read_text(encoding="utf-8") if p.exists() else ""}
+
+    @app.put("/api/memory/{name}")
+    def memory_put(name: str, data: dict = Body(...)):
+        if not MEMORY_NAME.match(name):
+            raise HTTPException(400, "bad name")
+        (cfg.workspace / "memory" / name).write_text(data.get("content", ""), encoding="utf-8")
+        db.log("memory", f"You edited memory file {name}")
+        return memory_get(name)
+
+    # ---------------------------------------------------------------- dev helpers (demo)
+    @app.post("/api/dev/incoming-mail")
+    def incoming_mail(data: dict = Body(default={})):
+        mid = connectors.mail_receive(db, data.get("sender", "friend@example.com"),
+                                      data.get("subject", "Are we still on for Friday?"),
+                                      data.get("body", "Let me know if Friday dinner still works!"))
+        return db.get("mail", mid)
+
+    # ---------------------------------------------------------------- live events
+    @app.get("/api/events")
+    async def events(request: Request):
+        q = bus.subscribe()
+
+        async def stream():
+            try:
+                yield "retry: 2000\n\n"
+                while True:
+                    if await request.is_disconnected():
+                        break
+                    try:
+                        ev = await asyncio.wait_for(q.get(), timeout=15)
+                        yield f"data: {json.dumps(ev, ensure_ascii=False, default=str)}\n\n"
+                    except asyncio.TimeoutError:
+                        yield ": ping\n\n"
+            finally:
+                bus.unsubscribe(q)
+
+        return StreamingResponse(stream(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    # ---------------------------------------------------------------- web client
+    if WEB.exists():
+        app.mount("/static", StaticFiles(directory=WEB), name="static")
+
+        @app.get("/", response_class=HTMLResponse)
+        def index():
+            return FileResponse(WEB / "index.html")
+
+    return app
+
+
+def _esc(s: str) -> str:
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def main() -> None:  # `uv run wisp`
+    import argparse
+    import uvicorn
+
+    ap = argparse.ArgumentParser(description="Run the Wisp personal agent")
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8765)
+    args = ap.parse_args()
+    uvicorn.run(create_app(), host=args.host, port=args.port)

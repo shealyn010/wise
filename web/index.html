@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wisp</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%235B4BFF'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="app">
+  <aside class="rail" aria-label="Agent and navigation">
+    <button class="me" id="me" aria-label="Open status panel" title="See what your agent is doing">
+      <span class="orb" id="orb"><span id="orb-face">🌀</span></span>
+      <span class="me-text">
+        <span class="me-name" id="me-name">Wisp</span>
+        <span class="me-status" id="me-status">Idle</span>
+      </span>
+    </button>
+    <nav class="nav" id="nav">
+      <a href="#/chat" data-view="chat">Chat</a>
+      <a href="#/goals" data-view="goals">Goals</a>
+      <a href="#/ideas" data-view="ideas">Ideas <span class="pill" id="ideas-count" hidden></span></a>
+      <a href="#/library" data-view="library">Library</a>
+      <a href="#/connections" data-view="connections">Connections</a>
+      <a href="#/settings" data-view="settings">Settings</a>
+    </nav>
+    <div class="threads">
+      <div class="threads-head"><span>Chats</span><button class="link" id="new-thread">New side chat</button></div>
+      <ul id="thread-list"></ul>
+    </div>
+    <div class="brain-note" id="brain-note"></div>
+  </aside>
+
+  <main id="view" tabindex="-1"></main>
+
+  <aside class="drawer" id="drawer" aria-label="Status panel" hidden>
+    <header class="drawer-head">
+      <h2 id="drawer-title">Status</h2>
+      <button class="icon" id="drawer-close" aria-label="Close status panel">✕</button>
+    </header>
+    <div class="tabs" role="tablist" id="drawer-tabs">
+      <button role="tab" data-tab="activity">Activity</button>
+      <button role="tab" data-tab="upcoming">Upcoming</button>
+      <button role="tab" data-tab="approvals">Approvals</button>
+      <button role="tab" data-tab="identity">Identity &amp; memory</button>
+    </div>
+    <div class="drawer-body" id="drawer-body"></div>
+  </aside>
+</div>
+
+<button class="banner" id="approval-banner" hidden></button>
+<div class="modal" id="modal" hidden><div class="modal-card" id="modal-card" role="dialog" aria-modal="true"></div></div>
+<div class="toast" id="toast" hidden></div>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>

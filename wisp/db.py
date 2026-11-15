@@ -1,0 +1,164 @@
+"""SQLite storage. One file per agent: the "system of record" for everything the user puts in."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS profile (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    name TEXT NOT NULL DEFAULT 'Wisp',
+    avatar TEXT NOT NULL DEFAULT '🌀',
+    color TEXT NOT NULL DEFAULT '#7c5cff',
+    vibe TEXT NOT NULL DEFAULT 'Warm, concise and a little playful.',
+    proactivity TEXT NOT NULL DEFAULT 'normal',
+    onboarded INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS threads (
+    id INTEGER PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'side',
+    archived INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY, thread_id INTEGER NOT NULL, role TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'text', content TEXT NOT NULL DEFAULT '',
+    meta TEXT NOT NULL DEFAULT '{}', created REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_messages_thread ON messages(thread_id, id);
+CREATE TABLE IF NOT EXISTS goals (
+    id INTEGER PRIMARY KEY, parent_id INTEGER, title TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT 'Personal', status TEXT NOT NULL DEFAULT 'active',
+    position INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, completed REAL
+);
+CREATE TABLE IF NOT EXISTS tasks (
+    id INTEGER PRIMARY KEY, goal_id INTEGER, title TEXT NOT NULL, instruction TEXT NOT NULL,
+    interval_minutes INTEGER NOT NULL, next_run REAL NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+    last_result TEXT NOT NULL DEFAULT '', created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS task_runs (
+    id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, started REAL NOT NULL, finished REAL,
+    status TEXT NOT NULL DEFAULT 'running', summary TEXT NOT NULL DEFAULT '', surfaced INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS ideas (
+    id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', prompt TEXT NOT NULL,
+    goal_id INTEGER, source TEXT NOT NULL DEFAULT 'agent', status TEXT NOT NULL DEFAULT 'new',
+    feedback TEXT, created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS activity (
+    id INTEGER PRIMARY KEY, ts REAL NOT NULL, run_id TEXT, kind TEXT NOT NULL,
+    summary TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS approvals (
+    id INTEGER PRIMARY KEY, created REAL NOT NULL, run_id TEXT, task_id INTEGER, thread_id INTEGER,
+    connector TEXT NOT NULL, method TEXT NOT NULL, action_class TEXT NOT NULL, target TEXT NOT NULL DEFAULT '',
+    purpose TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', params TEXT NOT NULL DEFAULT '{}', options TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'pending', grant_scope TEXT, decided REAL
+);
+CREATE TABLE IF NOT EXISTS grants (
+    id INTEGER PRIMARY KEY, connector TEXT NOT NULL, method TEXT NOT NULL, target TEXT NOT NULL DEFAULT '*',
+    scope TEXT NOT NULL, task_id INTEGER, run_id TEXT, expires REAL, created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS policies (
+    connector TEXT NOT NULL, action_class TEXT NOT NULL, mode TEXT NOT NULL,
+    PRIMARY KEY (connector, action_class)
+);
+CREATE TABLE IF NOT EXISTS artifacts (
+    id INTEGER PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'html', content TEXT NOT NULL,
+    thread_id INTEGER, created REAL NOT NULL, updated REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS secrets (
+    name TEXT PRIMARY KEY, value TEXT NOT NULL, host TEXT NOT NULL DEFAULT '', created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS connections (
+    id TEXT PRIMARY KEY, connected INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS mail (
+    id INTEGER PRIMARY KEY, folder TEXT NOT NULL DEFAULT 'inbox', sender TEXT NOT NULL, recipient TEXT NOT NULL,
+    subject TEXT NOT NULL, body TEXT NOT NULL, ts REAL NOT NULL, unread INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS calendar (
+    id INTEGER PRIMARY KEY, title TEXT NOT NULL, start TEXT NOT NULL, end TEXT NOT NULL, location TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS orders (
+    id INTEGER PRIMARY KEY, merchant TEXT NOT NULL, item TEXT NOT NULL, qty INTEGER NOT NULL,
+    amount REAL NOT NULL, card TEXT NOT NULL, created REAL NOT NULL
+);
+"""
+
+JSON_COLUMNS = {"meta", "detail", "params", "options"}
+
+
+def _decode(row: sqlite3.Row | None) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    d = dict(row)
+    for k in JSON_COLUMNS & d.keys():
+        try:
+            d[k] = json.loads(d[k])
+        except (TypeError, ValueError):
+            pass
+    return d
+
+
+class DB:
+    """Thread-safe thin wrapper. All writes are tiny, so one lock is plenty."""
+
+    def __init__(self, path: Path | str):
+        self.path = str(path)
+        if self.path != ":memory:":
+            Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._lock = threading.RLock()
+        with self._lock:
+            self._conn.executescript(SCHEMA)
+            self._conn.execute("INSERT OR IGNORE INTO profile (id) VALUES (1)")
+            if not self.one("SELECT id FROM threads WHERE kind='main'"):
+                self.insert("threads", title="Main", kind="main", created=time.time())
+
+    # -- primitives ---------------------------------------------------------
+    def execute(self, sql: str, params: tuple | list = ()) -> sqlite3.Cursor:
+        with self._lock:
+            return self._conn.execute(sql, params)
+
+    def all(self, sql: str, params: tuple | list = ()) -> list[dict[str, Any]]:
+        with self._lock:
+            return [_decode(r) for r in self._conn.execute(sql, params).fetchall()]
+
+    def one(self, sql: str, params: tuple | list = ()) -> dict[str, Any] | None:
+        with self._lock:
+            return _decode(self._conn.execute(sql, params).fetchone())
+
+    def insert(self, table: str, **values: Any) -> int:
+        values = {k: (json.dumps(v) if k in JSON_COLUMNS and not isinstance(v, str) else v) for k, v in values.items()}
+        cols = ", ".join(values)
+        marks = ", ".join("?" for _ in values)
+        with self._lock:
+            cur = self._conn.execute(f"INSERT INTO {table} ({cols}) VALUES ({marks})", list(values.values()))
+            return int(cur.lastrowid)
+
+    def update(self, table: str, row_id: Any, key: str = "id", **values: Any) -> None:
+        if not values:
+            return
+        values = {k: (json.dumps(v) if k in JSON_COLUMNS and not isinstance(v, str) else v) for k, v in values.items()}
+        sets = ", ".join(f"{k} = ?" for k in values)
+        with self._lock:
+            self._conn.execute(f"UPDATE {table} SET {sets} WHERE {key} = ?", [*values.values(), row_id])
+
+    def get(self, table: str, row_id: Any, key: str = "id") -> dict[str, Any] | None:
+        return self.one(f"SELECT * FROM {table} WHERE {key} = ?", (row_id,))
+
+    # -- conveniences ---------------------------------------------------------
+    @property
+    def main_thread_id(self) -> int:
+        return self.one("SELECT id FROM threads WHERE kind='main'")["id"]
+
+    def profile(self) -> dict[str, Any]:
+        return self.get("profile", 1)
+
+    def log(self, kind: str, summary: str, run_id: str | None = None, **detail: Any) -> int:
+        return self.insert("activity", ts=time.time(), run_id=run_id, kind=kind, summary=summary, detail=detail)

@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "wisp",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "wisp", "--port", "8765"],
+      "port": 8765,
+      "env": {"WISP_TICK_SECONDS": "5"}
+    }
+  ]
+}

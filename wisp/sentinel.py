@@ -1,0 +1,263 @@
+"""Sentinel: the only component allowed to say yes to connector actions and network egress.
+
+The agent *proposes* an Action; Sentinel decides allow / deny / ask according to the
+user's policies, existing grants, data taint and hard safety rules (SSRF, blocklist,
+credential host binding). "ask" creates a pending approval and the caller must wait for
+the human's decision, which arrives through the UI, never through the conversation.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import ipaddress
+import re
+import socket
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable
+from urllib.parse import urlparse
+
+from .db import DB
+from .events import EventBus
+
+# Grant scopes offered on approval cards, in display order.
+SCOPES = ("once", "task", "run", "hour", "always")
+SCOPE_LABELS = {
+    "once": "Allow once",
+    "run": "Allow for this conversation turn",
+    "task": "Allow for this task",
+    "hour": "Allow for 1 hour",
+    "always": "Always allow",
+}
+
+# Default policy per action class when the user hasn't set one.
+DEFAULT_MODES = {"read": "allow", "write": "ask", "egress": "allow", "purchase": "ask"}
+CONNECTORS = {
+    "mail": {"label": "Mail", "classes": ["read", "write"]},
+    "calendar": {"label": "Calendar", "classes": ["read", "write"]},
+    "shop": {"label": "Shopping", "classes": ["read", "purchase"]},
+    "web": {"label": "Web browsing", "classes": ["egress"]},
+}
+# Stand-in for a malicious-site list.
+BLOCKED_HOSTS = {"malware.test", "phishing.example", "evil.example"}
+SURROGATE_RE = re.compile(r"wsp_sur_[0-9a-f]{16}")
+
+
+@dataclass
+class Action:
+    connector: str
+    method: str
+    action_class: str  # read | write | egress | purchase
+    target: str = ""  # recipient, host, merchant...
+    purpose: str = ""
+    params: dict[str, Any] = field(default_factory=dict)
+    tainted: bool = False
+    run_id: str | None = None
+    task_id: int | None = None
+    http_method: str = "GET"
+
+
+@dataclass
+class Decision:
+    verdict: str  # allow | deny | ask
+    reason: str
+    options: list[str] = field(default_factory=list)
+
+
+class Sentinel:
+    def __init__(self, db: DB, bus: EventBus, allow_private_egress: bool = False,
+                 resolver: Callable[[str], list[str]] | None = None):
+        self.db = db
+        self.bus = bus
+        self.allow_private_egress = allow_private_egress
+        self.resolver = resolver or _resolve
+        self._waiters: dict[int, asyncio.Future] = {}
+
+    # -- policy --------------------------------------------------------------
+    def mode(self, connector: str, action_class: str) -> str:
+        row = self.db.one("SELECT mode FROM policies WHERE connector=? AND action_class=?", (connector, action_class))
+        return row["mode"] if row else DEFAULT_MODES.get(action_class, "ask")
+
+    def set_mode(self, connector: str, action_class: str, mode: str) -> None:
+        if mode not in {"allow", "ask", "deny"}:
+            raise ValueError("mode must be allow, ask or deny")
+        if action_class == "purchase" and mode == "allow":
+            raise ValueError("purchases always need approval")
+        self.db.execute(
+            "INSERT INTO policies (connector, action_class, mode) VALUES (?, ?, ?) "
+            "ON CONFLICT(connector, action_class) DO UPDATE SET mode=excluded.mode",
+            (connector, action_class, mode),
+        )
+
+    def is_connected(self, connector: str) -> bool:
+        if connector not in CONNECTORS or connector == "web":
+            return True
+        row = self.db.get("connections", connector)
+        return bool(row and row["connected"])
+
+    def check_egress(self, url: str) -> str | None:
+        """Hard network rules. Returns a denial reason or None."""
+        u = urlparse(url)
+        if u.scheme not in {"http", "https"}:
+            return f"scheme '{u.scheme}' is not allowed"
+        host = (u.hostname or "").lower()
+        if not host:
+            return "missing host"
+        if host in BLOCKED_HOSTS or any(host.endswith("." + b) for b in BLOCKED_HOSTS):
+            return f"{host} is on the harmful-site blocklist"
+        if not self.allow_private_egress:
+            try:
+                addrs = self.resolver(host)
+            except OSError:
+                return f"could not resolve {host}"
+            for a in addrs:
+                ip = ipaddress.ip_address(a)
+                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                    return f"{host} resolves to a private address ({a}) — blocked to prevent SSRF"
+        return None
+
+    def evaluate(self, action: Action) -> Decision:
+        if not self.is_connected(action.connector):
+            return Decision("deny", f"{CONNECTORS[action.connector]['label']} is not connected")
+        if action.action_class == "egress":
+            reason = self.check_egress(action.target)
+            if reason:
+                return Decision("deny", reason)
+        mode = self.mode(action.connector, action.action_class)
+        if mode == "deny":
+            return Decision("deny", f"your policy denies {action.connector} {action.action_class} actions")
+        if self._matching_grant(action):
+            return Decision("allow", "matches an existing grant")
+        if action.action_class == "purchase":
+            return Decision("ask", "every purchase needs your approval", ["once"])
+        if action.action_class == "egress":
+            if action.tainted:
+                return Decision("ask", "this run has read your private data, so outbound requests need approval",
+                                self._options(action))
+            if action.http_method.upper() != "GET":
+                return Decision("ask", f"{action.http_method} requests can change things on the web",
+                                self._options(action))
+        if mode == "allow":
+            return Decision("allow", "allowed by policy")
+        return Decision("ask", "needs your approval", self._options(action))
+
+    def _options(self, action: Action) -> list[str]:
+        opts = ["once", "task" if action.task_id else "run", "hour", "always"]
+        return opts
+
+    def _grant_target(self, action: Action) -> str:
+        if action.action_class == "egress":
+            return (urlparse(action.target).hostname or "").lower()
+        return action.target or "*"
+
+    def _matching_grant(self, action: Action) -> dict | None:
+        now = time.time()
+        target = self._grant_target(action)
+        for g in self.db.all("SELECT * FROM grants WHERE connector=? AND method=?", (action.connector, action.method)):
+            if g["target"] not in ("*", target):
+                continue
+            if g["scope"] == "always":
+                return g
+            if g["scope"] == "hour" and (g["expires"] or 0) > now:
+                return g
+            if g["scope"] == "run" and action.run_id and g["run_id"] == action.run_id:
+                return g
+            if g["scope"] == "task" and action.task_id and g["task_id"] == action.task_id:
+                return g
+        return None
+
+    def grant(self, action: Action, scope: str) -> None:
+        if scope == "once":
+            return  # the approval itself covers exactly one invocation
+        self.db.insert(
+            "grants", connector=action.connector, method=action.method, target=self._grant_target(action),
+            scope=scope, task_id=action.task_id, run_id=action.run_id,
+            expires=time.time() + 3600 if scope == "hour" else None, created=time.time(),
+        )
+
+    def revoke(self, grant_id: int) -> None:
+        self.db.execute("DELETE FROM grants WHERE id=?", (grant_id,))
+
+    # -- human in the loop ------------------------------------------------------
+    def create_approval(self, action: Action, decision: Decision, thread_id: int | None) -> dict:
+        aid = self.db.insert(
+            "approvals", created=time.time(), run_id=action.run_id, task_id=action.task_id, thread_id=thread_id,
+            connector=action.connector, method=action.method, action_class=action.action_class,
+            target=action.target, purpose=action.purpose or decision.reason, reason=decision.reason,
+            params=action.params,
+            options=decision.options,
+        )
+        self._waiters[aid] = asyncio.get_running_loop().create_future()
+        approval = self.db.get("approvals", aid)
+        self.db.log("approval_requested", f"Asked you to approve {action.connector}.{action.method}",
+                    action.run_id, approval_id=aid)
+        self.bus.publish("approval", approval=approval)
+        return approval
+
+    async def wait(self, approval_id: int) -> tuple[bool, str | None]:
+        fut = self._waiters.get(approval_id)
+        if fut is None:
+            row = self.db.get("approvals", approval_id)
+            return (row is not None and row["status"] == "allowed", row and row["grant_scope"])
+        try:
+            return await fut
+        finally:
+            self._waiters.pop(approval_id, None)
+
+    def decide(self, approval_id: int, allow: bool, scope: str = "once") -> dict:
+        row = self.db.get("approvals", approval_id)
+        if row is None:
+            raise KeyError(approval_id)
+        if row["status"] != "pending":
+            raise ValueError(f"approval already {row['status']}")
+        if allow and scope not in row["options"]:
+            raise ValueError(f"scope '{scope}' not offered for this request")
+        status = "allowed" if allow else "denied"
+        self.db.update("approvals", approval_id, status=status, grant_scope=scope if allow else None,
+                       decided=time.time())
+        if allow:
+            self.grant(Action(row["connector"], row["method"], row["action_class"], row["target"],
+                              run_id=row["run_id"], task_id=row["task_id"]), scope)
+        self.db.log("approval_decided", f"You {status} {row['connector']}.{row['method']}"
+                    + (f" ({SCOPE_LABELS[scope]})" if allow else ""), row["run_id"], approval_id=approval_id)
+        fut = self._waiters.get(approval_id)
+        if fut and not fut.done():
+            fut.set_result((allow, scope if allow else None))
+        row = self.db.get("approvals", approval_id)
+        self.bus.publish("approval", approval=row)
+        return row
+
+    def expire_run(self, run_id: str) -> None:
+        for row in self.db.all("SELECT id FROM approvals WHERE run_id=? AND status='pending'", (run_id,)):
+            self.db.update("approvals", row["id"], status="expired", decided=time.time())
+            fut = self._waiters.pop(row["id"], None)
+            if fut and not fut.done():
+                fut.set_result((False, None))
+            self.bus.publish("approval", approval=self.db.get("approvals", row["id"]))
+
+    # -- credential surrogates -------------------------------------------------
+    @staticmethod
+    def surrogate(name: str) -> str:
+        return "wsp_sur_" + hashlib.sha256(("wisp:" + name).encode()).hexdigest()[:16]
+
+    def inject_credentials(self, text: str, host: str) -> str:
+        """Swap surrogate tokens for real secrets at the network boundary.
+
+        A secret bound to a host is only ever released to that host, so a prompt-injected
+        agent can't exfiltrate it by sending the surrogate somewhere else.
+        """
+        secrets = {self.surrogate(s["name"]): s for s in self.db.all("SELECT * FROM secrets")}
+
+        def swap(m: re.Match) -> str:
+            s = secrets.get(m.group(0))
+            if s is None:
+                return m.group(0)
+            if s["host"] and s["host"].lower() != host.lower():
+                raise PermissionError(f"secret '{s['name']}' may only be sent to {s['host']}")
+            return s["value"]
+
+        return SURROGATE_RE.sub(swap, text)
+
+
+def _resolve(host: str) -> list[str]:
+    return sorted({info[4][0] for info in socket.getaddrinfo(host, None)})
