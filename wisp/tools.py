@@ -447,7 +447,8 @@ def web_action(ctx: RunContext, a: dict) -> Action:
     creds = ctx.sentinel.referenced_secrets(url, json.dumps(a.get("headers") or {}), str(a.get("body") or ""))
     return Action("web", "fetch", "egress", target=url,
                   purpose=f"{method} {url}" + (f" (with your credential {', '.join(creds)})" if creds else ""),
-                  params={"url": url, "method": method}, tainted=ctx.tainted, run_id=ctx.run_id,
+                  params={"url": url, "method": method, "headers": a.get("headers") or {},
+                          "body": a.get("body")}, tainted=ctx.tainted, run_id=ctx.run_id,
                   task_id=ctx.task_id, http_method=method, credentials=creds, untrusted_seen=ctx.untrusted_seen)
 
 

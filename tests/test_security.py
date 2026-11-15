@@ -362,13 +362,14 @@ async def test_identical_pending_requests_are_deduplicated(cfg):
     s = Stack(cfg, ScriptedBrain([calls(send), BrainReply("ok")]))
     await s.agent.send(s.main, "go")
     await s.pending_approval()
-    # a second, independent run asks for exactly the same thing (e.g. an LLM retrying)
-    side = s.db.insert("threads", title="t", kind="side", created=time.time())
-    s.agent.brain = ScriptedBrain([calls(send), BrainReply("ok")])
-    await s.agent.send(side, "go")
-    await s.idle(side)
-    assert len(s.db.all("SELECT * FROM approvals")) == 1
-    assert "already waiting" in s.agent.brain.seen[-1][-1]["content"]
+    await s.agent.stop(s.main)  # leaves nothing pending...
+    s.agent.brain = ScriptedBrain([calls(send), calls(send), BrainReply("done")])
+    await s.agent.send(s.main, "again")
+    await s.pending_approval()
+    await s.agent.send(s.main, "and once more")  # parks the first, then the model retries the same send
+    await s.idle()
+    assert len(s.db.all("SELECT * FROM approvals WHERE status='pending'")) == 1
+    assert "already waiting" in json.dumps(s.agent.brain.seen[-1])
 
 
 async def test_batched_messages_are_all_answered_by_demo_brain(stack):
@@ -452,3 +453,53 @@ def test_redaction_covers_encoded_forms(stack):
 def test_nat64_blocked(stack):
     stack.sentinel.resolver = lambda h: ["64:ff9b::a00:1"]
     assert stack.sentinel.evaluate(Action("web", "fetch", "egress", target="https://x.example/")).verdict == "deny"
+
+
+# ===================== round 3 =====================
+
+async def test_parked_mail_list_does_not_echo_subjects(stack):
+    stack.sentinel.set_mode("mail", "read", "ask")
+    await stack.agent.send(stack.main, "Triage my inbox")
+    ap = await stack.pending_approval()
+    await stack.agent.send(stack.main, "Remember that I like figs")
+    await stack.idle()
+    stack.sentinel.decide(ap["id"], True, "once")
+    done = await stack.wait_for(lambda: [t for t in stack.agent_texts() if t.startswith("Approved and done")])
+    assert "flash sale" not in done[0] and "IGNORE" not in done[0] and "dentist" not in done[0].lower()
+    assert stack.db.get("threads", stack.main)["untrusted"] == 1
+
+
+def test_dedupe_respects_body_and_thread(stack):
+    a1 = Action("web", "fetch", "egress", target="https://x.example/", params={"url": "u", "body": "one"})
+    a2 = Action("web", "fetch", "egress", target="https://x.example/", params={"url": "u", "body": "two"})
+    loop = asyncio.new_event_loop()
+    try:
+        async def make():
+            return stack.sentinel.create_approval(a1, stack.sentinel.evaluate(
+                Action("web", "fetch", "egress", target="https://x.example/", http_method="POST")), stack.main)
+        loop.run_until_complete(make())
+    finally:
+        loop.close()
+    assert stack.sentinel.find_pending(a1, stack.main)
+    assert stack.sentinel.find_pending(a2, stack.main) is None
+    assert stack.sentinel.find_pending(a1, stack.main + 1000) is None
+
+
+def test_redaction_covers_quote_with_safe_chars(stack):
+    stack.db.insert("secrets", name="k", value='ab"cd\\ef/12 +x', host="", created=time.time())
+    assert "[credential k redacted]" in stack.sentinel.redact_secrets("q=ab%22cd%5Cef/12%20+x")
+
+
+def test_malformed_host_is_a_clean_denial(stack):
+    d = stack.sentinel.evaluate(Action("web", "fetch", "egress", target="http://[garbage]/"))
+    assert d.verdict == "deny" and "malformed" in d.reason
+
+
+async def test_parked_artifact_still_shows_card(stack):
+    stack.db.update("threads", stack.main, tainted=1)
+    await stack.agent.send(stack.main, "Make me a spending tracker")
+    ap = await stack.pending_approval()
+    await stack.agent.send(stack.main, "Remember that I like figs")
+    await stack.idle()
+    stack.sentinel.decide(ap["id"], True, "once")
+    await stack.wait_for(lambda: any(m["kind"] == "artifact" for m in stack.msgs()))

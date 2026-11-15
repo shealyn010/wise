@@ -108,10 +108,14 @@ class Sentinel:
 
     def check_egress(self, url: str) -> str | None:
         """Hard network rules. Returns a denial reason or None."""
-        u = urlparse(url)
+        try:
+            u = urlparse(url)
+            host = (u.hostname or "").lower().rstrip(".")
+            u.port  # noqa: B018 - raises ValueError on a malformed port
+        except ValueError:
+            return "malformed URL"
         if u.scheme not in {"http", "https"}:
             return f"scheme '{u.scheme}' is not allowed"
-        host = (u.hostname or "").lower().rstrip(".")
         if not host:
             return "missing host"
         if host in BLOCKED_HOSTS or any(host.endswith("." + b) for b in BLOCKED_HOSTS):
@@ -276,10 +280,11 @@ class Sentinel:
             fut.set_result((False, None))
         self.bus.publish("approval", approval=self.db.get("approvals", approval_id))
 
-    def find_pending(self, action: Action) -> dict | None:
-        """An identical request already waiting for the user (e.g. a model retrying after PENDING)."""
+    def find_pending(self, action: Action, thread_id: int | None) -> dict | None:
+        """The same request (same target and content, same conversation) already waiting for the user."""
         for row in self.db.all("SELECT * FROM approvals WHERE status='pending' AND connector=? AND method=? "
-                               "AND target=?", (action.connector, action.method, action.target)):
+                               "AND target=? AND thread_id IS ?",
+                               (action.connector, action.method, action.target, thread_id)):
             if row["params"] == action.params:
                 return row
         return None
@@ -308,7 +313,9 @@ class Sentinel:
             v = s["value"]
             if not v or len(v) < 4:
                 continue
-            for form in {v, json.dumps(v)[1:-1], quote(v, safe=""), quote_plus(v), quote(v)}:
+            forms = {v, json.dumps(v)[1:-1], quote_plus(v), quote_plus(v, safe="/")}
+            forms |= {quote(v, safe=safe) for safe in ("", "/", "/+", "/:+", "/:@+", "~", "/~")}
+            for form in sorted(forms, key=len, reverse=True):
                 text = text.replace(form, f"[credential {s['name']} redacted]")
         return text
 

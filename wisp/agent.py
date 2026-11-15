@@ -246,7 +246,7 @@ class Agent:
                 return f"DENIED: {decision.reason}"
             if decision.verdict == "ask":
                 thread = approval_thread or self.db.main_thread_id
-                dup = self.sentinel.find_pending(action)
+                dup = self.sentinel.find_pending(action, thread)
                 if dup:
                     return (f"PENDING: this exact request is already waiting for the user's approval "
                             f"(request #{dup['id']}). Don't ask again.")
@@ -325,7 +325,7 @@ class Agent:
                 return
             # Things may have changed since the card was shown (connector off, policy set to never).
             fresh_ctx = RunContext(self.db, self.bus, self.sentinel, self.cfg.workspace, ctx.run_id, ctx.thread_id,
-                                   task_id=ctx.task_id)
+                                   task_id=ctx.task_id, post=ctx.post)
             action = tool.action(fresh_ctx, args) if tool.action else None
             if action is not None and self.sentinel.evaluate(action).verdict == "deny":
                 reason = self.sentinel.evaluate(action).reason
@@ -335,8 +335,7 @@ class Agent:
             ok = not result.startswith(("ERROR", "DENIED"))
             if tool.untrusted and ok:
                 # Never replay outside content into the chat as if the agent had said it.
-                first = result.split("\n", 2)[1] if result.startswith("<untrusted") else result.split("\n", 1)[0]
-                summary = f"{first[:160]}. Ask me what it said."
+                summary = f"{STATUS_LABELS.get(tool.name, tool.name)} finished. Ask me what it returned."
                 self._mark_untrusted(ctx)
             else:
                 summary = result.replace("ERROR: ", "").replace("DENIED: ", "")
