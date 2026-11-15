@@ -116,6 +116,8 @@ class Scheduler:
             if status == "done":
                 self.db.update("tasks", task_id, last_result=result)
             if surfaced:
+                # A background summary carries private data and outside content into Main's history.
+                self.db.update("threads", self.db.main_thread_id, tainted=1, untrusted=1)
                 self.agent.post_message(self.db.main_thread_id, "agent", "proactive", result,
                                         {"task_id": task_id, "task_title": t["title"]})
                 self.db.log("proactive", f"Told you about “{t['title']}”", None, task_id=task_id)

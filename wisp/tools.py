@@ -14,7 +14,7 @@ from . import connectors as C
 from .db import DB
 from .events import EventBus
 from .guard import filter_sensitive_email
-from .sentinel import Action, Sentinel
+from .sentinel import SURROGATE_RE, Action, Sentinel
 
 MEMORY_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}\.md$")
 
@@ -116,6 +116,13 @@ def _need_item(a: dict) -> str | None:
 
 def _need_memory_name(a: dict) -> str | None:
     return None if MEMORY_NAME.match(str(a.get("file", "user.md"))) else "invalid memory file name (use e.g. notes.md)"
+
+
+def _need_safe_url(a: dict) -> str | None:
+    url = str(a.get("url", ""))
+    if SURROGATE_RE.search(urlparse(url).netloc):
+        return "credentials may only go in the path, query, headers or body — not the host or port"
+    return None
 
 
 def _need_minutes(a: dict) -> str | None:
@@ -374,7 +381,7 @@ def build_tools() -> dict[str, Tool]:
                   lambda a: f"Add “{a.get('title')}” to your calendar at {a.get('start')}"), validate=_need_iso),
         Tool("web_fetch", "Fetch a web page or call a web API. Use surrogate tokens from secret_list in headers.",
              _obj({"url": S, "method": S, "headers": {"type": "object"}, "body": S}, ["url"]), h_web_fetch,
-             None, untrusted=True),
+             None, untrusted=True, validate=_need_safe_url),
         Tool("shop_search", "Search products in connected stores.", _obj({"query": S}, ["query"]),
              h_shop_search, _act("shop", "search", "read")),
         Tool("shop_buy", "Buy a product (always needs the user's approval; pays with a single-use card).",
@@ -400,7 +407,9 @@ def build_tools() -> dict[str, Tool]:
              validate=_need_memory_name),
         Tool("artifact_create", "Create a rich, interactive artifact (a complete HTML page) and share it.",
              _obj({"title": S, "content": S, "kind": {"type": "string", "enum": ["html", "markdown"]}},
-                  ["title", "content"]), h_artifact_create),
+                  ["title", "content"]), h_artifact_create,
+             _act("self", "artifact_create", "write", lambda a: str(a.get("title", "")),
+                  lambda a: f"Create the artifact “{a.get('title')}”")),
         Tool("artifact_update", "Replace an artifact's content.", _obj({"id": I, "content": S}, ["id", "content"]),
              h_artifact_update,
              _act("self", "artifact_update", "write", lambda a: f"artifact:{a.get('id')}",

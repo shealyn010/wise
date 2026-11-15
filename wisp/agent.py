@@ -47,7 +47,7 @@ class Agent:
         self.cfg, self.db, self.bus, self.sentinel, self.brain = cfg, db, bus, sentinel, brain
         self.tools = TOOLS
         self.runs: dict[int, asyncio.Task] = {}
-        self.parked: set[asyncio.Task] = set()  # approved-later actions from earlier turns
+        self.parked: dict[asyncio.Task, tuple[int | None, int]] = {}  # task -> (thread_id, approval_id)
         self._active = 0
         self.status = "Idle"
         (cfg.workspace / "files").mkdir(parents=True, exist_ok=True)
@@ -83,9 +83,17 @@ class Agent:
         return msg
 
     async def stop(self, thread_id: int) -> bool:
+        stopped = False
+        for job, (tid, approval_id) in list(self.parked.items()):
+            if tid == thread_id:  # parked actions belong to the conversation too
+                self.sentinel.expire(approval_id)
+                job.cancel()
+                stopped = True
         task = self.runs.get(thread_id)
         if task is None or task.done():
-            return False
+            if stopped:
+                self.post_message(thread_id, "agent", "notice", "Stopped. Pending actions were cancelled.")
+            return stopped
         task.cancel()
         try:
             await task
@@ -103,7 +111,6 @@ class Agent:
         p = self.db.profile()
         mem = self.cfg.workspace / "memory"
         identity = (mem / "identity.md").read_text(encoding="utf-8") if (mem / "identity.md").exists() else ""
-        user = (mem / "user.md").read_text(encoding="utf-8") if (mem / "user.md").exists() else ""
         goals = self.db.all("SELECT id, title FROM goals WHERE parent_id IS NULL AND status='active'")
         lines = [
             f"You are {p['name']}, the user's personal AI agent. Your purpose is to make your user's life better.",
@@ -115,14 +122,16 @@ class Agent:
             "Sentinel enforces permissions. If a tool returns DENIED, accept it and tell the user briefly.",
             "Never ask for passwords or card numbers; credentials are stored securely and exposed to you only as "
             "surrogate tokens (see secret_list).",
-            "Save durable facts about the user with memory_write.",
+            "Facts about the user live in memory files (user.md). Read them with memory_read when they would help, "
+            "and save durable facts with memory_write.",
         ]
         if background:
             lines.append("You are running a scheduled background task. Do the work and reply with a one-paragraph "
                          "result. Start with 'NOTHING NEW' if there is nothing worth telling the user.")
         if goals:
             lines.append("Active goals: " + "; ".join(f"#{g['id']} {g['title']}" for g in goals))
-        return "\n".join(lines) + "\n\n" + identity + "\n" + user
+        # user.md is deliberately not inlined: reading it is a tool call, which taints the run (private data).
+        return "\n".join(lines) + "\n\n" + identity
 
     def _history(self, thread_id: int, upto_id: int) -> list[dict]:
         rows = self.db.all("SELECT * FROM messages WHERE thread_id=? AND id<=? ORDER BY id DESC LIMIT ?",
@@ -147,18 +156,23 @@ class Agent:
         base = self._history(thread_id, anchor)
         scratch: list[dict] = []
         seen = anchor
-        ctx.tainted = bool((self.db.get("threads", thread_id) or {}).get("tainted"))
+        trow = self.db.get("threads", thread_id) or {}
+        ctx.tainted, ctx.untrusted_seen = bool(trow.get("tainted")), bool(trow.get("untrusted"))
         ctx.has_new_message = lambda: self.db.one(
             "SELECT id FROM messages WHERE thread_id=? AND id>? AND role='user'", (thread_id, seen)) is not None
         steps = 0
+        awaiting_answer = False  # the newest folded message hasn't been answered yet
         self._active += 1
         try:
             while True:
                 fresh = self.db.all("SELECT * FROM messages WHERE thread_id=? AND id>? AND role='user' ORDER BY id",
                                     (thread_id, seen))
+                if getattr(self.brain, "one_at_a_time", False):
+                    fresh = [] if awaiting_answer else fresh[:1]
                 for m in fresh:
                     scratch.append({"role": "user", "content": m["content"]})
                     seen = m["id"]
+                    awaiting_answer = True
                     steps = 0
                     ctx.asked_user = False
                 if ctx.asked_user and not fresh:
@@ -177,6 +191,7 @@ class Agent:
                 if not reply.tool_calls:
                     if not reply.answered_latest:
                         continue
+                    awaiting_answer = False
                     newer = self.db.one("SELECT id FROM messages WHERE thread_id=? AND id>? AND role='user'",
                                         (thread_id, seen))
                     if newer:
@@ -231,6 +246,10 @@ class Agent:
                 return f"DENIED: {decision.reason}"
             if decision.verdict == "ask":
                 thread = approval_thread or self.db.main_thread_id
+                dup = self.sentinel.find_pending(action)
+                if dup:
+                    return (f"PENDING: this exact request is already waiting for the user's approval "
+                            f"(request #{dup['id']}). Don't ask again.")
                 approval = self.sentinel.create_approval(action, decision, thread)
                 self.post_message(thread, "agent", "approval", approval["purpose"],
                                   {"approval_id": approval["id"], "background": ctx.thread_id is None})
@@ -267,10 +286,11 @@ class Agent:
             result = f"DENIED: {e}"
         except Exception as e:
             result = f"ERROR: {e}"
+        result = self.sentinel.redact_secrets(result)  # covers errors and echoes alike
         if tool.reads_user_data:
             self._taint(ctx)
         if tool.untrusted and not result.startswith(("ERROR", "DENIED")):
-            ctx.untrusted_seen = True
+            self._mark_untrusted(ctx)
             signals = detect_injection(result)
             if signals:
                 self._taint(ctx)
@@ -287,6 +307,12 @@ class Agent:
         if ctx.thread_id is not None:
             self.db.update("threads", ctx.thread_id, tainted=1)
 
+    def _mark_untrusted(self, ctx: RunContext) -> None:
+        """Outside content entered the context; the thread's history now carries it."""
+        ctx.untrusted_seen = True
+        if ctx.thread_id is not None:
+            self.db.update("threads", ctx.thread_id, untrusted=1)
+
     def _park(self, waiter: asyncio.Future, ctx: RunContext, tool, args: dict, approval: dict) -> None:
         async def finish():
             try:
@@ -297,15 +323,30 @@ class Agent:
             if not allowed:
                 self.post_message(thread, "agent", "notice", f"Okay, I won't: {approval['purpose']}")
                 return
-            result = await self._run_handler(ctx, tool, tool.name, args)
+            # Things may have changed since the card was shown (connector off, policy set to never).
+            fresh_ctx = RunContext(self.db, self.bus, self.sentinel, self.cfg.workspace, ctx.run_id, ctx.thread_id,
+                                   task_id=ctx.task_id)
+            action = tool.action(fresh_ctx, args) if tool.action else None
+            if action is not None and self.sentinel.evaluate(action).verdict == "deny":
+                reason = self.sentinel.evaluate(action).reason
+                self.post_message(thread, "agent", "notice", f"Not done after all: {reason}")
+                return
+            result = await self._run_handler(fresh_ctx, tool, tool.name, args)
             ok = not result.startswith(("ERROR", "DENIED"))
-            self.post_message(thread, "agent", "text", ("Approved and done — " if ok else "That didn't work — ")
-                              + result.replace("ERROR: ", "").replace("DENIED: ", ""))
+            if tool.untrusted and ok:
+                # Never replay outside content into the chat as if the agent had said it.
+                first = result.split("\n", 2)[1] if result.startswith("<untrusted") else result.split("\n", 1)[0]
+                summary = f"{first[:160]}. Ask me what it said."
+                self._mark_untrusted(ctx)
+            else:
+                summary = result.replace("ERROR: ", "").replace("DENIED: ", "")
+            self.post_message(thread, "agent", "text",
+                              ("Approved and done — " if ok else "That didn't work — ") + summary)
             self.db.log("parked_done", f"Finished approved action: {approval['purpose']}", ctx.run_id)
 
         task = asyncio.create_task(finish())
-        self.parked.add(task)
-        task.add_done_callback(self.parked.discard)
+        self.parked[task] = (ctx.thread_id, approval["id"])
+        task.add_done_callback(lambda t: self.parked.pop(t, None))
 
     # -- background --------------------------------------------------------------------
     async def run_background(self, instruction: str, task_id: int | None = None) -> str:

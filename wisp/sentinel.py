@@ -10,12 +10,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import ipaddress
+import json
 import re
 import socket
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
-from urllib.parse import urlparse
+from urllib.parse import quote, quote_plus, urlparse
 
 from .db import DB
 from .events import EventBus
@@ -46,6 +47,7 @@ ALWAYS_ON = {"web", "self"}
 # Stand-in for a malicious-site list.
 BLOCKED_HOSTS = {"malware.test", "phishing.example", "evil.example"}
 SURROGATE_RE = re.compile(r"wsp_sur_[0-9a-f]{16}")
+NAT64 = ipaddress.ip_network("64:ff9b::/96")
 
 
 @dataclass
@@ -124,7 +126,7 @@ class Sentinel:
                 if getattr(ip, "ipv4_mapped", None):
                     ip = ip.ipv4_mapped
                 # Anything that isn't globally routable: private, loopback, link-local, CGNAT, reserved...
-                if not ip.is_global or ip.is_multicast:
+                if not ip.is_global or ip.is_multicast or (ip.version == 6 and ip in NAT64):
                     return f"{host} resolves to a private address ({a}) — blocked to prevent SSRF"
         return None
 
@@ -148,12 +150,19 @@ class Sentinel:
         if action.action_class == "purchase":
             return Decision("ask", "every purchase needs your approval", ["once"])
         if action.connector == "self":
+            if action.method == "artifact_create":
+                # Artifacts are live pages that can open links; CSP can't stop a frame navigating itself.
+                if action.tainted or action.untrusted_seen:
+                    return Decision("ask", "artifacts can open web links, and this conversation contains your "
+                                           "private data or outside content", self._options(action))
+                return Decision("allow", "allowed by policy") if mode == "allow" else Decision(
+                    "ask", "needs your approval", self._options(action))
             if action.target == "identity.md":
                 return Decision("ask", "this changes your agent's core identity and instructions",
                                 self._options(action))
             if action.untrusted_seen:
-                return Decision("ask", "this run read outside content (email or web), so lasting changes to "
-                                       "memory and tasks need your OK", self._options(action))
+                return Decision("ask", "this conversation has read outside content (email or web), so lasting "
+                                       "changes to memory and tasks need your OK", self._options(action))
         if action.action_class == "egress":
             unbound = [n for n in action.credentials
                        if not (self.db.get("secrets", n, key="name") or {}).get("host")]
@@ -257,6 +266,24 @@ class Sentinel:
         self.bus.publish("approval", approval=row)
         return row
 
+    def expire(self, approval_id: int) -> None:
+        row = self.db.get("approvals", approval_id)
+        if row is None or row["status"] != "pending":
+            return
+        self.db.update("approvals", approval_id, status="expired", decided=time.time())
+        fut = self._waiters.pop(approval_id, None)
+        if fut and not fut.done():
+            fut.set_result((False, None))
+        self.bus.publish("approval", approval=self.db.get("approvals", approval_id))
+
+    def find_pending(self, action: Action) -> dict | None:
+        """An identical request already waiting for the user (e.g. a model retrying after PENDING)."""
+        for row in self.db.all("SELECT * FROM approvals WHERE status='pending' AND connector=? AND method=? "
+                               "AND target=?", (action.connector, action.method, action.target)):
+            if row["params"] == action.params:
+                return row
+        return None
+
     def expire_run(self, run_id: str) -> None:
         for row in self.db.all("SELECT id FROM approvals WHERE run_id=? AND status='pending'", (run_id,)):
             self.db.update("approvals", row["id"], status="expired", decided=time.time())
@@ -278,8 +305,11 @@ class Sentinel:
     def redact_secrets(self, text: str) -> str:
         """Responses can echo credentials back (e.g. a header-echo endpoint); never hand them to the model."""
         for s in self.db.all("SELECT name, value FROM secrets"):
-            if s["value"] and len(s["value"]) >= 4:
-                text = text.replace(s["value"], f"[credential {s['name']} redacted]")
+            v = s["value"]
+            if not v or len(v) < 4:
+                continue
+            for form in {v, json.dumps(v)[1:-1], quote(v, safe=""), quote_plus(v), quote(v)}:
+                text = text.replace(form, f"[credential {s['name']} redacted]")
         return text
 
     def inject_credentials(self, text: str, host: str) -> str:

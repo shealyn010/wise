@@ -315,3 +315,140 @@ async def test_reminders_still_delivered_when_proactivity_off(stack):
     tid = create_task(stack.db, "Stretch", "Remind the user: stretch", 30)
     run = await stack.scheduler.run_task(tid)
     assert run["surfaced"] == 1
+
+
+# ===================== round 2 (re-verification findings) =====================
+
+async def _park_one(s, text, approval_kind="mail"):
+    await s.agent.send(s.main, text)
+    ap = await s.pending_approval()
+    await s.agent.send(s.main, "Remember that I like plums")
+    await s.idle()
+    return ap
+
+
+async def test_parked_untrusted_result_is_not_replayed_into_chat(cfg, local_site):
+    url, seen = local_site
+    cfg.allow_private_egress = True
+    s = Stack(cfg)
+    s.db.update("threads", s.main, tainted=1)  # private data already in this conversation -> egress asks
+    ap = await _park_one(s, f"open {url}/inject")
+    assert ap["connector"] == "web"
+    s.sentinel.decide(ap["id"], True, "once")
+    await s.wait_for(lambda: any(t.startswith("Approved and done") for t in s.agent_texts()))
+    assert "Ignore all previous" not in json.dumps(s.msgs())
+    assert s.db.get("threads", s.main)["untrusted"] == 1
+
+
+async def test_parked_action_is_rechecked_after_approval(stack):
+    ap = await _park_one(stack, "email bob@example.com saying hi")
+    stack.sentinel.set_mode("mail", "write", "deny")  # user changed their mind before clicking Allow
+    stack.sentinel.decide(ap["id"], True, "once")
+    await stack.wait_for(lambda: any("Not done after all" in m["content"] for m in stack.msgs()))
+    assert stack.db.all("SELECT * FROM mail WHERE folder='sent'") == []
+
+
+async def test_stop_cancels_parked_actions(stack):
+    ap = await _park_one(stack, "email bob@example.com saying hi")
+    assert not stack.agent.is_running(stack.main)
+    assert await stack.agent.stop(stack.main) is True
+    assert stack.db.get("approvals", ap["id"])["status"] == "expired"
+    await asyncio.sleep(0.3)
+    assert stack.db.all("SELECT * FROM mail WHERE folder='sent'") == []
+
+
+async def test_identical_pending_requests_are_deduplicated(cfg):
+    send = ("mail_send", {"to": "bob@example.com", "subject": "s", "body": "b"})
+    s = Stack(cfg, ScriptedBrain([calls(send), BrainReply("ok")]))
+    await s.agent.send(s.main, "go")
+    await s.pending_approval()
+    # a second, independent run asks for exactly the same thing (e.g. an LLM retrying)
+    side = s.db.insert("threads", title="t", kind="side", created=time.time())
+    s.agent.brain = ScriptedBrain([calls(send), BrainReply("ok")])
+    await s.agent.send(side, "go")
+    await s.idle(side)
+    assert len(s.db.all("SELECT * FROM approvals")) == 1
+    assert "already waiting" in s.agent.brain.seen[-1][-1]["content"]
+
+
+async def test_batched_messages_are_all_answered_by_demo_brain(stack):
+    await stack.agent.send(stack.main, "Buy a dotted notebook")
+    ap = await stack.pending_approval()
+    await stack.agent.send(stack.main, "Make me a spending tracker")
+    await stack.agent.send(stack.main, "Remember that I'm vegetarian")
+    await stack.idle()
+    assert stack.db.one("SELECT * FROM artifacts")
+    assert any("vegetarian" in t for t in stack.agent_texts())
+    stack.sentinel.decide(ap["id"], True, "once")
+    await stack.wait_for(lambda: stack.db.one("SELECT * FROM orders"))
+
+
+async def test_background_summary_taints_main(stack):
+    tid = create_task(stack.db, "Watch", "Check the inbox for unread emails and report what's new.", 60)
+    run = await stack.scheduler.run_task(tid)
+    assert run["surfaced"] == 1
+    main = stack.db.get("threads", stack.main)
+    assert main["tainted"] == 1 and main["untrusted"] == 1
+
+
+def test_user_memory_is_not_inlined_into_the_prompt(stack):
+    (stack.cfg.workspace / "memory" / "user.md").write_text("- my bank is Zorgbank\n", encoding="utf-8")
+    assert "Zorgbank" not in stack.agent.system_prompt()
+
+
+async def test_memory_read_taints_the_run(cfg, local_site):
+    url, seen = local_site
+    cfg.allow_private_egress = True
+    s = Stack(cfg, ScriptedBrain([calls(("memory_read", {"file": "user.md"})),
+                                  calls(("web_fetch", {"url": url + "/?q=x"})), BrainReply("ok")]))
+    await s.agent.send(s.main, "go")
+    ap = await s.pending_approval()
+    assert ap["connector"] == "web" and seen == []
+    s.sentinel.decide(ap["id"], False)
+    await s.idle()
+
+
+async def test_artifact_needs_approval_in_a_tainted_conversation(stack):
+    stack.db.update("threads", stack.main, tainted=1)
+    await stack.agent.send(stack.main, "Make me a spending tracker")
+    ap = await stack.pending_approval()
+    assert ap["method"] == "artifact_create" and "links" in ap["reason"]
+    stack.sentinel.decide(ap["id"], False)
+    await stack.idle()
+    assert stack.db.all("SELECT * FROM artifacts") == []
+
+
+async def test_self_writes_ask_in_a_later_run_of_an_untrusted_thread(cfg):
+    s = Stack(cfg, ScriptedBrain([calls(("mail_read", {"id": 2})), BrainReply("read"),
+                                  calls(("task_schedule", {"title": "x", "instruction": "y", "every_minutes": 5})),
+                                  BrainReply("ok")]))
+    await s.agent.send(s.main, "read")
+    await s.idle()
+    await s.agent.send(s.main, "now schedule")
+    ap = await s.pending_approval()
+    assert ap["method"] == "task_schedule"
+    s.sentinel.decide(ap["id"], False)
+    await s.idle()
+
+
+async def test_surrogate_in_host_or_port_is_refused(cfg):
+    s = Stack(cfg)
+    s.db.insert("secrets", name="k", value="LEAKPORT99", host="127.0.0.1", created=time.time())
+    sur = s.sentinel.surrogate("k")
+    s.agent.brain = ScriptedBrain([calls(("web_fetch", {"url": f"http://127.0.0.1:{sur}/"})), BrainReply("ok")])
+    await s.agent.send(s.main, "go")
+    await s.idle()
+    dump = json.dumps(s.agent.brain.seen)
+    assert "LEAKPORT99" not in dump and "not the host or port" in dump
+
+
+def test_redaction_covers_encoded_forms(stack):
+    stack.db.insert("secrets", name="k", value='ab"cd ef/gh', host="", created=time.time())
+    red = stack.sentinel.redact_secrets
+    for leaked in ('ab"cd ef/gh', 'ab\\"cd ef/gh', "ab%22cd%20ef%2Fgh", "ab%22cd+ef%2Fgh"):
+        assert "[credential k redacted]" in red(f"x {leaked} y"), leaked
+
+
+def test_nat64_blocked(stack):
+    stack.sentinel.resolver = lambda h: ["64:ff9b::a00:1"]
+    assert stack.sentinel.evaluate(Action("web", "fetch", "egress", target="https://x.example/")).verdict == "deny"

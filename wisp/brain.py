@@ -163,6 +163,7 @@ class DemoBrain(Brain):
     """Keyword-routed, multi-stage planner. Each intent sees the tool results so far."""
 
     name = "demo"
+    one_at_a_time = True  # handles a batch of new messages one by one, like a person reading them in order
 
     async def complete(self, messages: list[dict], tools: list[dict]) -> BrainReply:
         i = _last_user_index(messages)
