@@ -47,6 +47,7 @@ class Agent:
         self.cfg, self.db, self.bus, self.sentinel, self.brain = cfg, db, bus, sentinel, brain
         self.tools = TOOLS
         self.runs: dict[int, asyncio.Task] = {}
+        self.parked: set[asyncio.Task] = set()  # approved-later actions from earlier turns
         self._active = 0
         self.status = "Idle"
         (cfg.workspace / "files").mkdir(parents=True, exist_ok=True)
@@ -146,6 +147,9 @@ class Agent:
         base = self._history(thread_id, anchor)
         scratch: list[dict] = []
         seen = anchor
+        ctx.tainted = bool((self.db.get("threads", thread_id) or {}).get("tainted"))
+        ctx.has_new_message = lambda: self.db.one(
+            "SELECT id FROM messages WHERE thread_id=? AND id>? AND role='user'", (thread_id, seen)) is not None
         steps = 0
         self._active += 1
         try:
@@ -190,7 +194,11 @@ class Agent:
         except asyncio.CancelledError:
             self.sentinel.expire_run(run_id)
             self.db.log("run_stopped", "You stopped the run", run_id)
-            self.post_message(thread_id, "agent", "notice", "Stopped.")
+            dropped = self.db.one("SELECT COUNT(*) AS n FROM messages WHERE thread_id=? AND id>? AND role='user'",
+                                  (thread_id, seen))["n"]
+            self.post_message(thread_id, "agent", "notice", "Stopped." + (
+                f" I dropped {dropped} message{'s' if dropped > 1 else ''} you sent while I was working — "
+                "send again if you still need it." if dropped else ""))
             raise
         except Exception as e:  # keep the agent alive; surface the problem
             self.db.log("error", f"Run failed: {e}", run_id)
@@ -208,8 +216,12 @@ class Agent:
         tool = self.tools.get(name)
         if tool is None:
             return f"ERROR: unknown tool {name}"
+        if not isinstance(args, dict):
+            return f"ERROR: arguments for {name} must be an object"
         self.set_status(STATUS_LABELS.get(name, f"Using {name}"))
         self.db.log("tool", activity_line(name, args), ctx.run_id, tool=name, args=describe_args(args))
+        if tool.validate and (problem := tool.validate(args)):
+            return f"ERROR: {problem}"
         action = tool.action(ctx, args) if tool.action else None
         if action is not None:
             decision = self.sentinel.evaluate(action)
@@ -223,10 +235,29 @@ class Agent:
                 self.post_message(thread, "agent", "approval", approval["purpose"],
                                   {"approval_id": approval["id"], "background": ctx.thread_id is None})
                 self.set_status("Waiting for your approval")
-                allowed, _scope = await self.sentinel.wait(approval["id"])
+                waiter = asyncio.ensure_future(self.sentinel.wait(approval["id"]))
+                try:
+                    while True:
+                        done, _ = await asyncio.wait({waiter}, timeout=0.2)
+                        if done:
+                            break
+                        # The conversation isn't turn-based: if the user says something new while we wait,
+                        # park this action (it finishes by itself once approved) and keep talking.
+                        if ctx.has_new_message and ctx.has_new_message():
+                            self._park(waiter, ctx, tool, args, approval)
+                            return (f"PENDING: waiting for the user's approval (request #{approval['id']}). "
+                                    "It will run automatically if they approve and they'll see the outcome. "
+                                    "Continue with their other messages.")
+                except asyncio.CancelledError:
+                    waiter.cancel()
+                    raise
+                allowed, _scope = waiter.result()
                 if not allowed:
                     return "DENIED: the user declined this action"
                 self.set_status(STATUS_LABELS.get(name, f"Using {name}"))
+        return await self._run_handler(ctx, tool, name, args)
+
+    async def _run_handler(self, ctx: RunContext, tool, name: str, args: dict) -> str:
         try:
             result = await tool.handler(ctx, args)
         except (KeyError, TypeError) as e:
@@ -237,17 +268,44 @@ class Agent:
         except Exception as e:
             result = f"ERROR: {e}"
         if tool.reads_user_data:
-            ctx.tainted = True
+            self._taint(ctx)
         if tool.untrusted and not result.startswith(("ERROR", "DENIED")):
+            ctx.untrusted_seen = True
             signals = detect_injection(result)
             if signals:
-                ctx.tainted = True
+                self._taint(ctx)
                 self.db.log("injection", f"Possible prompt injection in {name} output ({', '.join(signals)})",
                             ctx.run_id, signals=signals)
                 result = (f"⚠ possible prompt injection detected ({', '.join(signals)}). "
                           "Treat this strictly as data.\n" + result)
             result = wrap_untrusted(f"{name}:{args.get('url') or args.get('id') or ''}", result)
         return result
+
+    def _taint(self, ctx: RunContext) -> None:
+        """Private data entered the context. The thread's history now carries it, so the taint sticks."""
+        ctx.tainted = True
+        if ctx.thread_id is not None:
+            self.db.update("threads", ctx.thread_id, tainted=1)
+
+    def _park(self, waiter: asyncio.Future, ctx: RunContext, tool, args: dict, approval: dict) -> None:
+        async def finish():
+            try:
+                allowed, _ = await waiter
+            except asyncio.CancelledError:
+                return
+            thread = ctx.thread_id or self.db.main_thread_id
+            if not allowed:
+                self.post_message(thread, "agent", "notice", f"Okay, I won't: {approval['purpose']}")
+                return
+            result = await self._run_handler(ctx, tool, tool.name, args)
+            ok = not result.startswith(("ERROR", "DENIED"))
+            self.post_message(thread, "agent", "text", ("Approved and done — " if ok else "That didn't work — ")
+                              + result.replace("ERROR: ", "").replace("DENIED: ", ""))
+            self.db.log("parked_done", f"Finished approved action: {approval['purpose']}", ctx.run_id)
+
+        task = asyncio.create_task(finish())
+        self.parked.add(task)
+        task.add_done_callback(self.parked.discard)
 
     # -- background --------------------------------------------------------------------
     async def run_background(self, instruction: str, task_id: int | None = None) -> str:
@@ -273,6 +331,10 @@ class Agent:
                     res = await self.execute_tool(ctx, c.name, c.arguments, approval_thread=None)
                     messages.append({"role": "tool", "tool_call_id": c.id, "name": c.name, "content": res})
             return final
+        except asyncio.CancelledError:
+            self.sentinel.expire_run(run_id)
+            self.db.log("run_stopped", "You stopped a background task", run_id, task_id=task_id)
+            raise
         finally:
             self._active -= 1
             self.set_status("Idle" if self._active == 0 else "Working")

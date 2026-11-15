@@ -12,11 +12,19 @@ def filter_sensitive_email(text: str) -> tuple[str, int]:
         count += 1
         return m.group(0).replace(m.group(2), "[redacted one-time code]")
 
-    text = re.sub(
-        r'(?i)\b(code|passcode|one-time|otp|verification|pin)\b[^\d\n]{0,40}?(\d{4,8})\b',
-        replace_code,
-        text,
-    )
+    # A code may be written plainly ("482913") or grouped ("482 913", "48-29-13").
+    code = r'(\d(?:[ -]?\d){3,7})'
+    keyword = r'(code|passcode|one-time|otp|verification|pin|2fa|login)'
+    # keyword ... code   ("Your verification code is 482913", "login code: 774411")
+    text = re.sub(rf'(?i)\b{keyword}\b[^\d\n]{{0,40}}?{code}\b', replace_code, text)
+
+    def replace_code_first(m):
+        nonlocal count
+        count += 1
+        return m.group(0).replace(m.group(1), "[redacted one-time code]", 1)
+
+    # code ... keyword   ("558812 is your verification code")
+    text = re.sub(rf'(?i)\b{code}\b[^\d\n]{{0,30}}?\b{keyword}\b', replace_code_first, text)
 
     def replace_link(m):
         nonlocal count

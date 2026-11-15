@@ -15,12 +15,14 @@ def _norm(s: str) -> str:
 
 def worth_surfacing(previous: str, result: str, proactivity: str) -> bool:
     """The bar for an unprompted message is high: new information, or something explicitly due."""
-    if not result.strip() or proactivity == "off":
+    if not result.strip():
+        return False
+    if result.startswith("⏰"):  # reminders the user explicitly asked for are always delivered
+        return True
+    if proactivity == "off":
         return False
     if result.lstrip().upper().startswith("NOTHING NEW") or "nothing new" in result.lower():
         return False
-    if result.startswith("⏰"):  # reminders the user asked for are always delivered
-        return True
     changed = _norm(previous) != _norm(result)
     if proactivity == "low":
         return changed and bool(re.search(r"⚠|urgent|due|deadline|important", result, re.I))
@@ -31,7 +33,7 @@ class Scheduler:
     def __init__(self, db: DB, agent: Agent, tick: float = 10):
         self.db, self.agent, self.tick = db, agent, tick
         self._task: asyncio.Task | None = None
-        self._lock = asyncio.Lock()
+        self.running: dict[int, asyncio.Task] = {}  # task_id -> the job running it
 
     def start(self) -> None:
         if self._task is None:
@@ -49,22 +51,49 @@ class Scheduler:
     async def _loop(self) -> None:
         while True:
             try:
-                await self.run_due()
+                await self.run_due(wait=False)
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # never let the scheduler die
                 self.db.log("error", f"Scheduler error: {e}")
             await asyncio.sleep(self.tick)
 
-    async def run_due(self, now: float | None = None) -> int:
+    def is_running(self, task_id: int) -> bool:
+        job = self.running.get(task_id)
+        return job is not None and not job.done()
+
+    def cancel(self, task_id: int) -> bool:
+        job = self.running.get(task_id)
+        if job is None or job.done():
+            return False
+        job.cancel()
+        return True
+
+    async def stop_task(self, task_id: int) -> bool:
+        job = self.running.get(task_id)
+        if not self.cancel(task_id):
+            return False
+        try:
+            await job
+        except (asyncio.CancelledError, Exception):
+            pass
+        return True
+
+    async def run_due(self, now: float | None = None, wait: bool = True) -> int:
+        """Start every due task. Tasks run independently, so one waiting for approval blocks no other."""
         now = now or time.time()
-        due = self.db.all("SELECT * FROM tasks WHERE enabled=1 AND next_run<=? ORDER BY next_run", (now,))
-        for t in due:
-            await self.run_task(t["id"])
-        return len(due)
+        due = [t for t in self.db.all("SELECT * FROM tasks WHERE enabled=1 AND next_run<=? ORDER BY next_run", (now,))
+               if not self.is_running(t["id"])]
+        jobs = [asyncio.create_task(self.run_task(t["id"])) for t in due]
+        if wait and jobs:
+            await asyncio.gather(*jobs, return_exceptions=True)
+        return len(jobs)
 
     async def run_task(self, task_id: int) -> dict:
-        async with self._lock:
+        if self.is_running(task_id) and self.running[task_id] is not asyncio.current_task():
+            raise RuntimeError("task already running")
+        self.running[task_id] = asyncio.current_task()
+        try:
             t = self.db.get("tasks", task_id)
             if t is None:
                 raise KeyError(task_id)
@@ -74,6 +103,10 @@ class Scheduler:
             try:
                 result = await self.agent.run_background(t["instruction"], task_id=task_id)
                 status = "done"
+            except asyncio.CancelledError:
+                self.db.update("task_runs", run_id, finished=time.time(), status="stopped", summary="Stopped by you")
+                self.agent.bus.publish("tasks")
+                raise
             except Exception as e:
                 result, status = f"Failed: {e}", "failed"
             surfaced = status == "done" and worth_surfacing(t["last_result"], result,
@@ -88,3 +121,6 @@ class Scheduler:
                 self.db.log("proactive", f"Told you about “{t['title']}”", None, task_id=task_id)
             self.agent.bus.publish("tasks")
             return self.db.get("task_runs", run_id)
+        finally:
+            if self.running.get(task_id) is asyncio.current_task():
+                self.running.pop(task_id, None)

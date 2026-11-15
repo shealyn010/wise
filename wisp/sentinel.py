@@ -32,12 +32,17 @@ SCOPE_LABELS = {
 
 # Default policy per action class when the user hasn't set one.
 DEFAULT_MODES = {"read": "allow", "write": "ask", "egress": "allow", "purchase": "ask"}
+# Per-connector overrides of DEFAULT_MODES.
+CONNECTOR_DEFAULTS = {("self", "write"): "allow"}
 CONNECTORS = {
     "mail": {"label": "Mail", "classes": ["read", "write"]},
     "calendar": {"label": "Calendar", "classes": ["read", "write"]},
     "shop": {"label": "Shopping", "classes": ["read", "purchase"]},
     "web": {"label": "Web browsing", "classes": ["egress"]},
+    # The agent's own persistent state: memory files, scheduled tasks, artifacts.
+    "self": {"label": "Agent memory & tasks", "classes": ["write"]},
 }
+ALWAYS_ON = {"web", "self"}
 # Stand-in for a malicious-site list.
 BLOCKED_HOSTS = {"malware.test", "phishing.example", "evil.example"}
 SURROGATE_RE = re.compile(r"wsp_sur_[0-9a-f]{16}")
@@ -55,6 +60,8 @@ class Action:
     run_id: str | None = None
     task_id: int | None = None
     http_method: str = "GET"
+    credentials: list[str] = field(default_factory=list)  # names of stored secrets the request carries
+    untrusted_seen: bool = False  # the run has ingested outside content (mail, web) this run
 
 
 @dataclass
@@ -76,7 +83,9 @@ class Sentinel:
     # -- policy --------------------------------------------------------------
     def mode(self, connector: str, action_class: str) -> str:
         row = self.db.one("SELECT mode FROM policies WHERE connector=? AND action_class=?", (connector, action_class))
-        return row["mode"] if row else DEFAULT_MODES.get(action_class, "ask")
+        if row:
+            return row["mode"]
+        return CONNECTOR_DEFAULTS.get((connector, action_class), DEFAULT_MODES.get(action_class, "ask"))
 
     def set_mode(self, connector: str, action_class: str, mode: str) -> None:
         if mode not in {"allow", "ask", "deny"}:
@@ -90,7 +99,7 @@ class Sentinel:
         )
 
     def is_connected(self, connector: str) -> bool:
-        if connector not in CONNECTORS or connector == "web":
+        if connector not in CONNECTORS or connector in ALWAYS_ON:
             return True
         row = self.db.get("connections", connector)
         return bool(row and row["connected"])
@@ -100,7 +109,7 @@ class Sentinel:
         u = urlparse(url)
         if u.scheme not in {"http", "https"}:
             return f"scheme '{u.scheme}' is not allowed"
-        host = (u.hostname or "").lower()
+        host = (u.hostname or "").lower().rstrip(".")
         if not host:
             return "missing host"
         if host in BLOCKED_HOSTS or any(host.endswith("." + b) for b in BLOCKED_HOSTS):
@@ -111,8 +120,11 @@ class Sentinel:
             except OSError:
                 return f"could not resolve {host}"
             for a in addrs:
-                ip = ipaddress.ip_address(a)
-                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                ip = ipaddress.ip_address(a.split("%")[0])
+                if getattr(ip, "ipv4_mapped", None):
+                    ip = ip.ipv4_mapped
+                # Anything that isn't globally routable: private, loopback, link-local, CGNAT, reserved...
+                if not ip.is_global or ip.is_multicast:
                     return f"{host} resolves to a private address ({a}) — blocked to prevent SSRF"
         return None
 
@@ -123,6 +135,11 @@ class Sentinel:
             reason = self.check_egress(action.target)
             if reason:
                 return Decision("deny", reason)
+            host = (urlparse(action.target).hostname or "").lower().rstrip(".")
+            for name in action.credentials:
+                row = self.db.get("secrets", name, key="name")
+                if row and row["host"] and row["host"].lower() != host:
+                    return Decision("deny", f"credential '{name}' may only be sent to {row['host']}")
         mode = self.mode(action.connector, action.action_class)
         if mode == "deny":
             return Decision("deny", f"your policy denies {action.connector} {action.action_class} actions")
@@ -130,9 +147,21 @@ class Sentinel:
             return Decision("allow", "matches an existing grant")
         if action.action_class == "purchase":
             return Decision("ask", "every purchase needs your approval", ["once"])
+        if action.connector == "self":
+            if action.target == "identity.md":
+                return Decision("ask", "this changes your agent's core identity and instructions",
+                                self._options(action))
+            if action.untrusted_seen:
+                return Decision("ask", "this run read outside content (email or web), so lasting changes to "
+                                       "memory and tasks need your OK", self._options(action))
         if action.action_class == "egress":
+            unbound = [n for n in action.credentials
+                       if not (self.db.get("secrets", n, key="name") or {}).get("host")]
+            if unbound:
+                return Decision("ask", f"this sends your stored credential '{unbound[0]}' to {action.target}",
+                                self._options(action))
             if action.tainted:
-                return Decision("ask", "this run has read your private data, so outbound requests need approval",
+                return Decision("ask", "this conversation has read your private data, so outbound requests need approval",
                                 self._options(action))
             if action.http_method.upper() != "GET":
                 return Decision("ask", f"{action.http_method} requests can change things on the web",
@@ -147,14 +176,15 @@ class Sentinel:
 
     def _grant_target(self, action: Action) -> str:
         if action.action_class == "egress":
-            return (urlparse(action.target).hostname or "").lower()
-        return action.target or "*"
+            return (urlparse(action.target).hostname or "").lower().rstrip(".")
+        # Never widen to a wildcard: an empty target only ever matches an empty target.
+        return action.target
 
     def _matching_grant(self, action: Action) -> dict | None:
         now = time.time()
         target = self._grant_target(action)
         for g in self.db.all("SELECT * FROM grants WHERE connector=? AND method=?", (action.connector, action.method)):
-            if g["target"] not in ("*", target):
+            if g["target"] != target:
                 continue
             if g["scope"] == "always":
                 return g
@@ -240,6 +270,18 @@ class Sentinel:
     def surrogate(name: str) -> str:
         return "wsp_sur_" + hashlib.sha256(("wisp:" + name).encode()).hexdigest()[:16]
 
+    def referenced_secrets(self, *texts: str) -> list[str]:
+        names = {self.surrogate(s["name"]): s["name"] for s in self.db.all("SELECT name FROM secrets")}
+        found = {names[m] for t in texts for m in SURROGATE_RE.findall(t or "") if m in names}
+        return sorted(found)
+
+    def redact_secrets(self, text: str) -> str:
+        """Responses can echo credentials back (e.g. a header-echo endpoint); never hand them to the model."""
+        for s in self.db.all("SELECT name, value FROM secrets"):
+            if s["value"] and len(s["value"]) >= 4:
+                text = text.replace(s["value"], f"[credential {s['name']} redacted]")
+        return text
+
     def inject_credentials(self, text: str, host: str) -> str:
         """Swap surrogate tokens for real secrets at the network boundary.
 
@@ -252,7 +294,7 @@ class Sentinel:
             s = secrets.get(m.group(0))
             if s is None:
                 return m.group(0)
-            if s["host"] and s["host"].lower() != host.lower():
+            if s["host"] and s["host"].lower() != host.lower().rstrip("."):
                 raise PermissionError(f"secret '{s['name']}' may only be sent to {s['host']}")
             return s["value"]
 

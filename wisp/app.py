@@ -4,15 +4,16 @@ from __future__ import annotations
 import asyncio
 import json
 import mimetypes
+import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 from fastapi import Body, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import connectors, ideas
 from .agent import Agent, workspace_listing
@@ -21,7 +22,7 @@ from .config import Config
 from .db import DB
 from .events import EventBus
 from .scheduler import Scheduler
-from .sentinel import CONNECTORS, DEFAULT_MODES, SCOPE_LABELS, Sentinel
+from .sentinel import ALWAYS_ON, CONNECTORS, DEFAULT_MODES, SCOPE_LABELS, Sentinel
 from .tools import MEMORY_NAME, create_goal, create_task
 
 # Windows' registry often maps .js to text/plain, which browsers refuse for module scripts.
@@ -33,7 +34,55 @@ PROACTIVITY = ("off", "low", "normal", "high")
 
 
 class Text(BaseModel):
-    text: str
+    text: str = Field(max_length=20000)
+
+
+USER_CONNECTORS = [c for c in CONNECTORS if c not in ALWAYS_ON]
+ARTIFACT_CSP = ("sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; "
+                "style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'; "
+                "frame-ancestors 'self'")
+SECRET_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+COLOR = re.compile(r"^#[0-9a-fA-F]{3,8}$")
+
+
+def _str(data: dict, key: str, *, required: bool = False, max_len: int = 200, min_len: int = 0,
+         default: Any = None) -> Any:
+    """Typed field access: wrong types become 400s instead of 500s."""
+    if key not in data or data[key] is None:
+        if required:
+            raise HTTPException(400, f"{key} is required")
+        return default
+    v = data[key]
+    if not isinstance(v, str):
+        raise HTTPException(400, f"{key} must be a string")
+    v = v.strip()
+    if len(v) < min_len or (required and not v):
+        raise HTTPException(400, f"{key} must not be empty")
+    if len(v) > max_len:
+        raise HTTPException(400, f"{key} is too long (max {max_len})")
+    return v
+
+
+def _int(data: dict, key: str, lo: int, hi: int, *, required: bool = False, default: Any = None) -> Any:
+    if key not in data or data[key] is None:
+        if required:
+            raise HTTPException(400, f"{key} is required")
+        return default
+    v = data[key]
+    if isinstance(v, bool) or not isinstance(v, int):
+        raise HTTPException(400, f"{key} must be a whole number")
+    if not lo <= v <= hi:
+        raise HTTPException(400, f"{key} must be between {lo} and {hi}")
+    return v
+
+
+def _bool01(data: dict, key: str) -> Any:
+    if key not in data:
+        return None
+    v = data[key]
+    if isinstance(v, bool) or v in (0, 1):
+        return int(v)
+    raise HTTPException(400, f"{key} must be true/false")
 
 
 class Onboarding(BaseModel):
@@ -62,6 +111,8 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
     cfg = cfg or Config()
     db = DB(cfg.db_path)
     connectors.seed(db)
+    # A pending approval belongs to a run that died with the previous process: nothing waits on it.
+    db.execute("UPDATE approvals SET status='expired', decided=? WHERE status='pending'", (time.time(),))
     bus = EventBus()
     sentinel = Sentinel(db, bus, allow_private_egress=cfg.allow_private_egress)
     agent = Agent(cfg, db, bus, sentinel, brain or make_brain(cfg))
@@ -79,6 +130,20 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
     app = FastAPI(title="Wisp", lifespan=lifespan)
     app.state.cfg, app.state.db, app.state.bus = cfg, db, bus
     app.state.sentinel, app.state.agent, app.state.scheduler = sentinel, agent, scheduler
+
+    allowed_hosts = {"127.0.0.1", "localhost", "[::1]", "testserver", *cfg.allowed_hosts}
+
+    @app.middleware("http")
+    async def request_guard(request: Request, call_next):
+        host = request.headers.get("host", "")
+        host = host[:host.index("]") + 1] if host.startswith("[") else host.split(":")[0]
+        if host.lower() not in allowed_hosts:  # blocks DNS-rebinding style access
+            return JSONResponse({"detail": f"host '{host}' not allowed"}, status_code=400)
+        if (request.url.path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS")
+                and request.headers.get("x-wisp") != "1"):
+            # A custom header can't be sent cross-site without a CORS preflight we never grant.
+            return JSONResponse({"detail": "missing X-Wisp header"}, status_code=403)
+        return await call_next(request)
 
     def need(row: Any, what: str = "item") -> Any:
         if row is None:
@@ -106,12 +171,13 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
         db.update("profile", 1, name=o.name.strip()[:40], avatar=o.avatar[:8], color=o.color[:16],
                   vibe=o.vibe.strip()[:300] or db.profile()["vibe"], onboarded=1)
         for c in o.connectors:
-            if c in CONNECTORS and c != "web":
+            if c in USER_CONNECTORS:
                 db.execute("UPDATE connections SET connected=1 WHERE id=?", (c,))
         for key in o.starter_tasks:
             if key in STARTER_TASKS:
                 title, instr, every = STARTER_TASKS[key]
-                create_task(db, title, instr, every, first_run_in=5)
+                if not db.one("SELECT id FROM tasks WHERE title=?", (title,)):
+                    create_task(db, title, instr, every, first_run_in=5)
         ident = cfg.workspace / "memory" / "identity.md"
         ident.write_text(ident.read_text(encoding="utf-8").replace("I am Wisp,", f"I am {o.name.strip()},", 1)
                          if ident.exists() else f"# Identity\nI am {o.name}.\n", encoding="utf-8")
@@ -122,9 +188,14 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
 
     @app.put("/api/profile")
     def update_profile(data: dict = Body(...)):
-        allowed = {k: v for k, v in data.items() if k in {"name", "avatar", "color", "vibe", "proactivity"}}
+        allowed = {"name": _str(data, "name", max_len=40, min_len=1), "avatar": _str(data, "avatar", max_len=8, min_len=1),
+                   "color": _str(data, "color", max_len=16), "vibe": _str(data, "vibe", max_len=300),
+                   "proactivity": _str(data, "proactivity", max_len=10)}
+        allowed = {k: v for k, v in allowed.items() if v is not None}
         if "proactivity" in allowed and allowed["proactivity"] not in PROACTIVITY:
             raise HTTPException(400, f"proactivity must be one of {PROACTIVITY}")
+        if "color" in allowed and not COLOR.match(allowed["color"]):
+            raise HTTPException(400, "color must be a hex colour like #5b4bff")
         db.update("profile", 1, **allowed)
         bus.publish("profile")
         return db.profile()
@@ -136,7 +207,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
 
     @app.post("/api/threads")
     def new_thread(data: dict = Body(default={})):
-        tid = db.insert("threads", title=(data.get("title") or "New side chat")[:80], kind="side",
+        tid = db.insert("threads", title=_str(data, "title", max_len=80) or "New side chat", kind="side",
                         created=time.time())
         bus.publish("threads")
         return db.get("threads", tid)
@@ -146,7 +217,8 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
         t = need(db.get("threads", tid), "thread")
         if t["kind"] == "main" and data.get("archived"):
             raise HTTPException(400, "the main thread can't be archived")
-        db.update("threads", tid, **{k: v for k, v in data.items() if k in {"title", "archived"}})
+        changes = {"title": _str(data, "title", max_len=80, min_len=1), "archived": _bool01(data, "archived")}
+        db.update("threads", tid, **{k: v for k, v in changes.items() if v is not None})
         bus.publish("threads")
         return db.get("threads", tid)
 
@@ -180,9 +252,9 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
 
     @app.get("/api/search")
     def search(q: str):
-        like = f"%{q}%"
+        like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         return db.all("SELECT m.*, t.title AS thread_title FROM messages m JOIN threads t ON t.id=m.thread_id "
-                      "WHERE m.content LIKE ? AND m.kind IN ('text','proactive','options') ORDER BY m.id DESC LIMIT 50",
+                      "WHERE m.content LIKE ? ESCAPE '\\' AND m.kind IN ('text','proactive','options') ORDER BY m.id DESC LIMIT 50",
                       (like,))
 
     # ---------------------------------------------------------------- approvals & permissions
@@ -226,6 +298,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
 
     @app.delete("/api/grants/{gid}")
     def revoke(gid: int):
+        need(db.get("grants", gid), "grant")
         sentinel.revoke(gid)
         db.log("settings", f"Revoked grant #{gid}")
         return {"ok": True}
@@ -233,13 +306,15 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
     # ---------------------------------------------------------------- connections & secure storage
     @app.get("/api/connections")
     def connections_list():
-        return [{"id": c, "label": m["label"], "connected": sentinel.is_connected(c), "always_on": c == "web"}
-                for c, m in CONNECTORS.items()]
+        return [{"id": c, "label": m["label"], "connected": sentinel.is_connected(c), "always_on": c in ALWAYS_ON}
+                for c, m in CONNECTORS.items() if c != "self"]
 
     @app.post("/api/connections/{cid}")
     def set_connection(cid: str, data: dict = Body(...)):
-        if cid not in CONNECTORS or cid == "web":
+        if cid not in USER_CONNECTORS:
             raise HTTPException(400, "unknown or fixed connector")
+        if not isinstance(data.get("connected"), bool):
+            raise HTTPException(400, "connected must be true or false")
         db.execute("INSERT INTO connections (id, connected) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET "
                    "connected=excluded.connected", (cid, int(bool(data.get("connected")))))
         db.log("settings", f"{'Connected' if data.get('connected') else 'Disconnected'} {CONNECTORS[cid]['label']}")
@@ -252,17 +327,22 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
 
     @app.post("/api/secrets")
     def secrets_add(data: dict = Body(...)):
-        name, value = (data.get("name") or "").strip(), data.get("value") or ""
-        if not name or not value:
-            raise HTTPException(400, "name and value required")
+        name = _str(data, "name", required=True, max_len=64)
+        value = _str(data, "value", required=True, max_len=4096)
+        host = (_str(data, "host", max_len=253) or "").lower().rstrip(".")
+        if not SECRET_NAME.match(name):
+            raise HTTPException(400, "name may use letters, digits, dot, dash and underscore")
+        if len(value) < 4:
+            raise HTTPException(400, "secret value is too short")
         db.execute("INSERT INTO secrets (name, value, host, created) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO "
                    "UPDATE SET value=excluded.value, host=excluded.host",
-                   (name, value, (data.get("host") or "").strip().lower(), time.time()))
+                   (name, value, host, time.time()))
         db.log("settings", f"Stored credential “{name}” in secure storage")
         return secrets_list()
 
     @app.delete("/api/secrets/{name}")
     def secrets_delete(name: str):
+        need(db.get("secrets", name, key="name"), "secret")
         db.execute("DELETE FROM secrets WHERE name=?", (name,))
         return secrets_list()
 
@@ -287,38 +367,64 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
                     "tasks": [t for t in tasks if t["goal_id"] == g["id"]]}
         return [tree(g) for g in by_parent.get(None, [])]
 
+    def check_parent(gid: int | None, parent_id: int | None) -> None:
+        if parent_id is None:
+            return
+        need(db.get("goals", parent_id), "parent goal")
+        seen, p = set(), parent_id
+        while p is not None and p not in seen:
+            if p == gid:
+                raise HTTPException(400, "that would make a goal its own ancestor")
+            seen.add(p)
+            p = (db.get("goals", p) or {}).get("parent_id")
+
     @app.post("/api/goals")
     def add_goal(data: dict = Body(...)):
-        if not (data.get("title") or "").strip():
-            raise HTTPException(400, "title required")
-        gid = create_goal(db, data["title"].strip(), data.get("steps") or [], data.get("category") or "Personal",
-                          data.get("parent_id"), data.get("notes") or "")
+        title = _str(data, "title", required=True, max_len=200)
+        steps = data.get("steps") or []
+        if not isinstance(steps, list) or not all(isinstance(x, str) and x.strip() for x in steps) or len(steps) > 30:
+            raise HTTPException(400, "steps must be a list of up to 30 non-empty strings")
+        parent = _int(data, "parent_id", 1, 2**62)
+        check_parent(None, parent)
+        gid = create_goal(db, title, [x.strip()[:200] for x in steps], _str(data, "category", max_len=40) or "Personal",
+                          parent, _str(data, "notes", max_len=2000) or "")
         bus.publish("goals")
         return db.get("goals", gid)
 
     @app.patch("/api/goals/{gid}")
     def edit_goal(gid: int, data: dict = Body(...)):
         need(db.get("goals", gid), "goal")
-        changes = {k: v for k, v in data.items() if k in {"title", "notes", "category", "status", "position", "parent_id"}}
+        changes = {"title": _str(data, "title", max_len=200, min_len=1), "notes": _str(data, "notes", max_len=2000),
+                   "category": _str(data, "category", max_len=40, min_len=1), "status": _str(data, "status", max_len=10),
+                   "position": _int(data, "position", 0, 10000)}
+        changes = {k: v for k, v in changes.items() if v is not None}
+        if "parent_id" in data:
+            parent = _int(data, "parent_id", 1, 2**62)
+            check_parent(gid, parent)
+            changes["parent_id"] = parent
         if "status" in changes:
             if changes["status"] not in ("active", "done"):
                 raise HTTPException(400, "bad status")
             changes["completed"] = time.time() if changes["status"] == "done" else None
-        if changes.get("parent_id") == gid:
-            raise HTTPException(400, "a goal can't be its own parent")
         db.update("goals", gid, **changes)
         bus.publish("goals")
         return db.get("goals", gid)
 
     @app.delete("/api/goals/{gid}")
     def delete_goal(gid: int):
-        ids, frontier = [gid], [gid]
+        need(db.get("goals", gid), "goal")
+        ids, frontier = {gid}, [gid]
         while frontier:
-            kids = [r["id"] for r in db.all(f"SELECT id FROM goals WHERE parent_id IN ({','.join('?' * len(frontier))})", frontier)]
-            ids += kids
+            kids = [r["id"] for r in db.all(f"SELECT id FROM goals WHERE parent_id IN ({','.join('?' * len(frontier))})", frontier)
+                    if r["id"] not in ids]
+            ids.update(kids)
             frontier = kids
-        db.execute(f"DELETE FROM goals WHERE id IN ({','.join('?' * len(ids))})", ids)
-        db.execute(f"UPDATE tasks SET goal_id=NULL WHERE goal_id IN ({','.join('?' * len(ids))})", ids)
+        ids = sorted(ids)
+        marks = ",".join("?" * len(ids))
+        db.execute(f"DELETE FROM goals WHERE id IN ({marks})", ids)
+        # A check-in for a goal that no longer exists is pointless: remove linked background tasks too.
+        db.execute(f"DELETE FROM tasks WHERE goal_id IN ({marks})", ids)
+        bus.publish("tasks")
         bus.publish("goals")
         return {"deleted": ids}
 
@@ -335,27 +441,36 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
     def tasks():
         rows = db.all("SELECT * FROM tasks ORDER BY next_run")
         for t in rows:
+            t["running"] = scheduler.is_running(t["id"])
             t["runs"] = db.all("SELECT * FROM task_runs WHERE task_id=? ORDER BY id DESC LIMIT 5", (t["id"],))
         return rows
 
     @app.post("/api/tasks")
     def add_task(data: dict = Body(...)):
-        for k in ("title", "instruction", "interval_minutes"):
-            if not data.get(k):
-                raise HTTPException(400, f"{k} required")
-        tid = create_task(db, data["title"], data["instruction"], int(data["interval_minutes"]), data.get("goal_id"))
+        title = _str(data, "title", required=True, max_len=120)
+        instruction = _str(data, "instruction", required=True, max_len=2000)
+        every = _int(data, "interval_minutes", 1, 525600, required=True)
+        goal_id = _int(data, "goal_id", 1, 2**62)
+        if goal_id is not None:
+            need(db.get("goals", goal_id), "goal")
+        tid = create_task(db, title, instruction, every, goal_id)
         bus.publish("tasks")
         return db.get("tasks", tid)
 
     @app.patch("/api/tasks/{tid}")
     def edit_task(tid: int, data: dict = Body(...)):
         need(db.get("tasks", tid), "task")
-        db.update("tasks", tid, **{k: v for k, v in data.items() if k in {"title", "instruction", "interval_minutes", "enabled"}})
+        changes = {"title": _str(data, "title", max_len=120, min_len=1),
+                   "instruction": _str(data, "instruction", max_len=2000, min_len=1),
+                   "interval_minutes": _int(data, "interval_minutes", 1, 525600), "enabled": _bool01(data, "enabled")}
+        db.update("tasks", tid, **{k: v for k, v in changes.items() if v is not None})
         bus.publish("tasks")
         return db.get("tasks", tid)
 
     @app.delete("/api/tasks/{tid}")
     def delete_task(tid: int):
+        need(db.get("tasks", tid), "task")
+        scheduler.cancel(tid)
         db.execute("DELETE FROM tasks WHERE id=?", (tid,))
         bus.publish("tasks")
         return {"ok": True}
@@ -363,7 +478,18 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
     @app.post("/api/tasks/{tid}/run")
     async def run_task_now(tid: int):
         need(db.get("tasks", tid), "task")
-        return await scheduler.run_task(tid)
+        if scheduler.is_running(tid):
+            raise HTTPException(409, "this task is already running")
+        job = asyncio.create_task(scheduler.run_task(tid))
+        done, _ = await asyncio.wait({job}, timeout=cfg.run_now_wait)
+        if not done:  # e.g. waiting for your approval: don't hold the HTTP request hostage
+            return JSONResponse({"status": "running", "task_id": tid}, status_code=202)
+        return job.result()
+
+    @app.post("/api/tasks/{tid}/stop")
+    async def stop_task(tid: int):
+        need(db.get("tasks", tid), "task")
+        return {"stopped": await scheduler.stop_task(tid)}
 
     # ---------------------------------------------------------------- ideas
     @app.get("/api/ideas")
@@ -388,7 +514,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
     @app.post("/api/ideas/{iid}/dismiss")
     def idea_dismiss(iid: int, data: dict = Body(default={})):
         need(db.get("ideas", iid), "idea")
-        db.update("ideas", iid, status="dismissed", feedback=data.get("feedback"))
+        db.update("ideas", iid, status="dismissed", feedback=_str(data, "feedback", max_len=500))
         bus.publish("ideas")
         return {"ok": True}
 
@@ -406,12 +532,12 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
         a = need(db.get("artifacts", aid), "artifact")
         content = a["content"] if a["kind"] == "html" else f"<pre style='white-space:pre-wrap;font:15px system-ui;margin:20px'>{_esc(a['content'])}</pre>"
         # Artifacts are untrusted code: serve them sandboxed, with no network access.
-        return HTMLResponse(content, headers={
-            "Content-Security-Policy": "sandbox allow-scripts allow-forms; default-src 'none'; "
-                                       "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:"})
+        return HTMLResponse(content, headers={"Content-Security-Policy": ARTIFACT_CSP,
+                                              "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"})
 
     @app.delete("/api/artifacts/{aid}")
     def artifact_delete(aid: int):
+        need(db.get("artifacts", aid), "artifact")
         db.execute("DELETE FROM artifacts WHERE id=?", (aid,))
         return {"ok": True}
 
@@ -425,7 +551,9 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
         p = (base / path).resolve()
         if base not in p.parents or not p.is_file():
             raise HTTPException(404, "file not found")
-        return FileResponse(p)
+        # Agent-written files are untrusted: always a download, never rendered on our origin.
+        return FileResponse(p, filename=p.name, content_disposition_type="attachment", headers={
+            "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'"})
 
     @app.get("/api/memory")
     def memory_list():
@@ -443,16 +571,19 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
     def memory_put(name: str, data: dict = Body(...)):
         if not MEMORY_NAME.match(name):
             raise HTTPException(400, "bad name")
-        (cfg.workspace / "memory" / name).write_text(data.get("content", ""), encoding="utf-8")
+        content = data.get("content", "")
+        if not isinstance(content, str) or len(content) > 200_000:
+            raise HTTPException(400, "content must be a string (max 200k chars)")
+        (cfg.workspace / "memory" / name).write_text(content, encoding="utf-8")
         db.log("memory", f"You edited memory file {name}")
         return memory_get(name)
 
     # ---------------------------------------------------------------- dev helpers (demo)
     @app.post("/api/dev/incoming-mail")
     def incoming_mail(data: dict = Body(default={})):
-        mid = connectors.mail_receive(db, data.get("sender", "friend@example.com"),
-                                      data.get("subject", "Are we still on for Friday?"),
-                                      data.get("body", "Let me know if Friday dinner still works!"))
+        mid = connectors.mail_receive(db, _str(data, "sender", max_len=200) or "friend@example.com",
+                                      _str(data, "subject", max_len=300) or "Are we still on for Friday?",
+                                      _str(data, "body", max_len=20000) or "Let me know if Friday dinner still works!")
         return db.get("mail", mid)
 
     # ---------------------------------------------------------------- live events

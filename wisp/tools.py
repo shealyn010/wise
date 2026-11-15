@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from datetime import datetime
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -27,9 +28,11 @@ class RunContext:
     run_id: str
     thread_id: int | None  # None for background task runs
     task_id: int | None = None
-    tainted: bool = False
+    tainted: bool = False  # has read private data (persists per thread)
+    untrusted_seen: bool = False  # has ingested outside content (mail, web) during this run
     post: Callable[..., Any] | None = None  # agent.post_message bound to this run
     asked_user: bool = False
+    has_new_message: Callable[[], bool] | None = None  # set by interactive runs
     notes: list[str] = field(default_factory=list)
 
     @property
@@ -50,6 +53,7 @@ class Tool:
     action: Callable[[RunContext, dict], Action | None] | None = None
     reads_user_data: bool = False
     untrusted: bool = False  # output comes from outside and must be labelled
+    validate: Callable[[dict], str | None] | None = None  # argument check run before asking Sentinel
 
     def schema(self) -> dict:
         return {"type": "function", "function": {"name": self.name, "description": self.description,
@@ -78,8 +82,47 @@ def _act(connector: str, method: str, cls: str, target: Callable[[dict], str] | 
         return Action(connector, method, cls,
                       target=target(a) if callable(target) else target,
                       purpose=purpose(a) if callable(purpose) else purpose,
-                      params=a, tainted=ctx.tainted, run_id=ctx.run_id, task_id=ctx.task_id)
+                      params=a, tainted=ctx.tainted, run_id=ctx.run_id, task_id=ctx.task_id,
+                      untrusted_seen=ctx.untrusted_seen)
     return build
+
+
+EMAIL_ADDR = re.compile(r"^[\w.+-]+@[\w-]+(\.[\w-]+)+$")
+
+
+def _need_email(a: dict) -> str | None:
+    return None if EMAIL_ADDR.match(str(a.get("to", "")).strip()) else "a valid recipient email address is required"
+
+
+def _need_iso(a: dict) -> str | None:
+    try:
+        datetime.fromisoformat(str(a.get("start", "")))
+        if a.get("end"):
+            datetime.fromisoformat(str(a["end"]))
+    except ValueError:
+        return "start/end must be ISO dates like 2026-11-20T15:00"
+    return None
+
+
+def _need_item(a: dict) -> str | None:
+    if not C.shop_item(str(a.get("item_id", ""))):
+        return f"unknown item_id {a.get('item_id')!r}; use shop_search first"
+    try:
+        q = int(a.get("qty", 1))
+    except (TypeError, ValueError):
+        return "qty must be a whole number"
+    return None if 1 <= q <= 20 else "qty must be between 1 and 20"
+
+
+def _need_memory_name(a: dict) -> str | None:
+    return None if MEMORY_NAME.match(str(a.get("file", "user.md"))) else "invalid memory file name (use e.g. notes.md)"
+
+
+def _need_minutes(a: dict) -> str | None:
+    try:
+        return None if 1 <= int(a.get("every_minutes")) <= 525600 else "every_minutes must be 1..525600"
+    except (TypeError, ValueError):
+        return "every_minutes must be a whole number"
 
 
 # -- handlers -------------------------------------------------------------------------
@@ -87,7 +130,8 @@ async def h_mail_list(ctx, a):
     rows = C.mail_list(ctx.db, a.get("folder", "inbox"), a.get("limit", 10), bool(a.get("unread_only")))
     if not rows:
         return "No messages."
-    return "\n".join(f"[{r['id']}] {'(unread) ' if r['unread'] else ''}{r['sender']} — {r['subject']}" for r in rows)
+    return "\n".join(f"[{r['id']}] {'(unread) ' if r['unread'] else ''}{r['sender']} — "
+                     f"{filter_sensitive_email(r['subject'])[0]}" for r in rows)
 
 
 async def h_mail_read(ctx, a):
@@ -95,8 +139,10 @@ async def h_mail_read(ctx, a):
     if not row:
         return f"No message with id {a['id']}."
     body, n = filter_sensitive_email(row["body"])
+    subject, n2 = filter_sensitive_email(row["subject"])
+    n += n2
     note = f"\n({n} one-time code/sensitive link(s) were filtered out for your safety)" if n else ""
-    return f"From: {row['sender']}\nTo: {row['recipient']}\nSubject: {row['subject']}\n\n{body}{note}"
+    return f"From: {row['sender']}\nTo: {row['recipient']}\nSubject: {subject}\n\n{body}{note}"
 
 
 async def h_mail_send(ctx, a):
@@ -118,10 +164,14 @@ async def h_calendar_create(ctx, a):
 
 
 async def h_web_fetch(ctx, a):
-    url = a["url"]
-    host = urlparse(url).hostname or ""
-    headers = {k: ctx.sentinel.inject_credentials(str(v), host) for k, v in (a.get("headers") or {}).items()}
-    return await C.web_fetch(url, headers=headers, method=a.get("method", "GET"), body=a.get("body"))
+    host = (urlparse(a["url"]).hostname or "").rstrip(".")
+    inject = lambda v: ctx.sentinel.inject_credentials(str(v), host)  # noqa: E731
+    url = inject(a["url"])
+    headers = {k: inject(v) for k, v in (a.get("headers") or {}).items()}
+    body = inject(a["body"]) if a.get("body") is not None else None
+    out = await C.web_fetch(url, headers=headers, method=str(a.get("method", "GET")).upper(), body=body)
+    # Never hand real credentials back to the model, even if the site echoes them.
+    return ctx.sentinel.redact_secrets(out.replace(url, a["url"]))
 
 
 async def h_shop_search(ctx, a):
@@ -314,14 +364,14 @@ def build_tools() -> dict[str, Tool]:
              _obj({"id": I}, ["id"]), h_mail_read, _act("mail", "read", "read"), reads_user_data=True, untrusted=True),
         Tool("mail_send", "Send an email on the user's behalf.",
              _obj({"to": S, "subject": S, "body": S}, ["to", "body"]), h_mail_send,
-             _act("mail", "send", "write", lambda a: a.get("to", ""),
-                  lambda a: f"Send email to {a.get('to')}: “{a.get('subject', '')}”")),
+             _act("mail", "send", "write", lambda a: str(a.get("to", "")).strip(),
+                  lambda a: f"Send email to {a.get('to')}: “{a.get('subject', '')}”"), validate=_need_email),
         Tool("calendar_list", "List calendar events for the next N days.", _obj({"days": I}),
              h_calendar_list, _act("calendar", "list", "read"), reads_user_data=True),
         Tool("calendar_create", "Create a calendar event. start/end are ISO 'YYYY-MM-DDTHH:MM'.",
              _obj({"title": S, "start": S, "end": S, "location": S}, ["title", "start"]), h_calendar_create,
              _act("calendar", "create", "write", "",
-                  lambda a: f"Add “{a.get('title')}” to your calendar at {a.get('start')}")),
+                  lambda a: f"Add “{a.get('title')}” to your calendar at {a.get('start')}"), validate=_need_iso),
         Tool("web_fetch", "Fetch a web page or call a web API. Use surrogate tokens from secret_list in headers.",
              _obj({"url": S, "method": S, "headers": {"type": "object"}, "body": S}, ["url"]), h_web_fetch,
              None, untrusted=True),
@@ -330,9 +380,12 @@ def build_tools() -> dict[str, Tool]:
         Tool("shop_buy", "Buy a product (always needs the user's approval; pays with a single-use card).",
              _obj({"item_id": S, "qty": I}, ["item_id"]), h_shop_buy,
              _act("shop", "buy", "purchase",
-                  lambda a: (C.shop_item(a.get("item_id", "")) or {}).get("merchant", "?"), _buy_purpose)),
+                  lambda a: (C.shop_item(a.get("item_id", "")) or {}).get("merchant", "?"), _buy_purpose),
+             validate=_need_item),
         Tool("file_write", "Write a text file in your workspace (files/).", _obj({"path": S, "content": S},
-             ["path", "content"]), h_file_write),
+             ["path", "content"]), h_file_write,
+             _act("self", "file_write", "write", lambda a: str(a.get("path", "")),
+                  lambda a: f"Save the file files/{a.get('path')}")),
         Tool("file_read", "Read a text file from your workspace.", _obj({"path": S}, ["path"]), h_file_read,
              reads_user_data=True),
         Tool("file_list", "List files in your workspace.", _obj({}), h_file_list),
@@ -340,12 +393,18 @@ def build_tools() -> dict[str, Tool]:
              h_memory_read, reads_user_data=True),
         Tool("memory_write", "Remember something durable about the user (append) or rewrite a memory file.",
              _obj({"file": S, "content": S, "mode": {"type": "string", "enum": ["append", "replace"]}}, ["content"]),
-             h_memory_write),
+             h_memory_write,
+             _act("self", "memory_write", "write", lambda a: str(a.get("file", "user.md")),
+                  lambda a: f"{'Rewrite' if a.get('mode') == 'replace' else 'Add to'} memory file "
+                            f"{a.get('file', 'user.md')}: “{str(a.get('content', ''))[:120]}”"),
+             validate=_need_memory_name),
         Tool("artifact_create", "Create a rich, interactive artifact (a complete HTML page) and share it.",
              _obj({"title": S, "content": S, "kind": {"type": "string", "enum": ["html", "markdown"]}},
                   ["title", "content"]), h_artifact_create),
         Tool("artifact_update", "Replace an artifact's content.", _obj({"id": I, "content": S}, ["id", "content"]),
-             h_artifact_update),
+             h_artifact_update,
+             _act("self", "artifact_update", "write", lambda a: f"artifact:{a.get('id')}",
+                  lambda a: f"Replace the content of artifact #{a.get('id')}")),
         Tool("goal_create", "Create a goal with an action plan (steps become sub-goals).",
              _obj({"title": S, "steps": {"type": "array", "items": S}, "category": S, "notes": S, "parent_id": I},
                   ["title"]), h_goal_create),
@@ -355,9 +414,14 @@ def build_tools() -> dict[str, Tool]:
         Tool("goal_list", "List goals and their steps.", _obj({}), h_goal_list),
         Tool("task_schedule", "Schedule recurring background work. instruction is what to do each run.",
              _obj({"title": S, "instruction": S, "every_minutes": I, "goal_id": I},
-                  ["title", "instruction", "every_minutes"]), h_task_schedule),
+                  ["title", "instruction", "every_minutes"]), h_task_schedule,
+             _act("self", "task_schedule", "write", lambda a: str(a.get("title", "")),
+                  lambda a: f"Schedule “{a.get('title')}” every {a.get('every_minutes')} min: {a.get('instruction')}"),
+             validate=_need_minutes),
         Tool("task_list", "List scheduled background tasks.", _obj({}), h_task_list),
-        Tool("task_cancel", "Cancel a background task.", _obj({"id": I}, ["id"]), h_task_cancel),
+        Tool("task_cancel", "Cancel a background task.", _obj({"id": I}, ["id"]), h_task_cancel,
+             _act("self", "task_cancel", "write", lambda a: f"task:{a.get('id')}",
+                  lambda a: f"Cancel background task #{a.get('id')}")),
         Tool("idea_add", "Suggest an idea to the user in the Ideas tab.",
              _obj({"title": S, "body": S, "prompt": S, "goal_id": I}, ["title"]), h_idea_add),
         Tool("ask_options", "Ask the user a multiple-choice question, then stop and wait.",
@@ -369,10 +433,13 @@ def build_tools() -> dict[str, Tool]:
 
 
 def web_action(ctx: RunContext, a: dict) -> Action:
-    url = a.get("url", "")
+    url = str(a.get("url", ""))
+    method = str(a.get("method", "GET")).upper()
+    creds = ctx.sentinel.referenced_secrets(url, json.dumps(a.get("headers") or {}), str(a.get("body") or ""))
     return Action("web", "fetch", "egress", target=url,
-                  purpose=f"{a.get('method', 'GET').upper()} {url}", params={"url": url, "method": a.get("method", "GET")},
-                  tainted=ctx.tainted, run_id=ctx.run_id, task_id=ctx.task_id, http_method=a.get("method", "GET"))
+                  purpose=f"{method} {url}" + (f" (with your credential {', '.join(creds)})" if creds else ""),
+                  params={"url": url, "method": method}, tainted=ctx.tainted, run_id=ctx.run_id,
+                  task_id=ctx.task_id, http_method=method, credentials=creds, untrusted_seen=ctx.untrusted_seen)
 
 
 TOOLS = build_tools()

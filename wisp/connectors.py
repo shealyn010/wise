@@ -75,10 +75,8 @@ def mail_list(db: DB, folder: str = "inbox", limit: int = 10, unread_only: bool 
 
 
 def mail_read(db: DB, mail_id: int) -> dict | None:
-    row = db.get("mail", int(mail_id))
-    if row:
-        db.update("mail", row["id"], unread=0)
-    return row
+    # The agent reading a message doesn't mark it read for the user.
+    return db.get("mail", int(mail_id))
 
 
 def mail_send(db: DB, to: str, subject: str, body: str) -> int:

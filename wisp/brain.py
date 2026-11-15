@@ -191,6 +191,9 @@ class DemoBrain(Brain):
         call = lambda name, **a: BrainReply(tool_calls=[ToolCall(name, a)])  # noqa: E731
         denied = any(r.startswith("DENIED") for _, r in results)
 
+        if results and results[-1][1].startswith("PENDING"):  # parked while the user kept talking
+            return BrainReply("I've asked for your OK on that — it'll go ahead as soon as you approve.")
+
         if low.startswith("remind the user:"):  # background reminder task
             return BrainReply("⏰ Reminder: " + text.split(":", 1)[1].strip())
 
@@ -204,7 +207,13 @@ class DemoBrain(Brain):
             fact = re.sub(r"^(remember|note)( that)?\s*", "", text.strip(), flags=re.I).rstrip(".")
             if not results:
                 return call("memory_write", file="user.md", content=fact)
-            return BrainReply(f"Got it — I'll remember that {fact}.")
+            if denied:
+                return BrainReply("I couldn't save that to memory: " + results[-1][1].replace("DENIED: ", ""))
+            said = fact
+            for a, b in ((r"\bI'm\b", "you're"), (r"\bI am\b", "you are"), (r"\bI\b", "you"), (r"\bmy\b", "your"),
+                         (r"\bme\b", "you"), (r"\bmine\b", "yours")):
+                said = re.sub(a, b, said, flags=re.I)
+            return BrainReply(f"Got it — I'll remember that {said}.")
 
         if "what do you know about me" in low or "your memory" in low:
             if not results:

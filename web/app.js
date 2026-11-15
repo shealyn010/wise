@@ -4,7 +4,9 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 async function api(method, url, body) {
-  const r = await fetch(url, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+  // X-Wisp marks the request as coming from this app (cross-site pages can't set it without CORS).
+  const headers = { "X-Wisp": "1", ...(body ? { "Content-Type": "application/json" } : {}) };
+  const r = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.detail || `${r.status} ${r.statusText}`);
   return data;
@@ -461,14 +463,19 @@ async function renderDrawer() {
     body.innerHTML = tasks.length ? tasks.map((t) => `<div class="task" data-task="${t.id}">
       <div class="row" style="justify-content:space-between"><b>${esc(t.title)}</b><span class="faint">${every(t.interval_minutes)}</span></div>
       <div class="faint">${t.enabled ? `Next run ${until(t.next_run)}` : "Paused"}</div>
-      <div class="row" style="margin-top:6px"><button class="ghost" data-t="run">Run now</button><button class="link" data-t="toggle">${t.enabled ? "Pause" : "Resume"}</button><button class="link" data-t="delete" style="color:var(--deny)">Delete</button></div>
+      <div class="row" style="margin-top:6px">${t.running ? `<button class="ghost" data-t="stop">Stop</button>` : `<button class="ghost" data-t="run">Run now</button>`}<button class="link" data-t="toggle">${t.enabled ? "Pause" : "Resume"}</button><button class="link" data-t="delete" style="color:var(--deny)">Delete</button></div>
       ${t.runs.length ? `<details class="runs"><summary>Recent runs</summary>${t.runs.map((r) => `<p>${ago(r.started)} ago${r.surfaced ? ", told you" : ", kept quiet"}: ${esc(r.summary.slice(0, 200))}</p>`).join("")}</details>` : ""}
     </div>`).join("") : `<div class="empty">No background tasks. Ask something like “Monitor my inbox every hour”.</div>`;
     body.onclick = async (e) => {
       const b = e.target.closest("[data-t]");
       if (!b) return;
       const id = b.closest("[data-task]").dataset.task;
-      if (b.dataset.t === "run") { b.disabled = true; b.textContent = "Running…"; try { await POST(`/api/tasks/${id}/run`); } catch (err) { toast(err.message); } }
+      if (b.dataset.t === "run") {
+        b.disabled = true; b.textContent = "Running…";
+        try { const r = await POST(`/api/tasks/${id}/run`); if (r.status === "running") toast("Still running — it may be waiting for your approval"); }
+        catch (err) { toast(err.message); }
+      }
+      if (b.dataset.t === "stop") await POST(`/api/tasks/${id}/stop`);
       if (b.dataset.t === "toggle") { const t = tasks.find((x) => x.id == id); await api("PATCH", `/api/tasks/${id}`, { enabled: t.enabled ? 0 : 1 }); }
       if (b.dataset.t === "delete" && confirm("Delete this background task?")) await api("DELETE", `/api/tasks/${id}`);
       renderDrawer(); refreshState();

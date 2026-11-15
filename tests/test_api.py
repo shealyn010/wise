@@ -9,7 +9,7 @@ from wisp.app import create_app
 @pytest.fixture
 def client(cfg):
     app = create_app(cfg)
-    with TestClient(app) as c:
+    with TestClient(app, headers={"X-Wisp": "1"}) as c:
         c.app_state = app.state
         yield c
 
@@ -193,7 +193,8 @@ def test_memory_and_files(client, cfg):
     (cfg.workspace / "files" / "notes.txt").write_text("hello", encoding="utf-8")
     assert client.get("/api/files").json()[0]["path"] == "notes.txt"
     assert client.get("/api/files/notes.txt").text == "hello"
-    assert client.get("/api/files/../wisp.db").status_code == 404
+    for raw in ("/api/files/..%2Fwisp.db", "/api/files/..%5Cwisp.db", "/api/files/%2e%2e/%2e%2e/wisp.db"):
+        assert client.get(raw).status_code == 404, raw
 
 
 def test_profile_update_validation(client):
@@ -213,3 +214,15 @@ def test_ideas_reconcile_with_state(client):
     t = titles()
     assert "Set your first goal" not in t
     assert "Next step: Pick a book" in t
+
+
+def test_pending_approvals_expire_on_restart(cfg):
+    app = create_app(cfg)
+    with TestClient(app, headers={"X-Wisp": "1"}) as c:
+        main = c.get("/api/state").json()["threads"][0]["id"]
+        c.post("/api/connections/mail", json={"connected": True})
+        c.post(f"/api/threads/{main}/messages", json={"text": "email bob@example.com saying hi"})
+        wait(lambda: c.get("/api/approvals", params={"status": "pending"}).json())
+    with TestClient(create_app(cfg), headers={"X-Wisp": "1"}) as c2:
+        assert c2.get("/api/approvals", params={"status": "pending"}).json() == []
+        assert c2.get("/api/approvals", params={"status": "expired"}).json()
