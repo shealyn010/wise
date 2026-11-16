@@ -15,6 +15,8 @@ from typing import Any
 
 import httpx
 
+from . import zh
+
 
 @dataclass
 class ToolCall:
@@ -166,9 +168,11 @@ class DemoBrain(Brain):
     one_at_a_time = True  # handles a batch of new messages one by one, like a person reading them in order
 
     async def complete(self, messages: list[dict], tools: list[dict]) -> BrainReply:
+        system = (messages[0].get("content") or "") if messages and messages[0].get("role") == "system" else ""
+        chinese = "简体中文" in system  # Chinese mode: the agent's system prompt asks for Simplified Chinese
         i = _last_user_index(messages)
         if i < 0:
-            return BrainReply("Hi! What can I take off your plate?")
+            return self._answer("hi", [], chinese)
         # A new message may have arrived while an earlier request was mid-flight (the conversation is
         # not turn-based). Finish the earlier one first if its tool results are in but unanswered.
         j = _last_user_index(messages[:i])
@@ -178,13 +182,30 @@ class DemoBrain(Brain):
             seg = messages[j + 1:i]
             if seg and seg[-1]["role"] == "tool":
                 prev = [(m.get("name", ""), m["content"]) for m in seg if m["role"] == "tool"]
-                r = self.route(messages[j]["content"], prev)
+                r = self._answer(messages[j]["content"], prev, chinese)
                 if not r.tool_calls and r.content:
                     r.answered_latest = False
                     return r
         text = messages[i]["content"]
         results = [(m.get("name", ""), m["content"]) for m in messages[i + 1:] if m["role"] == "tool"]
-        return self.route(text, results)
+        return self._answer(text, results, chinese)
+
+    def _answer(self, text: str, results: list[tuple[str, str]], chinese: bool) -> BrainReply:
+        """Route in English; in Chinese mode, map the input to an English intent and translate the reply."""
+        if not chinese:
+            return self.route(text, results)
+        r = self.route(zh.to_english(text), results)
+        if r.content:
+            r.content = zh.reply_zh(r.content)
+        for c in r.tool_calls:
+            if c.name == "space_create":
+                c.arguments = {**c.arguments, "instructions": re.sub(
+                    r"^Everything in this space is about (.+)\.$", r"这个空间里的内容都和「\1」有关。",
+                    c.arguments.get("instructions", ""))}
+            if c.name == "ask_options":
+                c.arguments = {**c.arguments, "question": zh.reply_zh(c.arguments.get("question", "")),
+                               "options": [zh.OPTION_LABELS.get(o, o) for o in c.arguments.get("options", [])]}
+        return r
 
     # ------------------------------------------------------------------------------
     def route(self, text: str, results: list[tuple[str, str]]) -> BrainReply:
@@ -225,6 +246,18 @@ class DemoBrain(Brain):
             if not results:
                 return call("secret_list")
             return BrainReply("Your stored credentials (I only ever see surrogate tokens):\n" + results[-1][1])
+
+        space = re.search(r"\b(?:make|create|start|set up)\s+(?:me\s+)?a\s+space\s+(?:about|for|on)\s+(.+)", low)
+        if space:
+            topic = text[space.start(1):].strip(" .!?。！？")
+            name = topic[:1].upper() + topic[1:60]
+            if not results:
+                return BrainReply(tool_calls=[ToolCall("space_create", {
+                    "name": name, "instructions": f"Everything in this space is about {topic}."})])
+            if results[-1][1].startswith("DENIED"):
+                return BrainReply("Okay — I didn't create the space.")
+            return BrainReply(f"Created the space “{name}”. It's in the sidebar; chats inside it follow its "
+                              "instructions.")
 
         email = EMAIL_RE.search(text)
         if email and re.search(r"\b(send|email|write|reply|message)\b", low):

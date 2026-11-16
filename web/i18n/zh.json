@@ -41,7 +41,7 @@
     "Close status panel": "关闭状态面板",
     "Colour": "颜色",
     "Connect your stuff": "连接你的应用",
-    "Connected to a language model.": "已连接到语言模型。",
+    "Connected to a language model.": "已连接语言模型。",
     "Connection": "连接",
     "Connections": "连接",
     "Create": "创建",
@@ -214,7 +214,22 @@
     "Read your inbox and send email for you. Sending asks first by default; one-time codes and reset links are hidden from the agent.": "读取你的收件箱并替你发邮件。默认发信前先问你；验证码和重置链接对代理隐藏。",
     "Browse the web. Always on; every request passes Sentinel's network rules.": "浏览网页。始终开启；每个请求都要经过 Sentinel 的网络规则。",
     "Sentinel enforces these for every action. Reads are allowed by default; anything that changes things or spends money asks you first.": "Sentinel 对每个动作执行这些规则。读取默认允许；任何会改动东西或花钱的操作都会先问你。",
-    "any moment": "随时"
+    "any moment": "随时",
+    "Open goal": "查看目标",
+    "Working": "工作中",
+    "Working in the background": "正在后台工作",
+    "Running the offline demo brain. Set WISP_BRAIN=openai to use a real model.": "正在使用离线演示脑。设置 WISP_BRAIN=openai 可以接入真实模型（比如本机 Qwen）。",
+    "a space's instructions are followed in every chat inside it": "空间的说明会在它里面的每个对话中生效",
+    "artifacts can open web links, and this conversation contains your private data or outside content": "作品可以打开网页链接，而这个对话里有你的私人数据或外部内容",
+    "every purchase needs your approval": "每次购买都需要你批准",
+    "needs your approval": "需要你批准",
+    "this changes your agent's core identity and instructions": "这会改变代理的核心身份和指令",
+    "this conversation has read outside content (email or web), so lasting changes to memory and tasks need your OK": "这个对话读过外部内容（邮件或网页），所以对记忆和任务的持久修改需要你同意",
+    "this conversation has read your private data, so outbound requests need approval": "这个对话读过你的私人数据，所以对外请求需要批准",
+    "read": "读取",
+    "write": "写入",
+    "network": "联网",
+    "purchase": "购买"
   },
   "patterns": [
     [
@@ -312,6 +327,66 @@
     [
       "(Mail|Calendar|Shopping|Web browsing|Agent memory & tasks) (read|write|egress|purchase)",
       "$1 $2 权限"
+    ],
+    [
+      "Source: (.+)",
+      "来源：$1"
+    ],
+    [
+      "Why I'm asking: (.+)",
+      "为什么要问你：$1"
+    ],
+    [
+      "Create the space “(.+)” with instructions: (.+)",
+      "创建空间「$1」，说明：$2"
+    ],
+    [
+      "Add “(.+)” to your calendar at (.+)",
+      "把「$1」加入日历，时间 $2"
+    ],
+    [
+      "Cancel background task #(\\d+)",
+      "取消后台任务 #$1"
+    ],
+    [
+      "Create the artifact “(.+)”",
+      "创建作品「$1」"
+    ],
+    [
+      "Replace the content of artifact #(\\d+)",
+      "替换作品 #$1 的内容"
+    ],
+    [
+      "Save the file files/(.+)",
+      "保存文件 files/$1"
+    ],
+    [
+      "Schedule “(.+)” every (\\d+) min: (.+)",
+      "安排「$1」，每 $2 分钟运行：$3"
+    ],
+    [
+      "Send email to (.+?): “(.*)”",
+      "发邮件给 $1：「$2」"
+    ],
+    [
+      "Buy (\\d+) x (.+) for \\$([\\d.]+)",
+      "购买 $1 件 $2，共 $$$3"
+    ],
+    [
+      "Rewrite memory file (.+)",
+      "重写记忆文件 $1"
+    ],
+    [
+      "Add to memory file (.+)",
+      "追加到记忆文件 $1"
+    ],
+    [
+      "(Mail|Calendar|Shopping|Web browsing|Agent memory & tasks), (read|write|network|purchase) access, to (.+)",
+      "$1，$2权限，目标：$3"
+    ],
+    [
+      "(Mail|Calendar|Shopping|Web browsing|Agent memory & tasks), (read|write|network|purchase) access",
+      "$1，$2权限"
     ]
   ]
 }

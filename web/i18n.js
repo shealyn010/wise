@@ -11,7 +11,11 @@ function tr(text) {
   let out = state.dict[key];
   if (out === undefined) {
     for (const [re, rep] of state.rules) {
-      if (re.test(key)) { out = key.replace(re, rep); break; }
+      const g = key.match(re);
+      if (g) {  // fill $1..$9 with the captured text, itself translated when the dictionary knows it; $$ is "$"
+        out = rep.replace(/\$(\$|\d)/g, (_, x) => (x === "$" ? "$" : (state.dict[g[x]] ?? g[x] ?? "")));
+        break;
+      }
     }
   }
   return out === undefined ? text : text.replace(key, out);

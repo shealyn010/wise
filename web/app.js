@@ -322,12 +322,19 @@ async function onGoalClick(e) {
   viewGoals();
 }
 
+function feedLink(link) {
+  if (link === "#/goals") return `<a class="feed-link" href="#/goals">Open goal</a>`;
+  if (!/^https?:\/\//i.test(link || "")) return "";
+  let host = link;
+  try { host = new URL(link).host; } catch { return ""; }
+  return `<a class="feed-link" href="${esc(link)}" target="_blank" rel="noopener noreferrer nofollow">Source: ${esc(host)}</a>`;
+}
 async function viewFeed() {
   const f = await GET("/api/feed");
   $("#view").innerHTML = `<div class="page">
     <div class="page-head"><div><h1>Feed</h1><p>What your agent found for you. Edit the prompt to change what shows up here.</p></div></div>
     <section class="feed-prompt"><label for="feed-prompt">Your feed prompt</label><textarea id="feed-prompt" maxlength="500" rows="2">${esc(f.prompt)}</textarea><div class="row"><button class="ghost" id="feed-save">Save prompt</button><button class="primary" id="feed-gen">Generate</button></div></section>
-    ${f.cards.length ? `<div class="feed">` + f.cards.map((c) => `<article class="feed-card" data-card="${c.id}"><h3>${esc(c.title)}</h3><span class="muted">${ago(c.created)}</span><p>${esc(c.body)}</p><p class="why" hidden>${esc(c.why)}</p><div class="row"><button data-act="react" data-on="${c.reaction}" class="${c.reaction ? "on" : ""}" aria-label="Like">${c.reaction ? "♥" : "♡"}</button><button data-act="discuss">Discuss</button>${c.kind === "idea" ? `<button class="primary" data-act="start">Let's do it</button>` : ""}<button class="link" data-act="why">Why am I seeing this?</button><button class="link" data-act="dismiss">Hide</button></div></article>`).join("") + `</div>` : `<div class="empty">Nothing in your feed yet. Background tasks and ideas show up here.</div>`}
+    ${f.cards.length ? `<div class="feed">` + f.cards.map((c) => `<article class="feed-card" data-card="${c.id}"><h3>${esc(c.title)}</h3><span class="muted">${ago(c.created)}</span><p>${esc(c.body)}</p>${feedLink(c.link)}<p class="why" hidden>${esc(c.why)}</p><div class="row"><button data-act="react" data-on="${c.reaction}" class="${c.reaction ? "on" : ""}" aria-label="Like">${c.reaction ? "♥" : "♡"}</button><button data-act="discuss">Discuss</button>${c.kind === "idea" ? `<button class="primary" data-act="start">Let's do it</button>` : ""}<button class="link" data-act="why">Why am I seeing this?</button><button class="link" data-act="dismiss">Hide</button></div></article>`).join("") + `</div>` : `<div class="empty">Nothing in your feed yet. Background tasks and ideas show up here.</div>`}
   </div>`;
   $("#feed-save").onclick = async () => { await api("PUT", "/api/feed/prompt", { prompt: $("#feed-prompt").value }); toast("Feed prompt saved"); viewFeed(); };
   $("#feed-gen").onclick = async () => { await POST("/api/feed/generate"); toast("Feed refreshed"); viewFeed(); };

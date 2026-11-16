@@ -35,7 +35,7 @@ $env:WISP_BRAIN="openai"; $env:WISP_LLM_BASE_URL="http://127.0.0.1:8080/v1"; uv 
 uv run pytest -q
 ```
 
-测试一共 153 个（另有 7 个 JS 单元测试，由 `tests/test_markdown_js.py` 调用 node 运行）：
+测试一共 210 个（另有 7 个 JS 单元测试，由 `tests/test_markdown_js.py` 调用 node 运行）：
 
 - 单元测试：sentinel、guard、scheduler、openai_brain；
 - agent 循环测试；
@@ -124,10 +124,10 @@ uv run pytest -q
 |---|---|---|
 | 一条长主对话，非回合制，可以连发、打断 | ✅ | 运行中的新消息在下一步并入；等审批时来了新消息，会把待审批动作挂起，批准后自动执行；有 Stop |
 | 侧边对话（side chats） | ✅ | 新建、自动命名、归档、置顶；从 Goals 或 Feed 点「Discuss」会开一个侧聊 |
-| Feed：按用户的 feed prompt 生成的动态流 | ✅ | 可编辑 feed prompt 并点 Generate；卡片来自后台任务结果和 Ideas，按 prompt 关键词排序；喜欢、Discuss、Let's do it（建议类卡片）、「为什么看到这条」、隐藏。原产品还有图片、外链预览、评论和多个 prompt 切换，这里没做 |
-| Spaces：带自己说明的对话分组 | ◑ | 新建（名字加说明）、侧栏分组显示、删除；空间里的对话会把说明带进系统提示词。原产品可以在对话里让 agent 建空间，也能把空间共享给别人，这里只能从侧栏建，不能共享 |
+| Feed：按用户的 feed prompt 生成的动态流 | ✅ | 可编辑 feed prompt 并点 Generate；卡片来自后台任务结果和 Ideas，按 prompt 关键词排序；喜欢、Discuss、Let's do it（建议类卡片）、「为什么看到这条」、隐藏；卡片带来源链接（后台结果里的第一个 http(s) 链接，或关联的目标）。原产品还有图片、评论和多个 prompt 切换，这里没做 |
+| Spaces：带自己说明的对话分组 | ◑ | 侧栏新建，或在对话里说「make a space about X」/「帮我建一个关于 X 的空间」；侧栏分组显示、删除；空间里的对话会把说明带进系统提示词。agent 建空间每次都要审批（说明会在空间内长期生效）。不能共享给别人 |
 | 聊天气泡、消息分组、删除消息、全局搜索 | ✅ | agent 的消息按 Markdown 渲染（`web/markdown.js`：先整体转义，再只还原粗体、斜体、行内代码、代码块、列表、标题和 http(s) 链接；不允许原始 HTML 和其他 URL 协议）；用户消息按纯文本显示 |
-| 中文模式 | ✅ | Settings → 「中文 / English」切换。界面文字由 `web/i18n.js` 按词典（`web/i18n/zh.json`，由本机 Qwen 翻译）就地替换，聊天内容、用户输入和对话标题不翻；接真实模型时系统提示词要求用简体中文回复（`NOTHING NEW` 标记保留英文）。DemoBrain 只认英文指令，中文模式建议配合 `WISP_BRAIN=openai` 使用本机 Qwen |
+| 中文模式 | ✅ | Settings → 「中文 / English」切换。界面文字由 `web/i18n.js` 按词典（`web/i18n/zh.json`，由本机 Qwen 翻译）就地替换，聊天内容、用户输入和对话标题不翻；接真实模型时系统提示词要求用简体中文回复（`NOTHING NEW` 标记保留英文）。离线演示脑在中文模式下也能用：`wisp/zh.py` 把常见中文说法映射到英文意图，再把回复模板翻成中文（只覆盖演示脚本那类说法，更自由的中文请接本机 Qwen） |
 | 自定义名字、头像、沟通风格 | ✅ | 引导流程和 Settings 里都能改；头像是 emoji 加主题色，「换个造型」会轮换 |
 | 头像下显示当前在做什么，点头像打开状态面板 | ✅ | 面板有 Activity / Upcoming / Approvals / Identity & memory 四个标签 |
 | 完整的活动审计日志 | ✅ | 工具调用、审批、拦截、注入告警、主动消息都会记录 |

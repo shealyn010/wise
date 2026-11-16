@@ -339,6 +339,24 @@ async def h_task_cancel(ctx, a):
     return f"Task {a['id']} cancelled."
 
 
+async def h_space_create(ctx, a):
+    now = time.time()
+    sid = ctx.db.insert("spaces", name=a["name"].strip(), instructions=(a.get("instructions") or "").strip(),
+                        created=now)
+    tid = ctx.db.insert("threads", title=a["name"].strip(), kind="side", space_id=sid, created=now)
+    ctx.bus.publish("threads")
+    return f"Space #{sid} “{a['name'].strip()}” created; its first chat is thread #{tid}."
+
+
+def _need_space(a: dict) -> str | None:
+    name = str(a.get("name") or "").strip()
+    if not 1 <= len(name) <= 60:
+        return "space name must be 1-60 characters"
+    if len(str(a.get("instructions") or "")) > 4000:
+        return "space instructions must be at most 4000 characters"
+    return None
+
+
 async def h_idea_add(ctx, a):
     iid = ctx.db.insert("ideas", title=a["title"], body=a.get("body", ""), prompt=a.get("prompt") or a["title"],
                         goal_id=a.get("goal_id"), source="agent", created=time.time())
@@ -431,6 +449,12 @@ def build_tools() -> dict[str, Tool]:
         Tool("task_cancel", "Cancel a background task.", _obj({"id": I}, ["id"]), h_task_cancel,
              _act("self", "task_cancel", "write", lambda a: f"task:{a.get('id')}",
                   lambda a: f"Cancel background task #{a.get('id')}")),
+        Tool("space_create", "Create a space: a named group of chats with standing instructions the agent "
+                             "follows in every chat inside it. Use when the user wants a space about a topic.",
+             _obj({"name": S, "instructions": S}, ["name"]), h_space_create,
+             _act("self", "space_create", "write", lambda a: f"space:{a.get('name')}",
+                  lambda a: f"Create the space “{a.get('name')}” with instructions: {a.get('instructions') or '(none)'}"),
+             validate=_need_space),
         Tool("idea_add", "Suggest an idea to the user in the Ideas tab.",
              _obj({"title": S, "body": S, "prompt": S, "goal_id": I}, ["title"]), h_idea_add),
         Tool("ask_options", "Ask the user a multiple-choice question, then stop and wait.",

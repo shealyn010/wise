@@ -271,3 +271,5 @@ table.perm select { width: auto; }
 .msg .md a { color: var(--agent); }
 .msg .md { white-space: normal; }
 .msg .md pre { white-space: pre; }
+.feed-card .feed-link { font-size: 13px; color: var(--agent); text-decoration: none; align-self: flex-start; }
+.feed-card .feed-link:hover { text-decoration: underline; }

@@ -131,6 +131,7 @@ class DB:
                         "ALTER TABLE approvals ADD COLUMN reason TEXT NOT NULL DEFAULT ''",
                         "ALTER TABLE threads ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
                         "ALTER TABLE profile ADD COLUMN language TEXT NOT NULL DEFAULT 'en'",
+                        "ALTER TABLE feed ADD COLUMN link TEXT NOT NULL DEFAULT ''",
                         "ALTER TABLE threads ADD COLUMN space_id INTEGER",
                         "ALTER TABLE profile ADD COLUMN feed_prompt TEXT NOT NULL DEFAULT "
                         "'A short, skimmable feed about my goals, inbox and background tasks. No clickbait.'"):

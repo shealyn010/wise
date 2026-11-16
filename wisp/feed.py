@@ -4,6 +4,14 @@ import time
 
 from .db import DB
 
+URL_RE = re.compile(r"https?://[^\s<>\"'`)\]]+")
+
+
+def first_link(text: str) -> str:
+    """First http(s) URL in text, without trailing punctuation;  if none."""
+    m = URL_RE.search(text or "")
+    return m.group(0).rstrip(".,;:!?。，；：！？") if m else ""
+
 
 def keywords(text: str) -> set[str]:
     """Extract significant words (len >= 4) from text."""
@@ -40,7 +48,8 @@ def generate(db: DB) -> list[int]:
         prompt = f"Tell me more about the latest result of my task “{title}”"
         created = run["finished"] or run["started"]
         new_ids.append(db.insert("feed", kind="update", title=title, body=body, why=why, prompt=prompt,
-                                 source_key=source_key, untrusted=1, created=created))
+                                 source_key=source_key, untrusted=1, created=created,
+                                 link=first_link(summary)))
 
     # b. Idea cards
     ideas = db.all("SELECT * FROM ideas WHERE status='new'")
@@ -51,7 +60,8 @@ def generate(db: DB) -> list[int]:
         goal = db.one("SELECT title FROM goals WHERE id=?", (idea["goal_id"],)) if idea["goal_id"] else None
         why = f"For your goal “{goal['title']}”" if goal else "Suggested from your goals, inbox and calendar"
         new_ids.append(db.insert("feed", kind="idea", title=idea["title"], body=idea["body"], prompt=idea["prompt"],
-                                 source_key=source_key, untrusted=0, why=why, created=time.time()))
+                                 source_key=source_key, untrusted=0, why=why, created=time.time(),
+                                 link="#/goals" if goal else ""))
 
     # c. Remove stale idea cards
     stale_ids = []

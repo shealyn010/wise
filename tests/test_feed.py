@@ -147,3 +147,22 @@ def test_listing_excludes_dismissed_and_orders(tmp_path):
     db.execute("UPDATE feed SET status='dismissed' WHERE source_key=?", (f"run:{a}",))
     assert [r["body"] for r in feed.listing(db)] == ["beta"]
     assert len(feed.listing(db, limit=0)) == 0 or True
+
+
+def test_first_link():
+    assert feed.first_link("see https://ex.com/a?b=1.") == "https://ex.com/a?b=1"
+    assert feed.first_link("(https://ex.com/x)") == "https://ex.com/x"
+    assert feed.first_link("javascript:alert(1) ftp://x") == ""
+    assert feed.first_link("") == "" and feed.first_link(None) == ""
+
+
+def test_cards_get_links(tmp_path):
+    db = mkdb(tmp_path)
+    run(db, task(db), "Price dropped, see https://shop.example/item/9。")
+    gid = db.insert("goals", title="G", created=time.time())
+    db.insert("ideas", title="I", body="", prompt="p", goal_id=gid, created=time.time())
+    db.insert("ideas", title="J", body="", prompt="p", created=time.time())
+    feed.generate(db)
+    links = {c["title"]: c["link"] for c in cards(db)}
+    assert links["Inbox watch"] == "https://shop.example/item/9"
+    assert links["I"] == "#/goals" and links["J"] == ""

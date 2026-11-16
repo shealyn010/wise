@@ -154,6 +154,9 @@ class Sentinel:
         if action.action_class == "purchase":
             return Decision("ask", "every purchase needs your approval", ["once"])
         if action.connector == "self":
+            if action.method == "space_create":
+                # A space's instructions are followed in every chat inside it, like a standing instruction.
+                return Decision("ask", "a space's instructions are followed in every chat inside it", ["once"])
             if action.method == "artifact_create":
                 # Artifacts are live pages that can open links; CSP can't stop a frame navigating itself.
                 if action.tainted or action.untrusted_seen:
