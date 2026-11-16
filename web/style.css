@@ -243,3 +243,18 @@ table.perm select { width: auto; }
   .stream, .composer, .chat-head { padding-left: 16px; padding-right: 16px; }
   .form-grid { grid-template-columns: 1fr; }
 }
+
+/* feed */
+.feed-prompt { background: var(--paper); border-radius: var(--r-l); padding: 14px 18px; margin-bottom: 16px; display: grid; gap: 8px; }
+.feed-prompt label { font-size: 13px; opacity: .7; }
+.feed-prompt textarea { width: 100%; box-sizing: border-box; font: inherit; border: 1px solid var(--line); border-radius: var(--r-m); padding: 8px 10px; background: var(--base); color: var(--ink); resize: vertical; }
+.feed { display: grid; gap: 12px; }
+.feed-card { background: var(--paper); border-radius: var(--r-l); padding: 18px; display: flex; flex-direction: column; gap: 8px; }
+.feed-card h3 { margin: 0; }
+.feed-card .muted { font-size: 12px; opacity: .6; }
+.feed-card .why { font-size: 13px; opacity: .7; margin: 0; }
+.feed-card button.on { color: var(--agent); }
+/* spaces in the sidebar */
+#thread-list .space-head { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; font-size: 13px; opacity: .75; padding: 0 6px; }
+#thread-list .in-space a { padding-left: 18px; }
+.feed-card [data-act="react"], .feed-card [data-act="discuss"] { background: none; border: 1px solid var(--line); border-radius: var(--r-m); padding: 6px 12px; color: var(--ink); font: inherit; cursor: pointer; }

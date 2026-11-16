@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import connectors, ideas
+from . import connectors, feed, ideas
 from .agent import Agent, workspace_listing
 from .brain import Brain, DemoBrain, OpenAIBrain
 from .config import Config
@@ -157,9 +157,10 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
         nxt = db.one("SELECT title, next_run FROM tasks WHERE enabled=1 ORDER BY next_run")
         return {
             "profile": db.profile(), "status": agent.status, "busy": agent._active > 0, "brain": agent.brain.name,
-            "threads": db.all("SELECT * FROM threads WHERE archived=0 ORDER BY kind='main' DESC, id DESC"),
+            "threads": db.all("SELECT * FROM threads WHERE archived=0 ORDER BY kind='main' DESC, pinned DESC, id DESC"),
             "running": [tid for tid in agent.runs if agent.is_running(tid)],
             "pending_approvals": pending, "next_task": nxt,
+            "spaces": db.all("SELECT * FROM spaces ORDER BY id"),
             "counts": {"ideas": db.one("SELECT COUNT(*) n FROM ideas WHERE status='new'")["n"],
                        "goals": db.one("SELECT COUNT(*) n FROM goals WHERE parent_id IS NULL AND status='active'")["n"]},
         }
@@ -203,12 +204,15 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
     # ---------------------------------------------------------------- threads & chat
     @app.get("/api/threads")
     def threads():
-        return db.all("SELECT * FROM threads WHERE archived=0 ORDER BY kind='main' DESC, id DESC")
+        return db.all("SELECT * FROM threads WHERE archived=0 ORDER BY kind='main' DESC, pinned DESC, id DESC")
 
     @app.post("/api/threads")
     def new_thread(data: dict = Body(default={})):
+        space_id = _int(data, "space_id", 1, 2**31)
+        if space_id is not None:
+            need(db.get("spaces", space_id), "space")
         tid = db.insert("threads", title=_str(data, "title", max_len=80) or "New side chat", kind="side",
-                        created=time.time())
+                        space_id=space_id, created=time.time())
         bus.publish("threads")
         return db.get("threads", tid)
 
@@ -217,7 +221,8 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
         t = need(db.get("threads", tid), "thread")
         if t["kind"] == "main" and data.get("archived"):
             raise HTTPException(400, "the main thread can't be archived")
-        changes = {"title": _str(data, "title", max_len=80, min_len=1), "archived": _bool01(data, "archived")}
+        changes = {"title": _str(data, "title", max_len=80, min_len=1), "archived": _bool01(data, "archived"),
+                   "pinned": _bool01(data, "pinned")}
         db.update("threads", tid, **{k: v for k, v in changes.items() if v is not None})
         bus.publish("threads")
         return db.get("threads", tid)
@@ -516,6 +521,96 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
         need(db.get("ideas", iid), "idea")
         db.update("ideas", iid, status="dismissed", feedback=_str(data, "feedback", max_len=500))
         bus.publish("ideas")
+        return {"ok": True}
+
+    # ---------------------------------------------------------------- feed
+    def feed_payload():
+        feed.generate(db)
+        return {"prompt": db.profile()["feed_prompt"], "cards": feed.listing(db)}
+
+    @app.get("/api/feed")
+    def feed_get():
+        return feed_payload()
+
+    @app.post("/api/feed/generate")
+    def feed_generate():
+        ideas.generate(db)
+        out = feed_payload()
+        bus.publish("feed")
+        return out
+
+    @app.put("/api/feed/prompt")
+    def feed_prompt(data: dict = Body(...)):
+        db.update("profile", 1, feed_prompt=_str(data, "prompt", required=True, min_len=1, max_len=500))
+        out = feed_payload()
+        bus.publish("feed")
+        return out
+
+    @app.post("/api/feed/{cid}/react")
+    def feed_react(cid: int, data: dict = Body(default={})):
+        need(db.get("feed", cid), "card")
+        db.update("feed", cid, reaction=_bool01(data, "reaction") or 0)
+        return db.get("feed", cid)
+
+    @app.post("/api/feed/{cid}/dismiss")
+    def feed_dismiss(cid: int):
+        need(db.get("feed", cid), "card")
+        db.update("feed", cid, status="dismissed")
+        bus.publish("feed")
+        return {"ok": True}
+
+    @app.post("/api/feed/{cid}/discuss")
+    def feed_discuss(cid: int):
+        c = need(db.get("feed", cid), "card")
+        # The card body can come from outside content (a background run summary), so the new chat starts
+        # marked exactly like the main thread after a proactive post: tainted and untrusted.
+        tid = db.insert("threads", title=c["title"][:80] or "Discuss", kind="side", tainted=c["untrusted"],
+                        untrusted=c["untrusted"], created=time.time())
+        agent.post_message(tid, "agent", "text", f"**{c['title']}**\n\n{c['body']}")
+        bus.publish("threads")
+        return db.get("threads", tid)
+
+    @app.post("/api/feed/{cid}/start")
+    async def feed_start(cid: int):
+        c = need(db.get("feed", cid), "card")
+        if c["kind"] != "idea":
+            raise HTTPException(400, "only idea cards can be started")
+        db.update("feed", cid, status="dismissed")
+        idea_id = int(c["source_key"].split(":")[1])
+        if db.get("ideas", idea_id):
+            db.update("ideas", idea_id, status="started")
+        bus.publish("feed")
+        return await agent.send(db.main_thread_id, c["prompt"])
+
+    # ---------------------------------------------------------------- spaces
+    @app.get("/api/spaces")
+    def spaces_list():
+        return db.all("SELECT * FROM spaces ORDER BY id")
+
+    @app.post("/api/spaces")
+    def space_create(data: dict = Body(...)):
+        sid = db.insert("spaces", name=_str(data, "name", required=True, min_len=1, max_len=60),
+                        instructions=_str(data, "instructions", max_len=4000) or "", created=time.time())
+        tid = db.insert("threads", title=db.get("spaces", sid)["name"], kind="side", space_id=sid,
+                        created=time.time())
+        bus.publish("threads")
+        return {**db.get("spaces", sid), "thread_id": tid}
+
+    @app.patch("/api/spaces/{sid}")
+    def space_edit(sid: int, data: dict = Body(...)):
+        need(db.get("spaces", sid), "space")
+        changes = {"name": _str(data, "name", min_len=1, max_len=60),
+                   "instructions": _str(data, "instructions", max_len=4000)}
+        db.update("spaces", sid, **{k: v for k, v in changes.items() if v is not None})
+        bus.publish("threads")
+        return db.get("spaces", sid)
+
+    @app.delete("/api/spaces/{sid}")
+    def space_delete(sid: int):
+        need(db.get("spaces", sid), "space")
+        db.execute("UPDATE threads SET archived=1 WHERE space_id=?", (sid,))
+        db.execute("DELETE FROM spaces WHERE id=?", (sid,))
+        bus.publish("threads")
         return {"ok": True}
 
     # ---------------------------------------------------------------- library: artifacts, files, memory

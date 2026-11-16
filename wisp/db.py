@@ -87,6 +87,15 @@ CREATE TABLE IF NOT EXISTS orders (
     id INTEGER PRIMARY KEY, merchant TEXT NOT NULL, item TEXT NOT NULL, qty INTEGER NOT NULL,
     amount REAL NOT NULL, card TEXT NOT NULL, created REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS feed (
+    id INTEGER PRIMARY KEY, kind TEXT NOT NULL DEFAULT 'update', title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
+    why TEXT NOT NULL DEFAULT '', prompt TEXT NOT NULL DEFAULT '', source_key TEXT NOT NULL UNIQUE,
+    untrusted INTEGER NOT NULL DEFAULT 0, reaction INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'new',
+    score REAL NOT NULL DEFAULT 0, created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS spaces (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL, instructions TEXT NOT NULL DEFAULT '', created REAL NOT NULL
+);
 """
 
 JSON_COLUMNS = {"meta", "detail", "params", "options"}
@@ -119,7 +128,11 @@ class DB:
             self._conn.executescript(SCHEMA)
             for ddl in ("ALTER TABLE threads ADD COLUMN tainted INTEGER NOT NULL DEFAULT 0",
                         "ALTER TABLE threads ADD COLUMN untrusted INTEGER NOT NULL DEFAULT 0",
-                        "ALTER TABLE approvals ADD COLUMN reason TEXT NOT NULL DEFAULT ''"):
+                        "ALTER TABLE approvals ADD COLUMN reason TEXT NOT NULL DEFAULT ''",
+                        "ALTER TABLE threads ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
+                        "ALTER TABLE threads ADD COLUMN space_id INTEGER",
+                        "ALTER TABLE profile ADD COLUMN feed_prompt TEXT NOT NULL DEFAULT "
+                        "'A short, skimmable feed about my goals, inbox and background tasks. No clickbait.'"):
                 try:  # upgrade databases created by older versions
                     self._conn.execute(ddl)
                 except sqlite3.OperationalError:

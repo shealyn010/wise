@@ -107,7 +107,7 @@ class Agent:
             await asyncio.wait_for(asyncio.shield(task), timeout)
 
     # -- prompt ------------------------------------------------------------------------
-    def system_prompt(self, background: bool = False) -> str:
+    def system_prompt(self, background: bool = False, thread_id: int | None = None) -> str:
         p = self.db.profile()
         mem = self.cfg.workspace / "memory"
         identity = (mem / "identity.md").read_text(encoding="utf-8") if (mem / "identity.md").exists() else ""
@@ -128,6 +128,11 @@ class Agent:
         if background:
             lines.append("You are running a scheduled background task. Do the work and reply with a one-paragraph "
                          "result. Start with 'NOTHING NEW' if there is nothing worth telling the user.")
+        space = self.db.one("SELECT s.name, s.instructions FROM spaces s JOIN threads t ON t.space_id = s.id "
+                            "WHERE t.id=?", (thread_id,)) if thread_id is not None else None
+        if space:
+            lines.append(f"This conversation belongs to the user's space “{space['name']}”. "
+                         f"Space instructions from the user: {space['instructions'] or '(none)'}")
         if goals:
             lines.append("Active goals: " + "; ".join(f"#{g['id']} {g['title']}" for g in goals))
         # user.md is deliberately not inlined: reading it is a tool call, which taints the run (private data).
@@ -183,7 +188,7 @@ class Agent:
                     break
                 steps += 1
                 self.set_status("Thinking")
-                messages = [{"role": "system", "content": self.system_prompt()}] + base + scratch
+                messages = [{"role": "system", "content": self.system_prompt(thread_id=thread_id)}] + base + scratch
                 reply = await self._think(messages)
                 if reply.content and not reply.tool_calls:
                     self.post_message(thread_id, "agent", "text", reply.content)

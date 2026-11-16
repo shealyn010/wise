@@ -1,0 +1,85 @@
+"""Feed generation and listing: reconciles background tasks and ideas into a curated feed."""
+import re
+import time
+
+from .db import DB
+
+
+def keywords(text: str) -> set[str]:
+    """Extract significant words (len >= 4) from text."""
+    return {w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) >= 4}
+
+
+def score(title: str, body: str, kw: set[str]) -> int:
+    """Count distinct keywords from kw found as whole words in title and body."""
+    if not kw:
+        return 0
+    tokens = set(re.findall(r"[a-z0-9]+", (title + " " + body).lower()))
+    return len(kw & tokens)
+
+
+def generate(db: DB) -> list[int]:
+    """Reconcile cards, return ids of NEWLY inserted cards."""
+    new_ids = []
+
+    # a. Update cards from background task runs
+    runs = db.all("SELECT * FROM task_runs ORDER BY id DESC LIMIT 30")
+    for run in runs:
+        if run["status"] != "done":
+            continue
+        summary = run["summary"].strip()
+        if not summary or summary.lower().startswith("nothing new"):
+            continue
+        source_key = f"run:{run['id']}"
+        if db.one("SELECT id FROM feed WHERE source_key=?", (source_key,)):
+            continue
+        task = db.one("SELECT title FROM tasks WHERE id=?", (run["task_id"],))
+        title = task["title"] if task else "Background task"
+        body = summary[:400]
+        why = f"From your background task “{title}”"
+        prompt = f"Tell me more about the latest result of my task “{title}”"
+        created = run["finished"] or run["started"]
+        new_ids.append(db.insert("feed", kind="update", title=title, body=body, why=why, prompt=prompt,
+                                 source_key=source_key, untrusted=1, created=created))
+
+    # b. Idea cards
+    ideas = db.all("SELECT * FROM ideas WHERE status='new'")
+    for idea in ideas:
+        source_key = f"idea:{idea['id']}"
+        if db.one("SELECT id FROM feed WHERE source_key=?", (source_key,)):
+            continue
+        goal = db.one("SELECT title FROM goals WHERE id=?", (idea["goal_id"],)) if idea["goal_id"] else None
+        why = f"For your goal “{goal['title']}”" if goal else "Suggested from your goals, inbox and calendar"
+        new_ids.append(db.insert("feed", kind="idea", title=idea["title"], body=idea["body"], prompt=idea["prompt"],
+                                 source_key=source_key, untrusted=0, why=why, created=time.time()))
+
+    # c. Remove stale idea cards
+    stale_ids = []
+    feed_ideas = db.all("SELECT id, source_key FROM feed WHERE kind='idea' AND status='new' AND reaction=0")
+    for f_idea in feed_ideas:
+        try:
+            idea_id = int(f_idea["source_key"].split(":")[1])
+        except (ValueError, IndexError):
+            continue
+        idea = db.one("SELECT id, status FROM ideas WHERE id=?", (idea_id,))
+        if not idea or idea["status"] != "new":
+            stale_ids.append(f_idea["id"])
+    if stale_ids:
+        placeholders = ",".join("?" for _ in stale_ids)
+        db.execute(f"DELETE FROM feed WHERE id IN ({placeholders})", stale_ids)
+
+    # d. Rescore
+    kw = keywords(db.profile()["feed_prompt"])
+    new_cards = db.all("SELECT id, title, body FROM feed WHERE status='new'")
+    for card in new_cards:
+        db.update("feed", card["id"], score=score(card["title"], card["body"], kw))
+
+    return new_ids
+
+
+def listing(db: DB, limit: int = 50) -> list[dict]:
+    """Return active feed cards ordered by relevance."""
+    return db.all(
+        "SELECT * FROM feed WHERE status='new' ORDER BY score DESC, created DESC, id DESC LIMIT ?",
+        (limit,)
+    )

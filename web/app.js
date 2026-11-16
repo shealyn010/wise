@@ -76,8 +76,14 @@ async function refreshState() {
 }
 function renderThreads() {
   const ul = $("#thread-list");
-  ul.innerHTML = S.state.threads.map((t) => `<li><a href="#/chat/${t.id}" class="${S.view === "chat" && S.threadId === t.id ? "on" : ""}">
-    <span class="dot ${S.state.running.includes(t.id) ? "run" : ""}"></span><span class="t">${t.kind === "main" ? "Main conversation" : esc(t.title)}</span></a></li>`).join("");
+  const li = (t, cls = "") => `<li class="${cls}"><a href="#/chat/${t.id}" class="${S.view === "chat" && S.threadId === t.id ? "on" : ""}">
+    <span class="dot ${S.state.running.includes(t.id) ? "run" : ""}"></span><span class="t">${t.pinned ? "📌 " : ""}${t.kind === "main" ? "Main conversation" : esc(t.title)}</span></a></li>`;
+  let html = S.state.threads.filter((t) => !t.space_id).map((t) => li(t)).join("");
+  for (const s of S.state.spaces || []) {
+    html += `<li class="space-head"><span>▸ ${esc(s.name)}</span><button class="link" data-space-del="${s.id}" aria-label="Delete space ${esc(s.name)}">×</button></li>`;
+    html += S.state.threads.filter((t) => t.space_id === s.id).map((t) => li(t, "in-space")).join("");
+  }
+  ul.innerHTML = html;
 }
 function renderBanner() {
   const n = Object.values(S.approvals).filter((a) => a.status === "pending").length;
@@ -88,7 +94,7 @@ function renderBanner() {
 $("#approval-banner").onclick = () => openDrawer("approvals");
 
 // ------------------------------------------------------------------ router
-const views = { chat: viewChat, goals: viewGoals, ideas: viewIdeas, library: viewLibrary, connections: viewConnections, settings: viewSettings };
+const views = { chat: viewChat, goals: viewGoals, feed: viewFeed, ideas: viewIdeas, library: viewLibrary, connections: viewConnections, settings: viewSettings };
 async function route() {
   const [, name = "chat", arg] = location.hash.replace(/^#/, "").split("/");
   S.view = views[name] ? name : "chat";
@@ -109,7 +115,7 @@ async function viewChat() {
   $("#view").innerHTML = `<section class="chat">
     <header class="chat-head">
       <h2>${t.kind === "main" ? `You and ${esc(S.profile.name)}` : esc(t.title)}</h2>
-      <div class="row">${t.kind === "side" ? `<button class="link" id="archive">Archive</button>` : ""}
+      <div class="row">${t.kind === "side" ? `<button class="link" id="archive">Archive</button><button class="link" id="pin">${t.pinned ? "Unpin" : "Pin"}</button>` : ""}
       <input id="search" type="search" placeholder="Search all chats" aria-label="Search all chats"></div>
     </header>
     <div class="stream" id="stream" aria-live="polite"></div>
@@ -140,6 +146,7 @@ async function viewChat() {
   };
   $("#stop").onclick = () => POST(`/api/threads/${S.threadId}/stop`);
   if ($("#archive")) $("#archive").onclick = async () => { await api("PATCH", `/api/threads/${t.id}`, { archived: 1 }); await refreshState(); location.hash = "#/chat"; };
+  if ($("#pin")) $("#pin").onclick = async () => { await api("PATCH", `/api/threads/${t.id}`, { pinned: t.pinned ? 0 : 1 }); await refreshState(); viewChat(); };
   let st;
   $("#search").addEventListener("input", (e) => { clearTimeout(st); st = setTimeout(() => runSearch(e.target.value), 250); });
   stream.addEventListener("click", onStreamClick);
@@ -309,6 +316,29 @@ async function onGoalClick(e) {
   if (act === "reactivate") await api("PATCH", `/api/goals/${id}`, { status: "active" });
   if (act === "delete" && confirm("Delete this goal and its steps?")) await api("DELETE", `/api/goals/${id}`);
   viewGoals();
+}
+
+async function viewFeed() {
+  const f = await GET("/api/feed");
+  $("#view").innerHTML = `<div class="page">
+    <div class="page-head"><div><h1>Feed</h1><p>What your agent found for you. Edit the prompt to change what shows up here.</p></div></div>
+    <section class="feed-prompt"><label for="feed-prompt">Your feed prompt</label><textarea id="feed-prompt" maxlength="500" rows="2">${esc(f.prompt)}</textarea><div class="row"><button class="ghost" id="feed-save">Save prompt</button><button class="primary" id="feed-gen">Generate</button></div></section>
+    ${f.cards.length ? `<div class="feed">` + f.cards.map((c) => `<article class="feed-card" data-card="${c.id}"><h3>${esc(c.title)}</h3><span class="muted">${ago(c.created)}</span><p>${esc(c.body)}</p><p class="why" hidden>${esc(c.why)}</p><div class="row"><button data-act="react" data-on="${c.reaction}" class="${c.reaction ? "on" : ""}" aria-label="Like">${c.reaction ? "♥" : "♡"}</button><button data-act="discuss">Discuss</button>${c.kind === "idea" ? `<button class="primary" data-act="start">Let's do it</button>` : ""}<button class="link" data-act="why">Why am I seeing this?</button><button class="link" data-act="dismiss">Hide</button></div></article>`).join("") + `</div>` : `<div class="empty">Nothing in your feed yet. Background tasks and ideas show up here.</div>`}
+  </div>`;
+  $("#feed-save").onclick = async () => { await api("PUT", "/api/feed/prompt", { prompt: $("#feed-prompt").value }); toast("Feed prompt saved"); viewFeed(); };
+  $("#feed-gen").onclick = async () => { await POST("/api/feed/generate"); toast("Feed refreshed"); viewFeed(); };
+  $("#view").onclick = async (e) => {
+    const b = e.target.closest("button[data-act]");
+    if (!b) return;
+    const card = b.closest("[data-card]");
+    if (!card) return;
+    const id = card.dataset.card;
+    if (b.dataset.act === "react") { await POST(`/api/feed/${id}/react`, { reaction: b.dataset.on === "1" ? 0 : 1 }); viewFeed(); }
+    else if (b.dataset.act === "discuss") { const t = await POST(`/api/feed/${id}/discuss`); await refreshState(); location.hash = `#/chat/${t.id}`; }
+    else if (b.dataset.act === "start") { await POST(`/api/feed/${id}/start`); await refreshState(); location.hash = "#/chat"; }
+    else if (b.dataset.act === "why") { const w = card.querySelector(".why"); w.hidden = !w.hidden; }
+    else if (b.dataset.act === "dismiss") { await POST(`/api/feed/${id}/dismiss`); viewFeed(); }
+  };
 }
 
 // ------------------------------------------------------------------ ideas
@@ -579,6 +609,7 @@ function connectEvents() {
         break;
       case "goals": if (S.view === "goals") viewGoals(); break;
       case "ideas": refreshState(); if (S.view === "ideas") viewIdeas(); break;
+      case "feed": refreshState(); if (S.view === "feed") viewFeed(); break;
       case "artifact": if (S.view === "library") viewLibrary(); break;
       case "threads": case "profile": refreshState(); break;
       case "tasks": refreshState(); break;
@@ -592,6 +623,8 @@ function connectEvents() {
 
 // ------------------------------------------------------------------ boot
 $("#new-thread").onclick = async () => { const t = await POST("/api/threads", {}); await refreshState(); location.hash = `#/chat/${t.id}`; };
+$("#new-space").onclick = () => { modal(`<form id="space-form" class="stack"><h2>New space</h2><label>Name<input id="space-name" maxlength="60" required placeholder="Trip to Kyoto"></label><label>Instructions<textarea id="space-instr" maxlength="4000" rows="4" placeholder="Anything your agent should always keep in mind here"></textarea></label><div class="row"><button class="primary" type="submit">Create</button><button class="link" type="button" id="space-cancel">Cancel</button></div></form>`); $("#space-cancel").onclick = closeModal; $("#space-form").onsubmit = async (e) => { e.preventDefault(); const s = await POST("/api/spaces", { name: $("#space-name").value.trim(), instructions: $("#space-instr").value }); closeModal(); await refreshState(); location.hash = `#/chat/${s.thread_id}`; }; };
+$("#thread-list").addEventListener("click", async (e) => { const b = e.target.closest("[data-space-del]"); if (!b) return; e.preventDefault(); const sid = Number(b.dataset.spaceDel); const cur = S.state.threads.find((t) => t.id === S.threadId); await api("DELETE", `/api/spaces/${sid}`); toast("Space deleted"); await refreshState(); if (cur && cur.space_id === sid) location.hash = "#/chat"; });
 (async function boot() {
   try { const th = localStorage.getItem("wisp-theme"); if (th) document.documentElement.dataset.theme = th; } catch {}
   await refreshState();

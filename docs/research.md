@@ -83,6 +83,17 @@
 - **设置**：`settings_permissions_*`（overview / connectors / defaults / approvals / protocols）、`settings_scoped_permission_change`、`settings_recipient_permissions_*`、`settings_secure_storage_*`、`settings_import_memory_*`。
 - **浏览器**：`browser_session_take_control_click` / `release_control`、`browser_checkout_approval`、`browser_credential_capture_*`。
 
-## 4. 没能核实的部分
+## 4. 登录后的补充取证（2026-11-15，用户本人的账号）
 
-- 登录后界面的视觉细节、具体文案和接口协议都没有观察到（需要美国账号）。复刻版的交互是根据上面的功能描述和信息架构推断出来的。
+- 方法：通过 Claude in Chrome 扩展打开用户已登录的 muse.ai，只读浏览，没有在 Muse 里发送消息。抓到 Next.js（turbopack）前端的 112 个公开静态 JS chunk（约 27 MB，无需登录即可下载），离线分析。
+- REA `analyze_javascript_application` 在 Windows 上仍然在 source-transfer 阶段报 Win32 87 失败（部分证据 `ev_c6f91ed0…`）；改用正则抽取，再交给本机 Qwen 归纳。
+- 导航：Chat、Search、Feed、Ideas、Goals、Library、Create a space、Get the app、Settings；聊天头部有 Call 和 Invite；聊天面板可以停靠在其他页面旁边；状态面板分 Activity、Approvals、Identity；输入框带附件和语音听写。
+- 路由：`/thread/main`、`/thread/new`、`/feed`、`/feed-shares/…`、`/ideas`、`/goals`、`/library/{artifacts,documents,files,media,podcasts,recent}`、`/spaces`、`/space/…`、`/connections`、`/connection-space/…`、`/artifacts`。
+- HTTP 接口只有登录、同意、遥测、营销像素和 `/api/hatch/vm/wake` 这类外围接口；业务数据不走 REST，推测经由 VM 网关的长连接（遥测名里有 `gateway_connected`、`connect_vm`）。
+- 从 1,681 个遥测事件名归纳出的功能（由本机 Qwen 分组，我抽查过）：Feed（feed prompt 编辑和切换、生成、反应、评论、「为什么看到」、隐藏、建议卡片的 build 动作）；Spaces（创建、共享、删除，侧栏 dock）；对话管理（置顶、重命名、归档、删除、排序）；内联审批卡和后台审批汇总；可接管的远程浏览器会话；购物结账；语音通话；播客；Trusted network；开发者连接器平台；机密 VM（CVM，PIN 和芯片相关流程）。
+- 观察到的 Feed 页面：顶部是可编辑的 feed prompt 加 Generate 按钮；卡片有标题、时间、摘要和来源链接、配图，底部是喜欢、Discuss，建议类卡片还有「Let's do it」。「Create a space」不弹表单，而是在聊天框里预填「I want to make a space about」，由对话来建。
+- 本节只记录产品结构，没有记录账号里的任何个人内容。
+
+## 5. 没能核实的部分
+
+- 业务数据的实时协议（VM 网关）没有抓到；第 4 节之外的登录后页面（Settings 细节、审批卡的真实样式）没有逐一查看。复刻版的交互是根据上面的功能描述和信息架构推断出来的。
