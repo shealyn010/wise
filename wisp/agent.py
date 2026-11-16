@@ -125,6 +125,11 @@ class Agent:
             "Facts about the user live in memory files (user.md). Read them with memory_read when they would help, "
             "and save durable facts with memory_write.",
         ]
+        if p.get("language") == "zh":
+            lines.append("Always reply to the user in Simplified Chinese (简体中文), including artifact text and "
+                         "options, unless the user explicitly writes in another language. Keep tool arguments, "
+                         "email addresses, URLs and code as they are, and keep the literal marker NOTHING NEW in "
+                         "English when it is required.")
         if background:
             lines.append("You are running a scheduled background task. Do the work and reply with a one-paragraph "
                          "result. Start with 'NOTHING NEW' if there is nothing worth telling the user.")

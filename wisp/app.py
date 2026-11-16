@@ -143,7 +143,10 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
                 and request.headers.get("x-wisp") != "1"):
             # A custom header can't be sent cross-site without a CORS preflight we never grant.
             return JSONResponse({"detail": "missing X-Wisp header"}, status_code=403)
-        return await call_next(request)
+        response = await call_next(request)
+        if request.url.path == "/" or request.url.path.startswith("/static/"):
+            response.headers.setdefault("Cache-Control", "no-cache")  # always revalidate: no stale UI after upgrades
+        return response
 
     def need(row: Any, what: str = "item") -> Any:
         if row is None:
@@ -191,10 +194,12 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
     def update_profile(data: dict = Body(...)):
         allowed = {"name": _str(data, "name", max_len=40, min_len=1), "avatar": _str(data, "avatar", max_len=8, min_len=1),
                    "color": _str(data, "color", max_len=16), "vibe": _str(data, "vibe", max_len=300),
-                   "proactivity": _str(data, "proactivity", max_len=10)}
+                   "proactivity": _str(data, "proactivity", max_len=10), "language": _str(data, "language", max_len=5)}
         allowed = {k: v for k, v in allowed.items() if v is not None}
         if "proactivity" in allowed and allowed["proactivity"] not in PROACTIVITY:
             raise HTTPException(400, f"proactivity must be one of {PROACTIVITY}")
+        if "language" in allowed and allowed["language"] not in ("en", "zh"):
+            raise HTTPException(400, "language must be 'en' or 'zh'")
         if "color" in allowed and not COLOR.match(allowed["color"]):
             raise HTTPException(400, "color must be a hex colour like #5b4bff")
         db.update("profile", 1, **allowed)

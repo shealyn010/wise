@@ -1,0 +1,75 @@
+// UI translation layer. The app renders English; in Chinese mode this rewrites interface text in place.
+// Only exact interface strings (and a few patterns) are translated. Chat messages, user input and chat titles
+// are never touched, so nothing the user or the agent wrote is changed.
+const SKIP = ".msg, textarea, script, style, [data-no-i18n]";
+const ATTRS = ["placeholder", "aria-label", "title"];
+const state = { lang: "en", dict: {}, rules: [], observer: null };
+
+function tr(text) {
+  const key = text.trim();
+  if (!key) return text;
+  let out = state.dict[key];
+  if (out === undefined) {
+    for (const [re, rep] of state.rules) {
+      if (re.test(key)) { out = key.replace(re, rep); break; }
+    }
+  }
+  return out === undefined ? text : text.replace(key, out);
+}
+
+function translateNode(root) {
+  if (state.lang !== "zh" || !root) return;
+  if (root.nodeType === Node.TEXT_NODE) {
+    const p = root.parentElement;
+    if (p && !p.closest(SKIP)) {
+      const v = tr(root.nodeValue);
+      if (v !== root.nodeValue) root.nodeValue = v;
+    }
+    return;
+  }
+  if (root.nodeType !== Node.ELEMENT_NODE) return;
+  for (const el of [root, ...root.querySelectorAll("*")]) {  // attributes (placeholders, labels) are always UI
+    for (const a of ATTRS) {
+      const v = el.getAttribute(a);
+      if (v) { const t = tr(v); if (t !== v) el.setAttribute(a, t); }
+    }
+  }
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (n.parentElement && !n.parentElement.closest(SKIP)) {
+      const v = tr(n.nodeValue);
+      if (v !== n.nodeValue) n.nodeValue = v;
+    }
+  }
+}
+
+export async function setLang(lang) {
+  const next = lang === "zh" ? "zh" : "en";
+  document.documentElement.lang = next === "zh" ? "zh-CN" : "en";
+  if (next === state.lang) return;
+  state.lang = next;
+  if (next === "zh" && !Object.keys(state.dict).length) {
+    const d = await fetch("/static/i18n/zh.json").then((r) => r.json());
+    state.dict = d.strings || {};
+    state.rules = (d.patterns || []).map(([re, rep]) => [new RegExp(`^${re}$`), rep]);
+  }
+  if (next === "zh") {
+    translateNode(document.body);
+    if (!state.observer) {
+      state.observer = new MutationObserver((muts) => {
+        for (const m of muts) {
+          if (m.type === "characterData") translateNode(m.target);
+          else if (m.type === "attributes") translateNode(m.target);
+          else m.addedNodes.forEach(translateNode);
+        }
+      });
+    }
+    state.observer.observe(document.body, { childList: true, subtree: true, characterData: true,
+      attributes: true, attributeFilter: ATTRS });
+  } else if (state.observer) {
+    state.observer.disconnect();
+    location.reload(); // simplest way back to the original English text
+  }
+}
+
+export const t = (s) => (state.lang === "zh" ? tr(s) : s);

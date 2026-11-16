@@ -35,7 +35,7 @@ $env:WISP_BRAIN="openai"; $env:WISP_LLM_BASE_URL="http://127.0.0.1:8080/v1"; uv 
 uv run pytest -q
 ```
 
-测试一共 145 个：
+测试一共 152 个：
 
 - 单元测试：sentinel、guard、scheduler、openai_brain；
 - agent 循环测试；
@@ -127,6 +127,7 @@ uv run pytest -q
 | Feed：按用户的 feed prompt 生成的动态流 | ✅ | 可编辑 feed prompt 并点 Generate；卡片来自后台任务结果和 Ideas，按 prompt 关键词排序；喜欢、Discuss、Let's do it（建议类卡片）、「为什么看到这条」、隐藏。原产品还有图片、外链预览、评论和多个 prompt 切换，这里没做 |
 | Spaces：带自己说明的对话分组 | ◑ | 新建（名字加说明）、侧栏分组显示、删除；空间里的对话会把说明带进系统提示词。原产品可以在对话里让 agent 建空间，也能把空间共享给别人，这里只能从侧栏建，不能共享 |
 | 聊天气泡、消息分组、删除消息、全局搜索 | ✅ | |
+| 中文模式 | ✅ | Settings → 「中文 / English」切换。界面文字由 `web/i18n.js` 按词典（`web/i18n/zh.json`，由本机 Qwen 翻译）就地替换，聊天内容、用户输入和对话标题不翻；接真实模型时系统提示词要求用简体中文回复（`NOTHING NEW` 标记保留英文）。DemoBrain 只认英文指令，中文模式建议配合 `WISP_BRAIN=openai` 使用本机 Qwen |
 | 自定义名字、头像、沟通风格 | ✅ | 引导流程和 Settings 里都能改；头像是 emoji 加主题色，「换个造型」会轮换 |
 | 头像下显示当前在做什么，点头像打开状态面板 | ✅ | 面板有 Activity / Upcoming / Approvals / Identity & memory 四个标签 |
 | 完整的活动审计日志 | ✅ | 工具调用、审批、拦截、注入告警、主动消息都会记录 |

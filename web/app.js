@@ -1,4 +1,5 @@
 // Wisp web client — vanilla ES module, no build step.
+import { setLang } from "./i18n.js";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -16,7 +17,7 @@ const POST = (u, b = {}) => api("POST", u, b);
 
 const S = { state: null, profile: null, approvals: {}, view: "chat", threadId: null, drawerTab: "activity", scopeLabels: {} };
 const SCOPE_LABELS = { once: "Allow once", run: "Allow for this conversation turn", task: "Allow for this task", hour: "Allow for 1 hour", always: "Always allow" };
-const CONNECTOR_LABEL = { mail: "Mail", calendar: "Calendar", shop: "Shopping", web: "Web browsing" };
+const CONNECTOR_LABEL = { mail: "Mail", calendar: "Calendar", shop: "Shopping", web: "Web browsing", self: "Agent memory & tasks" };
 const CLASS_LABEL = { read: "read", write: "write", egress: "network", purchase: "purchase" };
 
 function toast(text) {
@@ -52,6 +53,7 @@ function applyProfile(p) {
   $("#orb-face").textContent = p.avatar;
   $("#me-name").textContent = p.name;
   document.title = p.name;
+  setLang(p.language);
 }
 function setStatus(text, busy) {
   $("#me-status").textContent = text === "Idle" ? idleLine() : text;
@@ -77,7 +79,7 @@ async function refreshState() {
 function renderThreads() {
   const ul = $("#thread-list");
   const li = (t, cls = "") => `<li class="${cls}"><a href="#/chat/${t.id}" class="${S.view === "chat" && S.threadId === t.id ? "on" : ""}">
-    <span class="dot ${S.state.running.includes(t.id) ? "run" : ""}"></span><span class="t">${t.pinned ? "📌 " : ""}${t.kind === "main" ? "Main conversation" : esc(t.title)}</span></a></li>`;
+    <span class="dot ${S.state.running.includes(t.id) ? "run" : ""}"></span>${t.pinned ? "📌 " : ""}${t.kind === "main" ? `<span class="t">Main conversation</span>` : `<span class="t" data-no-i18n>${esc(t.title)}</span>`}</a></li>`;
   let html = S.state.threads.filter((t) => !t.space_id).map((t) => li(t)).join("");
   for (const s of S.state.spaces || []) {
     html += `<li class="space-head"><span>▸ ${esc(s.name)}</span><button class="link" data-space-del="${s.id}" aria-label="Delete space ${esc(s.name)}">×</button></li>`;
@@ -436,7 +438,7 @@ async function viewSettings() {
         <span></span><div><button class="primary">Store securely</button></div></form>
       <div class="list" style="margin-top:10px">${secrets.map((s) => `<div class="item"><span><span class="t">${esc(s.name)}</span><br><span class="faint">${s.host ? `Only sent to ${esc(s.host)}` : "Any site"}; agent sees ${esc(s.surrogate)}</span></span><button class="danger" data-delsecret="${esc(s.name)}">Delete</button></div>`).join("")}</div></section>
     <section class="section"><h2>Try it out</h2><p>Simulate the world changing so you can watch background tasks react.</p>
-      <div class="row"><button class="ghost" id="sim-mail">Deliver a new email</button><button class="ghost" id="theme">Switch light or dark</button></div></section>
+      <div class="row"><button class="ghost" id="sim-mail">Deliver a new email</button><button class="ghost" id="theme">Switch light or dark</button><button class="ghost" id="lang" data-no-i18n>中文 / English</button></div></section>
   </div>`;
   let color = p.color, pro = p.proactivity;
   $("#pf-colors").onclick = (e) => { const b = e.target.closest("[data-color]"); if (!b) return; color = b.dataset.color; $$("#pf-colors button").forEach((x) => x.classList.toggle("on", x === b)); };
@@ -461,6 +463,7 @@ async function viewSettings() {
     if (b.dataset.revoke) { await api("DELETE", `/api/grants/${b.dataset.revoke}`); viewSettings(); }
     if (b.dataset.delsecret) { await api("DELETE", `/api/secrets/${encodeURIComponent(b.dataset.delsecret)}`); viewSettings(); }
     if (b.id === "sim-mail") { await POST("/api/dev/incoming-mail", {}); toast("A new email arrived in the demo inbox"); }
+    if (b.id === "lang") { applyProfile(await api("PUT", "/api/profile", { language: S.profile.language === "zh" ? "en" : "zh" })); return; }
     if (b.id === "theme") {
       const dark = document.documentElement.dataset.theme === "dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
       document.documentElement.dataset.theme = dark ? "light" : "dark";
