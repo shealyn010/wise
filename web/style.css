@@ -258,3 +258,16 @@ table.perm select { width: auto; }
 #thread-list .space-head { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; font-size: 13px; opacity: .75; padding: 0 6px; }
 #thread-list .in-space a { padding-left: 18px; }
 .feed-card [data-act="react"], .feed-card [data-act="discuss"] { background: none; border: 1px solid var(--line); border-radius: var(--r-m); padding: 6px 12px; color: var(--ink); font: inherit; cursor: pointer; }
+/* markdown inside agent messages */
+.msg .md > :first-child { margin-top: 0; }
+.msg .md > :last-child { margin-bottom: 0; }
+.msg .md p { margin: 0 0 8px; }
+.msg .md ul, .msg .md ol { margin: 4px 0 8px; padding-left: 20px; }
+.msg .md li { margin: 2px 0; }
+.msg .md h3, .msg .md h4, .msg .md h5, .msg .md h6 { margin: 8px 0 4px; font-size: 1em; }
+.msg .md code { font-family: ui-monospace, Consolas, monospace; font-size: .9em; background: var(--line); border-radius: 4px; padding: 1px 4px; }
+.msg .md pre { background: var(--line); border-radius: var(--r-m); padding: 10px 12px; overflow-x: auto; margin: 4px 0 8px; }
+.msg .md pre code { background: none; padding: 0; }
+.msg .md a { color: var(--agent); }
+.msg .md { white-space: normal; }
+.msg .md pre { white-space: pre; }

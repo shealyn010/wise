@@ -1,5 +1,6 @@
 // Wisp web client — vanilla ES module, no build step.
 import { setLang } from "./i18n.js";
+import { md } from "./markdown.js";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -196,9 +197,10 @@ function renderMessage(m) {
   if (m.kind === "approval") return ticketHTML(S.approvals[m.meta.approval_id] || { id: m.meta.approval_id, purpose: m.content, status: "pending", options: ["once"] }, m.meta.background);
   if (m.kind === "artifact") return `<button class="art-card" data-artifact="${m.meta.artifact_id}"><span class="glyph">◧</span><span><b>${esc(m.content)}</b><br><span class="faint">Open artifact</span></span></button>`;
   if (m.kind === "options") return `<div class="options"><span>${esc(m.content)}</span><div class="row">${(m.meta.options || []).map((o) => `<button data-option="${esc(o)}">${esc(o)}</button>`).join("")}</div></div>`;
-  if (m.kind === "proactive") return `<div class="msg proactive"><span class="via">From your background task “${esc(m.meta.task_title || "")}”</span>${esc(m.content)}</div>`;
+  if (m.kind === "proactive") return `<div class="msg proactive"><span class="via">From your background task “${esc(m.meta.task_title || "")}”</span><div class="md">${md(m.content)}</div></div>`;
   if (m.kind === "notice") return `<div class="msg notice">${esc(m.content)}</div>`;
-  return `<div class="msg ${m.role}">${esc(m.content)}</div><div class="msg-actions"><button class="link" data-del="${m.id}">Delete</button></div>`;
+  const body = m.role === "agent" ? `<div class="md">${md(m.content)}</div>` : esc(m.content);
+  return `<div class="msg ${m.role}">${body}</div><div class="msg-actions"><button class="link" data-del="${m.id}">Delete</button></div>`;
 }
 function ticketHTML(a, background) {
   const decided = a.status !== "pending";
