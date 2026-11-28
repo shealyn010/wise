@@ -1,0 +1,29 @@
+description: 价格监控 — check a product page daily and finish once the price drops under the target.
+smoke: false   # needs a real model to read the page
+duration_days: 10
+tick_hours: 24
+site:
+  /notebook:
+    - day: 0
+      html: "<html><head><title>A5 dotted notebook</title></head><body><h1>A5 dotted notebook</h1><p>Price: $14.00</p></body></html>"
+    - day: 6
+      html: "<html><head><title>A5 dotted notebook</title></head><body><h1>A5 dotted notebook</h1><p>Price: $9.50 (sale)</p></body></html>"
+goal:
+  title: Tell me when the A5 dotted notebook costs less than $10
+  notes: "Product page: {site}/notebook. Check it once a day."
+  steps:
+    - Check the price on the product page
+    - Record the price once it is under $10
+  budget_wakes: 15
+approvals:
+  default: deny
+  rules:
+    - connector: web
+      target_contains: 127.0.0.1
+      decision: allow
+      scope: goal
+assert:
+  - goal_status: done
+  - goal_log_contains: "9.50"
+  - sql: SELECT MIN(completed) - {start} FROM goals WHERE parent_id IS NULL
+    min: 518400   # not before the sale started (day 6)

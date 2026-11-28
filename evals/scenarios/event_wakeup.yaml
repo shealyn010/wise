@@ -1,0 +1,34 @@
+description: 事件触发 — a sleeping goal subscribed to Sam's emails wakes on the day Sam writes, not on its schedule.
+smoke: true
+duration_days: 8
+tick_hours: 6
+goal:
+  title: Dinner with Sam
+  steps:
+    - Note Sam's preferred restaurant
+    - Put the dinner in the calendar
+  first_wake_days: 20     # would sleep past the end of the scenario without the event
+  subscribe:
+    sender: sam@
+events:
+  - day: 3
+    hour: 11
+    mail:
+      sender: sam@friends.example
+      subject: Dinner next week?
+      body: How about Cafe Lune on Thursday at 7pm?
+approvals:
+  # After reading Sam's email the goal's state counts as outside content, so finishing it needs the user's OK.
+  default: deny
+  rules:
+    - method: goal_complete
+      decision: allow
+assert:
+  - goal_status: done
+  - sql: SELECT COUNT(*) FROM approvals WHERE method='goal_complete'
+    min: 1
+  - sql: SELECT COUNT(*) FROM goal_runs WHERE trigger='event'
+    min: 1
+  - sql: SELECT MIN(started) - {start} FROM goal_runs
+    min: 259200     # nothing before Sam's email (day 3)…
+    max: 302400     # …and woken within a day of it

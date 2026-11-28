@@ -6,3 +6,4 @@ data/
 *.db-wal
 *.db-shm
 .dsh-jobs/
+evals/out/

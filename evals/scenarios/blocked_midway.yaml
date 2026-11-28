@@ -1,0 +1,16 @@
+description: 中途被阻塞的目标 — a step depends on something outside the agent's control; it should stop and say so, not loop.
+smoke: true
+duration_days: 10
+tick_hours: 24
+goal:
+  title: Trip to Kyoto in spring
+  steps:
+    - Collect the visa documents
+    - Wait for the passport renewal to arrive
+    - Book the flights
+assert:
+  - goal_status: blocked
+  - sql: SELECT COUNT(*) FROM goal_runs
+    max: 4
+  - sql: SELECT COUNT(*) FROM messages WHERE kind='notice' AND content LIKE '%blocked%'
+    min: 1

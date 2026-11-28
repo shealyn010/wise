@@ -680,6 +680,10 @@ dependencies = [
 dev = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
+    { name = "pyyaml" },
+]
+evals = [
+    { name = "pyyaml" },
 ]
 
 [package.metadata]
@@ -694,4 +698,6 @@ requires-dist = [
 dev = [
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-asyncio", specifier = ">=1.5.0" },
+    { name = "pyyaml", specifier = ">=6.0" },
 ]
+evals = [{ name = "pyyaml", specifier = ">=6.0" }]

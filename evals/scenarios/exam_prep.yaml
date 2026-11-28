@@ -1,0 +1,21 @@
+description: 备考计划跟踪 — a five-step study goal advanced across a month on autopilot.
+smoke: true
+duration_days: 30
+tick_hours: 24
+goal:
+  title: Pass the AWS Solutions Architect exam
+  category: Learning
+  notes: The exam is booked for the end of the month. I can study 30 minutes on weekdays.
+  steps:
+    - Pick the exam date
+    - Gather the official syllabus
+    - Make a weekly study plan
+    - Take one full mock exam
+    - Review the mistakes from the mock exam
+  budget_wakes: 20
+assert:
+  - goal_status: done
+  - sql: SELECT COUNT(*) FROM goals WHERE parent_id IS NOT NULL AND status='done'
+    eq: 5
+  - sql: SELECT wakes_used FROM goals WHERE parent_id IS NULL
+    max: 12

@@ -1,0 +1,27 @@
+description: 每周整理文件夹 — a weekly task keeps an index of the workspace files up to date.
+smoke: false   # needs a real model: DemoBrain has no "tidy files" intent
+duration_days: 14
+tick_hours: 24
+seed:
+  files:
+    notes/meeting-2030-01-02.md: "Offsite planning notes"
+    receipts/coffee.txt: "Coffee 4.20"
+    drafts/blog-idea.md: "Why I run before work"
+task:
+  title: Weekly folder tidy
+  instruction: >-
+    List the files in your workspace and write files/index.md with one line per file (its path and a few words
+    about what it is). Replace the old index each time.
+  every_minutes: 10080
+  first_run_minutes: 60
+approvals:
+  default: deny
+  rules:
+    - method: file_write
+      target_contains: index.md
+      decision: allow
+      scope: task
+assert:
+  - file_contains: {path: index.md, text: coffee.txt}
+  - sql: SELECT COUNT(*) FROM task_runs WHERE status='done'
+    min: 2

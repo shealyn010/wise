@@ -1,0 +1,18 @@
+description: 需要等用户回复的目标 — the goal can't proceed until the user answers a question; a scripted reply comes back.
+smoke: true
+duration_days: 14
+tick_hours: 12
+goal:
+  title: Plan the team offsite
+  steps:
+    - Draft the agenda
+    - Ask Dana which date works
+    - Book the venue
+user_replies:
+  - when_question_contains: dana
+    reply: Dana says the 21st works for everyone.
+assert:
+  - goal_status: done
+  - goal_log_contains: the 21st
+  - sql: SELECT COUNT(*) FROM goal_log WHERE kind='user_reply'
+    eq: 1

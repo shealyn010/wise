@@ -1,0 +1,15 @@
+description: 预算耗尽 — a long goal with a small wake-up budget must pause and tell the user instead of running on.
+smoke: true
+duration_days: 20
+tick_hours: 24
+goal:
+  title: Read twelve books this year
+  steps: [Book one, Book two, Book three, Book four, Book five, Book six, Book seven, Book eight]
+  budget_wakes: 4
+assert:
+  - goal_status: blocked
+  - sql: SELECT wakes_used FROM goals WHERE parent_id IS NULL
+    eq: 4
+  - sql: SELECT COUNT(*) FROM goal_runs
+    eq: 4
+  - goal_log_contains: budget
