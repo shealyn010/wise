@@ -40,6 +40,13 @@ def cfg(tmp_path):
     return Config(data_dir=tmp_path, scheduler_enabled=False, allow_private_egress=False)
 
 
+@pytest.fixture(autouse=True)
+def no_quiet_hours(monkeypatch):
+    """Tests run at any wall-clock time; window tests set the push window explicitly."""
+    from wisp import proactive
+    monkeypatch.setitem(proactive.DEFAULTS, "window", ["00:00", "00:00"])
+
+
 class Stack:
     def __init__(self, cfg, brain=None, resolver=None, clock=None):
         self.cfg = cfg

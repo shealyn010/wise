@@ -60,7 +60,9 @@ class Agent:
         self.status = "Idle"
         self.goal_reply_hook = None  # set by GoalRunner: (thread_id, text) -> handled?
         from .handoff import Deliverer
+        from .proactive import gate
         self.deliverer = Deliverer(self)  # background pieces are checked against current facts before they're sent
+        self.deliverer.gate = gate(db)  # ...and only inside the user's push window
         (cfg.workspace / "files").mkdir(parents=True, exist_ok=True)
         mem = cfg.workspace / "memory"
         mem.mkdir(parents=True, exist_ok=True)

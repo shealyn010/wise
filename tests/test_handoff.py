@@ -118,6 +118,6 @@ async def test_scheduled_task_result_goes_through_the_handoff(cfg):
     tid = create_task(s.db, "Remind me", "Remind the user: stretch", 60)
     run = await s.scheduler.run_task(tid)
     h = s.db.one("SELECT * FROM handoffs")
-    assert h["origin"] == "task" and h["kind"] == "awaited" and h["status"] == "delivered"
+    assert h["origin"] == "task" and h["kind"] == "urgent" and h["status"] == "delivered"  # a reminder
     assert run["surfaced"] == 1 and proactive(s)[-1]["meta"]["task_id"] == tid
     assert s.db.get("threads", s.main)["tainted"] == 1 and s.db.get("threads", s.main)["untrusted"] == 1

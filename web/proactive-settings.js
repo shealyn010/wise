@@ -1,0 +1,58 @@
+// Proactive settings: look-back, check-in times, push window, preferences; and what recent hand-offs did.
+// Dynamic text (titles, reasons, preferences) always goes through textContent / value.
+const STATUS = { delivered: "Sent", held: "Waiting to ride along", waiting: "Waiting for the push window",
+                 pending: "Checking", discarded: "Kept quiet" };
+
+export async function proactiveSettings(after) {
+  const api = async (path, method = "GET", body) => {
+    const r = await fetch(path, { method, headers: { "X-Wisp": "1", "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "Request failed");
+    return r.json();
+  };
+  const s = await api("/api/proactive");
+  const section = document.createElement("section"); section.className = "section";
+  section.innerHTML = `<h2>Speaking up on its own</h2>
+    <p>Background work is checked against what's true now before it reaches you: if the reason is gone or you already know, it stays quiet. Things it may do without asking are your standing permissions under Permissions.</p>
+    <form class="form-grid" id="pro-form">
+      <label for="pro-lookback">Look back over finished chats</label><input id="pro-lookback" type="checkbox">
+      <span>Check-ins at</span><div class="row" id="pro-looks"></div>
+      <span>Only message me between</span><div class="row"><input type="time" id="pro-from" aria-label="From"><span>–</span><input type="time" id="pro-to" aria-label="To"></div>
+      <label for="pro-likes">Bring up</label><textarea id="pro-likes" rows="2" maxlength="600" placeholder="e.g. replies I'm waiting for, price drops on my watchlist"></textarea>
+      <label for="pro-dislikes">Don't bring up</label><textarea id="pro-dislikes" rows="2" maxlength="600" placeholder="e.g. weather, newsletters"></textarea>
+      <span></span><div class="row"><button class="primary">Save</button><span class="faint" role="status" id="pro-status"></span></div>
+    </form>
+    <h3 style="margin-top:18px">Recently</h3><ul class="mute-list" id="pro-recent"></ul>`;
+  after.after(section);
+  const $ = (q) => section.querySelector(q);
+  const looks = $("#pro-looks");
+  for (let i = 0; i < 3; i++) {
+    const input = document.createElement("input"); input.type = "time"; input.value = s.looks[i] || "";
+    input.setAttribute("aria-label", `Check-in ${i + 1}`); looks.append(input);
+  }
+  $("#pro-lookback").checked = s.lookback;
+  [$("#pro-from").value, $("#pro-to").value] = s.window;
+  $("#pro-likes").value = s.likes; $("#pro-dislikes").value = s.dislikes;
+  $("#pro-form").onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await api("/api/proactive", "PUT", {
+        lookback: $("#pro-lookback").checked, window: [$("#pro-from").value, $("#pro-to").value],
+        looks: [...looks.querySelectorAll("input")].map((x) => x.value).filter(Boolean),
+        likes: $("#pro-likes").value, dislikes: $("#pro-dislikes").value });
+      $("#pro-status").textContent = "Saved";
+    } catch (err) { $("#pro-status").textContent = err.message; }
+  };
+  const list = $("#pro-recent");
+  const rows = await api("/api/handoffs");
+  if (!rows.length) { const li = document.createElement("li"); li.textContent = "Nothing yet."; list.append(li); }
+  for (const h of rows.slice(0, 10)) {
+    const li = document.createElement("li"), title = document.createElement("span"), what = document.createElement("span");
+    title.dataset.noI18n = ""; title.textContent = h.title || "(untitled)";
+    what.className = "faint"; what.textContent = ` · ${STATUS[h.status] || h.status}`;
+    li.append(title, what);
+    if (h.reason && h.status !== "delivered") {
+      const why = document.createElement("div"); why.className = "faint"; why.textContent = h.reason; li.append(why);
+    }
+    list.append(li);
+  }
+}

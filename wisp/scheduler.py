@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import re
 
-from . import handoff
+from . import handoff, proactive
 from .agent import Agent
 from .connectors import mail_matches
 from .db import DB
@@ -90,6 +90,8 @@ class Scheduler:
         blocks no other."""
         now = now or self.db.clock.now()
         self.process_events(now)
+        if self.db.one("SELECT 1 FROM handoffs WHERE status='waiting' LIMIT 1") and proactive.in_window(self.db):
+            await self.agent.deliverer.flush()  # the push window opened: re-check and send what waited
         due = [t for t in self.db.all("SELECT * FROM tasks WHERE enabled=1 AND next_run<=? ORDER BY next_run", (now,))
                if not self.is_running(t["id"])]
         jobs = [asyncio.create_task(self.run_task(t["id"])) for t in due]
@@ -199,8 +201,10 @@ class Scheduler:
                 # Never posted directly: handed off and re-checked against the current facts first. The user
                 # scheduled this task, so its result is something they're waiting for (not held as mere info).
                 # Labelled as before: private data and outside content.
+                # A reminder fires at the time the user chose, even outside the push window.
                 hid = handoff.submit(self.db, "task", task_id, t["title"], result, ctx.refs if ctx else (),
-                                     kind="awaited", untrusted=True, tainted=True)
+                                     kind="urgent" if result.startswith("⏰") else "awaited",
+                                     untrusted=True, tainted=True)
                 delivered = await self.agent.deliverer.process(hid) == "delivered"
                 if not delivered:
                     self.db.update("task_runs", run_id, surfaced=0)

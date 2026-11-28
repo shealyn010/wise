@@ -209,7 +209,8 @@ class DB:
                         "ALTER TABLE mail ADD COLUMN uid INTEGER",
                         "ALTER TABLE mail ADD COLUMN message_id TEXT NOT NULL DEFAULT ''",
                         "CREATE INDEX IF NOT EXISTS ix_mail_account_uid ON mail(account, uid)",
-                        "ALTER TABLE profile ADD COLUMN avatar_id INTEGER"):
+                        "ALTER TABLE profile ADD COLUMN avatar_id INTEGER",
+                        "ALTER TABLE profile ADD COLUMN proactive TEXT NOT NULL DEFAULT '{}'"):
                 try:  # upgrade databases created by older versions
                     self._conn.execute(ddl)
                 except sqlite3.OperationalError:

@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import avatar, connectors, feed, handoff, ideas
+from . import avatar, connectors, feed, handoff, ideas, proactive
 from .agent import Agent, workspace_listing
 from .brain import Brain, DemoBrain, OpenAIBrain, RoutedBrain
 from .clock import Clock
@@ -237,6 +237,21 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         db.update("profile", 1, **allowed)
         bus.publish("profile")
         return db.profile()
+
+    @app.get("/api/proactive")
+    def get_proactive():
+        return proactive.get(db)
+
+    @app.put("/api/proactive")
+    async def put_proactive(data: dict = Body(...)):
+        try:
+            s = proactive.put(db, data)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        db.log("settings", "Updated proactive settings")
+        if proactive.in_window(db, s):
+            await agent.deliverer.flush()  # a widened window releases what was waiting
+        return s
 
     @app.get("/api/handoffs")
     def list_handoffs():

@@ -273,6 +273,24 @@ async def h_memory_write(ctx, a):
     return f"Saved to memory ({name})."
 
 
+async def h_proactive_prefs(ctx, a):
+    from . import proactive
+    s = proactive.get(ctx.db)
+    change = {}
+    for key in ("likes", "dislikes"):
+        text = re.sub(r"\s+", " ", str(a.get(key) or "")).strip()
+        if text:
+            joined = f"{s[key]}; {text}" if s[key] and a.get("mode") != "replace" else text
+            change[key] = joined[-proactive.PREF_CHARS:]
+    if isinstance(a.get("lookback"), bool):
+        change["lookback"] = a["lookback"]
+    if not change:
+        return "Nothing to change."
+    s = proactive.put(ctx.db, change)
+    ctx.db.log("settings", "Updated proactive preferences", ctx.run_id)
+    return f"Saved. Wants: {s['likes'] or '-'} | Doesn't want: {s['dislikes'] or '-'} | Look-back: {s['lookback']}"
+
+
 async def h_avatar_get(ctx, a):
     p = ctx.db.profile()
     if a.get("id") is not None:
@@ -729,6 +747,13 @@ def build_tools() -> dict[str, Tool]:
              h_artifact_update,
              _act("self", "artifact_update", "write", lambda a: f"artifact:{a.get('id')}",
                   lambda a: f"Replace the content of artifact #{a.get('id')}")),
+        Tool("proactive_prefs", "Record what the user does / doesn't want you to bring up on your own (e.g. 'no weather "
+             "updates'), or turn looking back over finished chats on/off.",
+             _obj({"likes": S, "dislikes": S, "mode": {"type": "string", "enum": ["append", "replace"]},
+                   "lookback": {"type": "boolean"}}), h_proactive_prefs,
+             _act("self", "proactive_prefs", "write", "proactive",
+                  lambda a: "Update what I bring up on my own: "
+                            + "; ".join(f"{k}: {a[k]}" for k in ("likes", "dislikes", "lookback") if a.get(k) is not None))),
         Tool("avatar_get", "Your own avatar: the active one and recent candidates; with id, that avatar's SVG source.",
              _obj({"id": I}), h_avatar_get),
         Tool("avatar_create", "Draw a new avatar for yourself as a square SVG (basic shapes and gradients only; "
