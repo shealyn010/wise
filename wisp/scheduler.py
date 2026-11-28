@@ -9,6 +9,7 @@ from .agent import Agent
 from .connectors import mail_matches
 from .db import DB
 from .goals import GoalRunner
+from .lookback import LookBack
 from .guard import wrap_untrusted
 
 LAST_RESULT_CHARS = 2000
@@ -40,6 +41,7 @@ class Scheduler:
         self._task: asyncio.Task | None = None
         self.running: dict[int, asyncio.Task] = {}  # task_id -> the job running it
         self.goals = GoalRunner(db, agent)
+        self.lookback = LookBack(db, agent)
 
     def start(self) -> None:
         if self._task is None:
@@ -99,6 +101,8 @@ class Scheduler:
             job = asyncio.create_task(self.goals.run_goal(g["id"]))
             self.goals.running[g["id"]] = job  # claimed now, so the next tick can't start it twice
             jobs.append(job)
+        for t in self.lookback.due(now):  # run() marks the thread first thing, so the next tick won't repeat it
+            jobs.append(asyncio.create_task(self.lookback.run(t["id"])))
         if wait and jobs:
             await asyncio.gather(*jobs, return_exceptions=True)
         return len(jobs)

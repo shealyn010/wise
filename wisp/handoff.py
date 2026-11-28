@@ -74,6 +74,12 @@ def view(db, ref: str) -> dict:
     if kind == "task":
         row = db.get("tasks", rid)
         return {"exists": row is not None, "enabled": bool(row and row["enabled"])}
+    if kind == "thread":
+        row = db.get("threads", rid)
+        if row is None:
+            return {"exists": False}
+        last = db.one("SELECT MAX(id) m FROM messages WHERE thread_id=? AND role='user'", (rid,))["m"]
+        return {"exists": True, "last_user": int(last or 0)}
     return {"exists": False}
 
 
@@ -92,19 +98,25 @@ def gone(ref: str, before: dict, now: dict) -> str | None:
         return "the goal already moved on"
     if kind == "task" and before.get("enabled") and not now.get("enabled"):
         return "the task was turned off"
+    if kind == "thread" and now.get("last_user") != before.get("last_user"):
+        return "the conversation continued"  # it'll be looked at again once it goes quiet
     return None
 
 
 # -- submitting --------------------------------------------------------------------------
 def submit(db, origin: str, origin_id: int | None, title: str, artifact: str, refs=(), kind: str = "info",
-           question: str = "", options=(), untrusted: bool = True, tainted: bool = True) -> int:
-    """Record a finished piece and the facts it relied on (snapshotted now, i.e. when prepared)."""
+           question: str = "", options=(), untrusted: bool = True, tainted: bool = True,
+           views: dict | None = None) -> int:
+    """Record a finished piece and the facts it relied on, snapshotted now (when prepared). `views` gives
+    snapshots taken earlier, e.g. the conversation as it was when a look-back started."""
     kind = kind if kind in KINDS else "info"
-    refs = list(dict.fromkeys(r for r in refs if isinstance(r, str)))[:MAX_REFS]
+    views = dict(views or {})
+    refs = list(dict.fromkeys([*views, *(r for r in refs if isinstance(r, str))]))[:MAX_REFS]
     opts = [re.sub(r"\s+", " ", str(o)).strip()[:60] for o in options if str(o).strip()][:MAX_OPTIONS]
     return db.insert("handoffs", origin=origin, origin_id=origin_id, title=str(title)[:120],
                      artifact=str(artifact)[:20000], question=str(question).strip()[:300] if opts or question else "",
-                     options=opts, kind=kind, refs={r: view(db, r) for r in refs}, untrusted=int(bool(untrusted)),
+                     options=opts, kind=kind, refs={r: views.get(r) or view(db, r) for r in refs},
+                     untrusted=int(bool(untrusted)),
                      tainted=int(bool(tainted)), status="pending", created=db.clock.now())
 
 

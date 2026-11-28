@@ -338,6 +338,22 @@ class DemoBrain(Brain):
         done = sum(1 for n, r in results if n == "goal_step_done" and not r.startswith("ERROR"))
         return BrainReply(f"Advanced the goal: finished {done} step(s). I'll look again tomorrow.")
 
+    def _look_back(self) -> BrainReply:
+        """Offline look-back: an open follow-up the user mentioned becomes one small decision; otherwise silence."""
+        chat = self._system.split("## The conversation", 1)[-1]
+        cue = re.compile(r"\b(remind me|follow up|later|tomorrow|next week)\b|提醒我|明天|回头|稍后|下周", re.I)
+        users = [ln[6:].strip() for ln in chat.splitlines() if ln.startswith("User: ")]
+        said = next((u for u in reversed(users) if cue.search(u)), None)
+        if not said or re.search(r"remind|提醒", " ".join(ln for ln in chat.splitlines() if ln.startswith("You: ")), re.I):
+            return BrainReply("NOTHING")
+        chinese = "简体中文" in self._system
+        if chinese:
+            return BrainReply(f"KIND: decision\nTITLE: 没收尾的事\nQUESTION: 要我提醒你吗？\nOPTIONS: 好，提醒我 | 不用了\n---\n"
+                              f"你之前说过：“{said[:200]}”，但还没定下来什么时候做。")
+        return BrainReply(f"KIND: decision\nTITLE: Open follow-up\nQUESTION: Want me to remind you?\n"
+                          f"OPTIONS: Yes, remind me | No thanks\n---\nEarlier you said: “{said[:200]}”, "
+                          "but nothing is set up for it yet.")
+
     # ------------------------------------------------------------------------------
     def route(self, text: str, results: list[tuple[str, str]]) -> BrainReply:
         low = text.lower().strip()
@@ -349,6 +365,9 @@ class DemoBrain(Brain):
 
         if low.startswith("advance goal #"):  # Goal Runner: the goal's state is in the system prompt
             return self._advance_goal(results)
+
+        if low.startswith("look back over this conversation"):  # look-back copy: the chat is in the system prompt
+            return self._look_back()
 
         if low.startswith("remind the user:"):  # background reminder task
             return BrainReply("⏰ Reminder: " + text.split(":", 1)[1].strip())

@@ -215,6 +215,13 @@ class DB:
                     self._conn.execute(ddl)
                 except sqlite3.OperationalError:
                     pass
+            try:  # look-back: the last user message already looked back over. Runs once, when the column is added:
+                self._conn.execute("ALTER TABLE threads ADD COLUMN lookback_msg INTEGER NOT NULL DEFAULT 0")
+                # chats from before the upgrade count as looked back, so it doesn't spend tokens on old history.
+                self._conn.execute("UPDATE threads SET lookback_msg = (SELECT COALESCE(MAX(id), 0) FROM messages "
+                                   "WHERE messages.thread_id = threads.id)")
+            except sqlite3.OperationalError:
+                pass
             self._conn.execute("INSERT OR IGNORE INTO profile (id) VALUES (1)")
             if not self.one("SELECT id FROM threads WHERE kind='main'"):
                 self.insert("threads", title="Main", kind="main", created=self.clock.now())
