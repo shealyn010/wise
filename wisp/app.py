@@ -19,6 +19,7 @@ from . import connectors, feed, ideas
 from .agent import Agent, workspace_listing
 from .brain import Brain, DemoBrain, OpenAIBrain, RoutedBrain
 from .clock import Clock
+from .channels.service import Channels
 from .config import Config
 from .db import DB
 from .events import EventBus
@@ -132,19 +133,26 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
     sentinel = Sentinel(db, bus, allow_private_egress=cfg.allow_private_egress)
     agent = Agent(cfg, db, bus, sentinel, brain)
     scheduler = Scheduler(db, agent, cfg.scheduler_tick)
+    channels = Channels(cfg, agent)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        if cfg.scheduler_enabled:
-            scheduler.start()
-        yield
-        await scheduler.stop()
-        for t in list(agent.runs.values()):
-            t.cancel()
+        try:
+            await channels.start()
+            if cfg.scheduler_enabled:
+                scheduler.start()
+            yield
+        finally:
+            await channels.stop()
+            await scheduler.stop()
+            for t in list(agent.runs.values()):
+                t.cancel()
 
     app = FastAPI(title="Wisp", lifespan=lifespan)
     app.state.cfg, app.state.db, app.state.bus = cfg, db, bus
     app.state.sentinel, app.state.agent, app.state.scheduler = sentinel, agent, scheduler
+    app.state.channels = channels
+    channels.routes(app)
 
     allowed_hosts = {"127.0.0.1", "localhost", "[::1]", "testserver", *cfg.allowed_hosts}
 

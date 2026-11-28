@@ -47,6 +47,16 @@ Wisp 是一个本地运行的个人 AI agent：它会替你做事，会在后台
 
 ## 快速开始
 
+### Telegram 机器人（P8）
+
+先从 BotFather 获得自己的 token，在 Settings → Telegram bot 输入 token 和允许的 Telegram 用户 ID，默认创建独立对话。也可保存 token 后生成一次性配对码，在 5 分钟内私聊机器人发送 `/pair <配对码>`。配对码最多尝试 10 次，成功即失效。Main 模式会把 Main 对话内容转发到已关联私聊，应明确选择后再用。
+
+环境变量也可配置：`WISP_TELEGRAM_TOKEN`、`WISP_TELEGRAM_ALLOWED`（逗号分隔用户 ID）、`WISP_TELEGRAM_THREAD`（`side` / `main`）；环境配置优先，配置了环境白名单时需先移除它才能在 Settings 配对。留空白名单默认拒绝全部消息。长轮询只出站，不开放入站端口；仅接受本人私聊，群聊、转发、机器人消息均丢弃。
+
+**安全边界**：这是用户主动开启的出网渠道，关联对话、主动消息和审批详情会发到 Telegram。所有内容为纯文本且禁用链接预览；模型仍不能绕过 Sentinel 执行工具。审批只接受绑定用户/私聊/对话的 HMAC 一次性按钮，验证待审批状态和可选授权范围；输入 `approve` / `yes` 不会审批。长审批详情改在桌面端处理，避免截断误批。依据 [Telegram Bot API](https://core.telegram.org/bots/api) 实现，未填写真实 token，真实接入待用户验收。
+
+token、签名密钥、白名单和会话映射存入 `WISP_DATA_DIR/channels/telegram.json`，不进入 agent 可读的 `secrets` 表或 workspace。该文件含明文凭据，请限制数据目录到当前系统用户可读（Windows 使用目录 ACL）；不要分享或提交它。Settings 不回显 token，HTTP 日志做凭据脱敏。重启会使旧审批按钮失效，请用桌面审批。
+
 ### 桌面宠物（P7）
 
 `desktop/` 提供透明、置顶的原创 Wisp 精灵：拖动贴边，点击打开 Main 气泡聊天；等待审批时举牌，后台运行时打盹。审批沿用现有 Sentinel API。右键可打开完整界面、Goals、暂停主动消息或退出。

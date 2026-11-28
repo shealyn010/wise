@@ -1,5 +1,17 @@
 {
   "strings": {
+    "Telegram bot": "Telegram 机器人",
+    "Opt-in: mapped conversations and approval details leave this machine via Telegram. Private chats only. Tokens stay outside agent memory.": "启用后，关联对话和审批详情会经 Telegram 离开本机。仅支持私聊；token 不进入 agent 记忆。",
+    "Bot token": "机器人 token",
+    "Allowed user IDs": "允许的用户 ID",
+    "Conversation": "对话",
+    "Save Telegram": "保存 Telegram 设置",
+    "Create pairing code": "生成配对码",
+    "Remove saved token": "删除已保存的 token",
+    "Leave blank to keep current token": "留空保留当前 token",
+    "Comma-separated Telegram user IDs": "Telegram 用户 ID，以逗号分隔",
+    "Separate Telegram thread": "独立 Telegram 对话",
+    "Main (shares Main conversation with Telegram)": "主对话（与 Telegram 共享主对话内容）",
     "Bubble chat": "气泡聊天",
     "Close chat": "关闭聊天",
     "Talk to Wisp": "和 Wisp 说话",

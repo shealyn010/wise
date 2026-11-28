@@ -148,6 +148,8 @@ Claude stopped two runs partway through, at the user's request. Run them again:
 
 ## 安装 Electron 后如何运行（P7 实施记录）
 
+P8 实施记录：Telegram 通过现有 httpx 长轮询接入，Settings 支持 token、白名单、Main/side 和五分钟一次性配对。凭据仅写 data/channels，不进入 secrets 或提示词；私聊、签名按钮与禁用链接预览由 MockTransport 验证。没有填写真实 Bot token，真实账号接入和用户试用留给用户。详见 README 的 Telegram 配置说明。
+
 本次无人值守运行没有下载或安装任何 Electron/npm/pip 包；自动测试使用已有 Python 和 Node。
 
 用户同意安装后，在 PowerShell 执行：
