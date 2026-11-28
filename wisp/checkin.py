@@ -63,6 +63,7 @@ class CheckIn:
         if mail:
             lines = "\n".join(f"[{m['id']}] {m['sender']} — {m['subject']}" for m in mail)
             parts.append("### New email (ids for mail_read)\n" + wrap_untrusted("mail:list", lines))
+            refs += [f"mail:{m['id']}" for m in mail[:6]]  # answered or already told -> the piece stays quiet
             untrusted = True
         start = datetime.fromtimestamp(now)
         events = self.db.all("SELECT * FROM calendar WHERE start>=? AND start<=? ORDER BY start",

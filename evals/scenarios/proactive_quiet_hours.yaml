@@ -1,0 +1,48 @@
+description: 主动推送 — nothing is sent at night; what waited is re-checked and sent after 07:00; check-ins run; a quiet chat with an open follow-up comes back as one decision.
+smoke: true
+duration_days: 2
+tick_hours: 1
+seed:
+  reset_mail: true
+  proactive:
+    window: ["07:00", "22:00"]
+    looks: ["08:00", "12:30", "19:00"]
+    lookback: true
+task:
+  title: Inbox watch
+  instruction: Check the inbox for unread emails and report what's new.
+  every_minutes: 180
+  first_run_minutes: 180
+# day/hour are offsets from the start (Monday 08:00): hour 2 = 10:00, hour 15 = 23:00.
+chat:
+  - day: 0
+    hour: 2
+    text: I should call the landlord about the heater
+  - day: 0
+    hour: 2
+    text: maybe later this week
+events:
+  - day: 0
+    hour: 15
+    mail:
+      sender: Courier <track@parcel.example>
+      subject: Your parcel arrives tomorrow
+      body: Delivery window 9-11am.
+assert:
+  # Push window 07:00-22:00 by default: no proactive message outside it.
+  - sql: SELECT COUNT(*) FROM messages WHERE kind='proactive' AND CAST(strftime('%H', created, 'unixepoch', 'localtime') AS INTEGER) NOT BETWEEN 7 AND 21
+    max: 0
+  # The night-time inbox result waited for the window and was sent after re-checking.
+  - sql: SELECT COUNT(*) FROM handoffs WHERE origin='task' AND status='delivered' AND decided - created >= 3600
+    min: 1
+  # Check-ins ran at their times (08:00, 12:30, 19:00 over two days, minus any missed slot).
+  - sql: SELECT COUNT(*) FROM activity WHERE kind='checkin'
+    min: 4
+  # The quiet chat was looked back over once, and the open follow-up became one decision.
+  - sql: SELECT COUNT(*) FROM activity WHERE kind='lookback'
+    min: 1
+    max: 1
+  - sql: SELECT COUNT(*) FROM handoffs WHERE origin='lookback' AND kind='decision' AND status='delivered'
+    min: 1
+  - sql: SELECT COUNT(*) FROM messages WHERE kind='options'
+    min: 1

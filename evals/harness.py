@@ -26,6 +26,7 @@ from typing import Any, Callable
 import yaml
 
 from wisp import connectors as C
+from wisp import proactive
 from wisp.app import create_app, make_brain
 from wisp.brain import Brain, DemoBrain, OpenAIBrain, RoutedBrain
 from wisp.clock import SimClock
@@ -231,6 +232,8 @@ class Run:
             db.insert("secrets", name=s["name"], value=s["value"], host=s.get("host", ""), created=now)
         if seed.get("proactivity"):
             db.update("profile", 1, proactivity=seed["proactivity"])
+        if seed.get("proactive"):  # push window, check-in times, look-back (see wisp/proactive.py)
+            proactive.put(db, seed["proactive"])
         if g := spec.get("goal"):
             gid = create_goal(db, g["title"], g.get("steps", []), g.get("category", "Personal"), None, g.get("notes", ""))
             if g.get("autopilot", True):

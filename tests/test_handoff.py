@@ -121,3 +121,12 @@ async def test_scheduled_task_result_goes_through_the_handoff(cfg):
     assert h["origin"] == "task" and h["kind"] == "urgent" and h["status"] == "delivered"  # a reminder
     assert run["surfaced"] == 1 and proactive(s)[-1]["meta"]["task_id"] == tid
     assert s.db.get("threads", s.main)["tainted"] == 1 and s.db.get("threads", s.main)["untrusted"] == 1
+
+
+async def test_same_email_told_by_another_update_is_not_repeated(cfg):
+    s = Stack(cfg)
+    mid = mail(s, "Your parcel arrives tomorrow")
+    s.agent.post_message(s.main, "agent", "proactive", "What's new: • Your parcel arrives tomorrow (Courier)")
+    info = H.submit(s.db, "look", None, "New mail", "1 new email: Courier — parcel", [f"mail:{mid}"], kind="info")
+    assert await s.agent.deliverer.process(info) == "discarded"
+    assert s.db.get("handoffs", info)["reason"] == "you were already told this"

@@ -145,16 +145,21 @@ class Deliverer:
     def already_told(self, h: dict) -> str | None:
         if h["kind"] not in DEDUPE:
             return None
-        # It came up in a chat after the piece was prepared (the user may have handled it already).
+        # It came up in a chat after the piece was prepared (the user may have handled it already), or another
+        # proactive message already told the user about the same email recently.
+        recent_since = self.db.clock.now() - TOLD_WINDOW
         for ref, before in (h["refs"] or {}).items():
             if ref.startswith("mail:"):
                 mid = ref[5:]
-                needles = [f"（#{mid}）", f"(#{mid})", f"email #{mid}", f"mail #{mid}", f"邮件 #{mid}"] + (
-                    [before["subject"]] if len(before.get("subject", "")) >= 8 else [])
-                for n in needles:
+                subject = [before["subject"]] if len(before.get("subject", "")) >= 8 else []
+                for n in [f"（#{mid}）", f"(#{mid})", f"email #{mid}", f"mail #{mid}", f"邮件 #{mid}", *subject]:
                     if self.db.one("SELECT 1 FROM messages WHERE created>? AND kind IN ('text','proactive') "
                                    "AND instr(content, ?) > 0 LIMIT 1", (h["created"], n)):
                         return "it already came up in a chat"
+                for n in subject:
+                    if self.db.one("SELECT 1 FROM messages WHERE created>? AND role='agent' AND kind='proactive' "
+                                   "AND instr(content, ?) > 0 LIMIT 1", (recent_since, n)):
+                        return "you were already told this"
         # The same news was told recently.
         mine = _norm(h["artifact"])
         recent = self.db.all("SELECT content FROM messages WHERE role='agent' AND kind IN ('text','proactive') "
