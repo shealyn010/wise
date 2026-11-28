@@ -9,6 +9,7 @@ from .agent import Agent
 from .connectors import mail_matches
 from .db import DB
 from .goals import GoalRunner
+from .checkin import CheckIn
 from .lookback import LookBack
 from .guard import wrap_untrusted
 
@@ -42,6 +43,7 @@ class Scheduler:
         self.running: dict[int, asyncio.Task] = {}  # task_id -> the job running it
         self.goals = GoalRunner(db, agent)
         self.lookback = LookBack(db, agent)
+        self.checkin = CheckIn(db, agent)
 
     def start(self) -> None:
         if self._task is None:
@@ -103,6 +105,9 @@ class Scheduler:
             jobs.append(job)
         for t in self.lookback.due(now):  # run() marks the thread first thing, so the next tick won't repeat it
             jobs.append(asyncio.create_task(self.lookback.run(t["id"])))
+        slot = self.checkin.due_slot(now)
+        if slot is not None:  # run() logs the check-in first thing, so this slot won't fire twice
+            jobs.append(asyncio.create_task(self.checkin.run(slot)))
         if wait and jobs:
             await asyncio.gather(*jobs, return_exceptions=True)
         return len(jobs)

@@ -88,9 +88,11 @@ async def test_preferences_tool_appends_and_asks_after_outside_content(cfg):
 def test_api(cfg):
     app = create_app(cfg)
     with TestClient(app, headers={"X-Wisp": "1"}) as c:
-        assert c.get("/api/proactive").json()["looks"] == ["08:00", "12:30", "19:00"]
-        r = c.put("/api/proactive", json={"window": ["06:30", "21:30"], "dislikes": "天气"}).json()
-        assert r["window"] == ["06:30", "21:30"] and r["dislikes"] == "天气"
+        assert c.get("/api/proactive").json()["lookback"] is True
+        r = c.put("/api/proactive", json={"window": ["06:30", "21:30"], "dislikes": "天气",
+                                          "looks": ["19:00", "07:30"]}).json()
+        assert r["window"] == ["06:30", "21:30"] and r["dislikes"] == "天气" and r["looks"] == ["07:30", "19:00"]
+        assert c.get("/api/proactive").json()["looks"] == ["07:30", "19:00"]
         assert c.put("/api/proactive", json={"window": "always"}).status_code == 400
         assert c.put("/api/proactive", json={"lookback": False}, headers={"X-Wisp": ""}).status_code == 403
         assert c.get("/api/handoffs").json() == []

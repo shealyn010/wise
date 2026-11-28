@@ -354,6 +354,20 @@ class DemoBrain(Brain):
                           f"OPTIONS: Yes, remind me | No thanks\n---\nEarlier you said: “{said[:200]}”, "
                           "but nothing is set up for it yet.")
 
+    def _check_in(self) -> BrainReply:
+        """Offline check-in: a goal waiting on the user is worth one decision; new mail is information only."""
+        changed = self._system.split("## What changed", 1)[-1]
+        waiting = re.search(r"^\[goal (\d+)\] (.+?) — (waiting_user|blocked)$", changed, re.M)
+        if waiting:
+            return BrainReply(f"KIND: decision\nTITLE: {waiting.group(2)[:60]}\nQUESTION: Look at it now?\n"
+                              f"OPTIONS: Open goal #{waiting.group(1)} | Later\n---\n"
+                              f"Your goal “{waiting.group(2)}” is {'waiting on you' if waiting.group(3) == 'waiting_user' else 'stuck'}.")
+        mails = re.findall(r"^\[(\d+)\] (.+?) — (.+)$", changed, re.M)
+        if mails:
+            listed = "\n".join(f"- {sender}: {subject}" for _, sender, subject in mails[:5])
+            return BrainReply(f"KIND: info\nTITLE: New mail\n---\n{len(mails)} new email(s) since the last check-in:\n{listed}")
+        return BrainReply("NOTHING")
+
     # ------------------------------------------------------------------------------
     def route(self, text: str, results: list[tuple[str, str]]) -> BrainReply:
         low = text.lower().strip()
@@ -368,6 +382,9 @@ class DemoBrain(Brain):
 
         if low.startswith("look back over this conversation"):  # look-back copy: the chat is in the system prompt
             return self._look_back()
+
+        if low.startswith("check in on what changed"):  # check-in copy: the changes are in the system prompt
+            return self._check_in()
 
         if low.startswith("remind the user:"):  # background reminder task
             return BrainReply("⏰ Reminder: " + text.split(":", 1)[1].strip())
