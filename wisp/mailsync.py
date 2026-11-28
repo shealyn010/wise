@@ -24,7 +24,29 @@ PRESETS = {
 BODY_CHARS = 20000
 FIRST_SYNC = 20  # messages imported (silently) when an account is first bound
 SAFETY_SYNC = 10 * 60
+MIN_POLL = 15  # servers without IDLE (163) are polled over the kept-open connection, so this is cheap
 IDLE_GIVE_UP = 3  # consecutive IDLE failures before an account falls back to polling until restarted
+
+
+class MailAuthError(imaplib.IMAP4.error):
+    """The server rejected the login. Retrying with the same password can get the account locked."""
+
+
+class MailInboxError(imaplib.IMAP4.error):
+    """Logged in, but the server refused to open INBOX (163: IMAP client access not enabled)."""
+
+
+def explain(exc: BaseException) -> str:
+    """A user-facing reason that never contains server text (it can echo the login)."""
+    if isinstance(exc, MailAuthError):
+        return "The mail server rejected the login. Turn on IMAP in your mailbox's web settings and use the app password (授权码) it generates, not your login password."
+    if isinstance(exc, MailInboxError):
+        return "Logged in, but the server won't open the inbox. Turn on IMAP access for third-party clients in your mailbox's web settings."
+    if isinstance(exc, (socket.timeout, TimeoutError)):
+        return "The mail server didn't answer in time. Check your network or proxy."
+    if isinstance(exc, OSError):
+        return "Couldn't reach the mail server. Check your network, proxy and the IMAP host/port."
+    return f"Mail sync failed ({type(exc).__name__})."
 
 
 def idle_exists(line: bytes) -> bool:
@@ -153,7 +175,12 @@ class ImapSource:
         try:
             if self._closed.is_set():
                 raise OSError("mail source closed")
-            conn.login(self.user, self.password)
+            try:
+                conn.login(self.user, self.password)
+            except imaplib.IMAP4.abort:
+                raise
+            except imaplib.IMAP4.error:
+                raise MailAuthError("login rejected") from None  # server text may echo the login
             # Some providers (163) want an ID before SELECT; harmless elsewhere.
             try:
                 conn.xatom("ID", '("name" "Wisp" "version" "0.1")')
@@ -161,7 +188,7 @@ class ImapSource:
                 pass
             status, _ = conn.select("INBOX", readonly=True)
             if status != "OK":
-                raise imaplib.IMAP4.error("cannot select inbox")
+                raise MailInboxError("cannot select inbox")
             status, caps = conn.capability()  # capabilities may change after login
             self.supports_idle = status == "OK" and b"IDLE" in b" ".join(caps).upper().split()
             if self._closed.is_set():
@@ -171,9 +198,11 @@ class ImapSource:
             self.disconnect()
             raise
 
-    def test(self) -> None:
+    def test(self) -> bool:
+        """Log in once; returns whether the server offers IDLE (push) after login."""
         try:
             self._connect()
+            return self.supports_idle
         finally:
             self.close()
 
@@ -264,10 +293,11 @@ class MailSync:
     def __init__(self, db, store, source: MailSource, account: str, on_new=None, interval: float = 60,
                  account_id: str | None = None):
         self.db, self.store, self.source, self.account = db, store, source, account
-        self.on_new, self.interval = on_new, max(30.0, float(interval))
+        self.on_new, self.interval = on_new, max(float(MIN_POLL), float(interval))
         self.task: asyncio.Task | None = None
         self.account_id = account_id
         self.idle_failures = 0
+        self.connected, self.auth_failed, self.error = False, False, None
 
     async def sync_once(self) -> list[int]:
         states = self.store.data.setdefault("sync", {})
@@ -303,6 +333,15 @@ class MailSync:
             raise
 
     @property
+    def status(self) -> str:
+        """What the Settings page shows: connecting | idle | poll | retrying | login_failed."""
+        if self.auth_failed:
+            return "login_failed"
+        if self.error:
+            return "retrying"
+        return self.mode if self.connected else "connecting"
+
+    @property
     def mode(self) -> str:
         if self.idle_failures >= IDLE_GIVE_UP:
             return "poll"
@@ -328,7 +367,7 @@ class MailSync:
             try:
                 if not synced:
                     await self.sync_once()
-                    synced = True
+                    synced, self.connected, self.error = True, True, None
                     next_safety = time.monotonic() + SAFETY_SYNC
                 if self.mode == "idle":
                     arrived = await self._idle(max(0, next_safety - time.monotonic()))
@@ -339,12 +378,19 @@ class MailSync:
                     await asyncio.sleep(self.interval)
                     await self.sync_once()
                 delay = self.interval
+                self.connected, self.error = True, None
             except asyncio.CancelledError:
                 raise
-            except Exception as e:  # never log credentials: only the error type
-                self.db.log("channel_error", f"Mail sync failed ({type(e).__name__}); retrying")
+            except Exception as e:  # never log credentials or server text: only the error type
+                self.connected, self.error = False, explain(e)
                 if hasattr(self.source, "disconnect"):
                     self.source.disconnect()
+                if isinstance(e, MailAuthError):
+                    # Retrying a wrong password can lock the mailbox; wait for the user to save a new one.
+                    self.auth_failed = True
+                    self.db.log("channel_error", "Mail login rejected; sync stopped until the app password is updated")
+                    return
+                self.db.log("channel_error", f"Mail sync failed ({type(e).__name__}); retrying")
                 synced = False
                 delay = min(delay * 2, 900)
                 await asyncio.sleep(delay)

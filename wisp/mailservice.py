@@ -9,7 +9,7 @@ from fastapi import Body, HTTPException
 
 from .channels.storage import PrivateStore, protect_logs, unprotect_logs
 from .mailnotify import MUTE_FIELDS, MailNotifier
-from .mailsync import PRESETS, ImapSource, MailSync
+from .mailsync import MIN_POLL, PRESETS, ImapSource, MailSync, explain
 
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 HOST = re.compile(r"^[A-Za-z0-9.-]{1,253}$")
@@ -69,6 +69,8 @@ class MailService:
                 "triage": a.get("triage", True),
                 "running": bool(sync and sync.task and not sync.task.done()),
                 "mode": sync.mode if sync else "poll",
+                "status": sync.status if sync else "stopped",
+                "error": sync.error if sync else None,
                 "last_uid": self.store.data.get("sync", {}).get(a.get("id"), {}).get("last_uid")}
 
     def source(self, account: dict | None = None) -> ImapSource | None:
@@ -130,8 +132,8 @@ class MailService:
                 raise HTTPException(400, "invalid app password")
             a["password"] = pw
         poll = data.get("poll_seconds", a.get("poll_seconds", 60))
-        if type(poll) is not int or not 30 <= poll <= 3600:
-            raise HTTPException(400, "poll_seconds must be 30..3600")
+        if type(poll) is not int or not MIN_POLL <= poll <= 3600:
+            raise HTTPException(400, f"poll_seconds must be {MIN_POLL}..3600")
         label = data.get("label", a.get("label", ""))
         if not isinstance(label, str) or len(label) > 100 or any(ord(c) < 32 for c in label):
             raise HTTPException(400, "label must be at most 100 characters without control characters")
@@ -176,12 +178,18 @@ class MailService:
             raise HTTPException(409, "enter the email address and app password first")
         handle = protect_logs([a.get("password")])
         try:
-            await asyncio.to_thread(src.test)
+            idle = bool(await asyncio.to_thread(src.test))
         except Exception as e:  # never echo server text: it can contain the login
-            raise HTTPException(400, f"login failed ({type(e).__name__}); check the app password and IMAP setting")
+            raise HTTPException(400, explain(e))
         finally:
             unprotect_logs(handle)
-        return {"ok": True}
+        # A working login revives a sync that stopped on a rejected password.
+        sync = self.syncs.get(a.get("id"))
+        if sync and sync.auth_failed:
+            async with self.lock:
+                await self.stop(a["id"])
+                await self.start(a["id"])
+        return {"ok": True, "idle": idle}
 
     # -- API --------------------------------------------------------------------------------
     def routes(self, app) -> None:

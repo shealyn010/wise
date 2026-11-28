@@ -196,7 +196,7 @@ def test_login_test_targets_requested_account_and_sanitizes_errors(cfg, monkeypa
 
     with TestClient(app, headers={"X-Wisp": "1"}) as c:
         monkeypatch.setattr(service, "source", source)
-        assert c.post("/api/mail/accounts/b/test").json() == {"ok": True}
+        assert c.post("/api/mail/accounts/b/test").json() == {"ok": True, "idle": False}
         assert seen == ["b"]
 
         class Broken(Source):

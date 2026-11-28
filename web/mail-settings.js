@@ -2,6 +2,18 @@
 import { t } from './i18n.js';
 
 const FIELDS = { sender: "Sender contains", domain: "Sender domain", subject: "Subject contains", keyword: "Subject or body contains" };
+const HELP = {
+  qq: { url: "https://wx.mail.qq.com/", link: "Open QQ Mail on the web",
+        steps: "→ Settings → Account (and security) → turn on the IMAP/SMTP service → generate an app password (授权码), then paste it here." },
+  163: { url: "https://mail.163.com/", link: "Open 163 Mail on the web",
+         steps: "→ Settings → POP3/SMTP/IMAP → turn on the IMAP/SMTP service → add an app password (授权码), then paste it here. 163 has no real-time push, so it is checked on the interval below." },
+  gmail: { url: "https://myaccount.google.com/apppasswords", link: "Create a Google app password",
+           steps: "(needs 2-Step Verification), then paste it here." },
+};
+const STATUS = {
+  connecting: "Connecting…", idle: "Real-time push (IDLE)", retrying: "Connection problem, retrying",
+  login_failed: "Login rejected, sync stopped: enter a new app password", stopped: "Stopped",
+};
 
 export async function mailSettings(container) {
   const api = async (path, method = "GET", body) => {
@@ -20,7 +32,8 @@ export async function mailSettings(container) {
       <label>App password</label><input name="password" type="password" autocomplete="off" placeholder="Leave blank to keep the saved one">
       <label class="custom-only">IMAP host</label><input class="custom-only" name="host" placeholder="imap.example.com">
       <label class="custom-only">IMAP port</label><input class="custom-only" name="port" type="number" min="1" max="65535" value="993">
-      <label>Polling fallback (seconds)</label><input name="poll" type="number" min="30" max="3600" value="60">
+      <span></span><p class="faint mail-help" id="mail-help"></p>
+      <label>Polling fallback (seconds)</label><input name="poll" type="number" min="15" max="3600" value="30">
       <label>Notify on new mail</label><input name="notify" type="checkbox" checked>
       <label>Smart filtering (AI decides what's worth a ping)</label><input name="triage" type="checkbox" checked>
       <span></span><div class="row"><button class="primary" name="save">Add mailbox</button><button type="button" name="cancel" hidden>Cancel edit</button></div>
@@ -31,9 +44,21 @@ export async function mailSettings(container) {
   container.append(section);
   const form = section.querySelector("#mail-form"), status = section.querySelector("#mail-status");
   let editId = null;
-  const fail = (err) => { status.textContent = err.message; };
+  const fail = (err) => { status.textContent = t(err.message); };
   const path = (id) => `/api/mail/accounts/${encodeURIComponent(id)}`;
-  const showCustom = () => section.querySelectorAll(".custom-only").forEach((el) => (el.hidden = form.elements.preset.value !== "custom"));
+  // QQ/163 offer no public web (OAuth) login for mail apps: the official way is an app password made on their site.
+  const showHelp = () => {
+    const help = HELP[form.elements.preset.value], box = section.querySelector("#mail-help");
+    box.replaceChildren();
+    if (!help) return;
+    const link = document.createElement("a");
+    link.href = help.url; link.target = "_blank"; link.rel = "noopener noreferrer"; link.textContent = t(help.link);
+    box.append(link, document.createTextNode(` ${t(help.steps)}`));
+  };
+  const showCustom = () => {
+    section.querySelectorAll(".custom-only").forEach((el) => (el.hidden = form.elements.preset.value !== "custom"));
+    showHelp();
+  };
   form.elements.preset.onchange = showCustom;
   const reset = () => {
     editId = null; form.reset(); form.elements.password.value = "";
@@ -60,8 +85,13 @@ export async function mailSettings(container) {
       const identity = document.createElement("span"); identity.dataset.noI18n = "";
       identity.textContent = `${a.label ? `${a.label} · ` : ""}${a.email}`;
       const mode = document.createElement("span");
-      mode.textContent = ` · ${t(a.mode === "idle" ? "Real-time push (IDLE)" : `Check every ${a.poll_seconds} seconds`)} · ${t(a.running ? "Running" : "Stopped")}${a.configured ? "" : ` · ${t("App password required")}`}`;
+      const state = a.configured ? (a.status === "poll" ? `Check every ${a.poll_seconds} seconds` : STATUS[a.status] || STATUS.stopped) : "App password required";
+      mode.textContent = ` · ${t(state)}`;
       info.append(identity, mode);
+      if (a.error) {  // a fixed server-side explanation, never the server's own text
+        const why = document.createElement("div"); why.className = "faint"; why.textContent = t(a.error);
+        info.append(why);
+      }
       const controls = document.createElement("div"); controls.className = "row";
       const notifyLabel = document.createElement("label"), notify = document.createElement("input");
       notify.type = "checkbox"; notify.checked = a.notify;
@@ -83,8 +113,10 @@ export async function mailSettings(container) {
           section.querySelector("#mail-form-title").textContent = t("Edit mailbox"); showCustom();
         }),
         button("Test login", async () => {
-          status.textContent = t("Testing…"); await api(`${path(a.id)}/test`, "POST", {});
-          status.textContent = t("Login works."); await refreshAccounts();
+          status.textContent = t("Testing…");
+          const r = await api(`${path(a.id)}/test`, "POST", {});
+          status.textContent = t(r.idle ? "Login works. This server supports real-time push." : "Login works. This server has no real-time push, so it is checked on your interval.");
+          await refreshAccounts();
         }),
         button("Unbind", async () => {
           if (!confirm(t("Unbind this mailbox? Mail already synced stays."))) return;
