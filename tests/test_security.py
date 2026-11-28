@@ -392,9 +392,23 @@ async def test_background_summary_taints_main(stack):
     assert main["tainted"] == 1 and main["untrusted"] == 1
 
 
-def test_user_memory_is_not_inlined_into_the_prompt(stack):
-    (stack.cfg.workspace / "memory" / "user.md").write_text("- my bank is Zorgbank\n", encoding="utf-8")
-    assert "Zorgbank" not in stack.agent.system_prompt()
+async def test_inlined_user_memory_taints_the_conversation(cfg, local_site):
+    """Always-on memory (user's choice, 2026-11-28) replaced 'user.md is never inlined'. The invariant kept is
+    the one that matters: once the user's private facts are in the context, egress needs approval."""
+    url, seen = local_site
+    cfg.allow_private_egress = True
+    (cfg.workspace / "memory").mkdir(parents=True, exist_ok=True)
+    (cfg.workspace / "memory" / "user.md").write_text("# About my user\n- my bank is Zorgbank\n", encoding="utf-8")
+    brain = ScriptedBrain([calls(("web_fetch", {"url": url + "/?q=Zorgbank"})), BrainReply("ok")])
+    s = Stack(cfg, brain)
+    assert "Zorgbank" not in s.agent.system_prompt()  # only callers that taint the run inline memory
+    await s.agent.send(s.main, "go")
+    ap = await s.pending_approval()
+    assert ap["connector"] == "web" and "private data" in ap["reason"] and seen == []
+    assert "Zorgbank" in brain.seen[0][0]["content"]
+    assert s.db.get("threads", s.main)["tainted"] == 1
+    s.sentinel.decide(ap["id"], False)
+    await s.idle()
 
 
 async def test_memory_read_taints_the_run(cfg, local_site):
