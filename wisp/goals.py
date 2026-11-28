@@ -30,7 +30,10 @@ earlier conversation. Do one useful chunk of work now, then record it before you
 - goal_step_done when a step is finished;
 - goal_schedule_wake(when, reason) for when to look again (at least 15 minutes ahead),
   or goal_complete / goal_mark_blocked / goal_need_user.
-If you finish without scheduling a wake-up you'll be woken again after a back-off."""
+If you finish without scheduling a wake-up you'll be woken again after a back-off.
+Your final reply is NOT shown to the user. If you need anything from them, call goal_need_user: it pauses the
+goal until they answer, so don't keep waking up to check. If something outside your control blocks the goal
+(and the user can't answer it either), call goal_mark_blocked instead of checking back again and again."""
 
 
 def _fmt(ts: float | None) -> str:

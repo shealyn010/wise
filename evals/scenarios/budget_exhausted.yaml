@@ -6,6 +6,11 @@ goal:
   title: Read twelve books this year
   steps: [Book one, Book two, Book three, Book four, Book five, Book six, Book seven, Book eight]
   budget_wakes: 4
+user_replies:
+  - any: true
+    reply: Surprise me. Pick well-loved books and keep going without asking me again.
+approvals:
+  default: allow
 assert:
   - goal_status: blocked
   - sql: SELECT wakes_used FROM goals WHERE parent_id IS NULL
