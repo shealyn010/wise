@@ -24,6 +24,7 @@ PRESETS = {
 BODY_CHARS = 20000
 FIRST_SYNC = 20  # messages imported (silently) when an account is first bound
 SAFETY_SYNC = 10 * 60
+IDLE_GIVE_UP = 3  # consecutive IDLE failures before an account falls back to polling until restarted
 
 
 def idle_exists(line: bytes) -> bool:
@@ -266,6 +267,7 @@ class MailSync:
         self.on_new, self.interval = on_new, max(30.0, float(interval))
         self.task: asyncio.Task | None = None
         self.account_id = account_id
+        self.idle_failures = 0
 
     async def sync_once(self) -> list[int]:
         states = self.store.data.setdefault("sync", {})
@@ -302,7 +304,21 @@ class MailSync:
 
     @property
     def mode(self) -> str:
+        if self.idle_failures >= IDLE_GIVE_UP:
+            return "poll"
         return "idle" if callable(getattr(self.source, "idle_wait", None)) and getattr(self.source, "supports_idle", True) else "poll"
+
+    async def _idle(self, timeout: float) -> bool:
+        """One IDLE round; after IDLE_GIVE_UP failures in a row this sync falls back to polling."""
+        try:
+            arrived = await self._call(self.source.idle_wait, timeout)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            self.idle_failures += 1
+            raise
+        self.idle_failures = 0
+        return arrived
 
     async def run(self) -> None:
         delay = self.interval
@@ -315,7 +331,7 @@ class MailSync:
                     synced = True
                     next_safety = time.monotonic() + SAFETY_SYNC
                 if self.mode == "idle":
-                    arrived = await self._call(self.source.idle_wait, max(0, next_safety - time.monotonic()))
+                    arrived = await self._idle(max(0, next_safety - time.monotonic()))
                     if arrived or time.monotonic() >= next_safety:
                         await self.sync_once()
                         next_safety = time.monotonic() + SAFETY_SYNC

@@ -230,6 +230,32 @@ async def test_poll_fallback_and_idle_error_backoff(cfg, monkeypatch):
     assert "RuntimeError" in str(log) and "server response" not in str(log)
 
 
+async def test_repeated_idle_failures_fall_back_to_polling(cfg, monkeypatch):
+    stack, sleeps = Stack(cfg), []
+
+    async def sleep(delay):
+        sleeps.append(delay)
+        if len(sleeps) > mailsync.IDLE_GIVE_UP:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(mailsync.asyncio, "sleep", sleep)
+
+    class Broken(FakeSource):
+        idles = 0
+
+        def idle_wait(self, timeout):
+            self.idles += 1
+            raise RuntimeError("IDLE rejected")
+
+    src = Broken()
+    sync = MailSync(stack.db, Store(), src, "me@example.com")
+    with pytest.raises(asyncio.CancelledError):
+        await sync.run()
+    # Three back-offs, then the account polls at its own interval instead of retrying IDLE forever.
+    assert src.idles == mailsync.IDLE_GIVE_UP and sync.mode == "poll"
+    assert sleeps == [120, 240, 480, 60]
+
+
 async def test_idle_safety_sync_without_arrival(cfg, monkeypatch):
     stack, calls = Stack(cfg), []
     now = [1000.0]
