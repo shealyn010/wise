@@ -22,11 +22,22 @@ uv run python -m wisp            # 打开 http://127.0.0.1:8765
 $env:WISP_BRAIN="openai"; $env:WISP_LLM_BASE_URL="http://127.0.0.1:8080/v1"; uv run python -m wisp
 ```
 
+接 DeepSeek API（预设，默认 `deepseek-v4-pro`；key 只从环境变量读，Wisp 不保存）：
+
+```powershell
+$env:DEEPSEEK_API_KEY = "sk-..."
+.\scripts\run-deepseek.ps1                       # 或 -Model deepseek-v4-flash
+.venv\Scripts\python scripts\deepseek_smoke.py   # 实测：收件箱分诊 + 注入邮件不被执行
+```
+
+DeepSeek V4 会先思考再回答，它的 API 要求回放的 assistant 消息带上 `reasoning_content`（工具调用那一轮要原样带回）。`deepseek` 预设会自动处理；本机 llama-server 路径则把这个字段去掉，行为和以前完全一样。思考内容只在本次运行的上下文里，不入库，也不显示给用户。
+
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
 | `WISP_DATA_DIR` | `data` | SQLite 数据库和 agent 工作区（`workspace/files`、`workspace/memory`） |
-| `WISP_BRAIN` | `demo` | `demo` 或 `openai` |
-| `WISP_LLM_BASE_URL` / `WISP_LLM_MODEL` / `WISP_LLM_API_KEY` | `http://127.0.0.1:8080/v1` / `local` / `none` | 连接 LLM 的地址、模型名和密钥 |
+| `WISP_BRAIN` | `demo` | `demo`、`openai`（任意 OpenAI 兼容接口）或 `deepseek`（DeepSeek API 预设） |
+| `WISP_LLM_BASE_URL` / `WISP_LLM_MODEL` / `WISP_LLM_API_KEY` | 随预设：`openai` → `http://127.0.0.1:8080/v1` / `local` / `none`；`deepseek` → `https://api.deepseek.com` / `deepseek-v4-pro` / `$DEEPSEEK_API_KEY` | 显式设置时优先于预设 |
+| `DEEPSEEK_API_KEY` | — | `deepseek` 预设的 key；`scripts/dsh_delegate.py`（经由 dsh）也用它 |
 | `WISP_TICK_SECONDS` | `10` | 后台调度器每隔多少秒检查一次到期任务 |
 
 运行测试：
@@ -35,7 +46,7 @@ $env:WISP_BRAIN="openai"; $env:WISP_LLM_BASE_URL="http://127.0.0.1:8080/v1"; uv 
 uv run pytest -q
 ```
 
-测试一共 210 个（另有 7 个 JS 单元测试，由 `tests/test_markdown_js.py` 调用 node 运行）：
+测试一共 217 个（另有 7 个 JS 单元测试，由 `tests/test_markdown_js.py` 调用 node 运行）：
 
 - 单元测试：sentinel、guard、scheduler、openai_brain；
 - agent 循环测试；

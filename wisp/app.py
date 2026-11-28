@@ -95,8 +95,10 @@ class Onboarding(BaseModel):
 
 
 def make_brain(cfg: Config) -> Brain:
-    if cfg.brain == "openai":
-        return OpenAIBrain(cfg.llm_base_url, cfg.llm_model, cfg.llm_api_key, cfg.llm_timeout)
+    if cfg.brain in ("openai", "deepseek"):
+        s = cfg.llm_settings()
+        return OpenAIBrain(s["base_url"], s["model"], s["api_key"], cfg.llm_timeout,
+                           reasoning_replay=s["reasoning_replay"], name=cfg.brain)
     return DemoBrain()
 
 
@@ -109,13 +111,14 @@ STARTER_TASKS = {
 
 def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI:
     cfg = cfg or Config()
+    brain = brain or make_brain(cfg)  # fail on bad brain config (e.g. missing API key) before touching the DB
     db = DB(cfg.db_path)
     connectors.seed(db)
     # A pending approval belongs to a run that died with the previous process: nothing waits on it.
     db.execute("UPDATE approvals SET status='expired', decided=? WHERE status='pending'", (time.time(),))
     bus = EventBus()
     sentinel = Sentinel(db, bus, allow_private_egress=cfg.allow_private_egress)
-    agent = Agent(cfg, db, bus, sentinel, brain or make_brain(cfg))
+    agent = Agent(cfg, db, bus, sentinel, brain)
     scheduler = Scheduler(db, agent, cfg.scheduler_tick)
 
     @asynccontextmanager

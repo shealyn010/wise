@@ -209,10 +209,7 @@ class Agent:
                     break
                 if reply.content:
                     self.post_message(thread_id, "agent", "text", reply.content)
-                scratch.append({"role": "assistant", "content": reply.content or "", "tool_calls": [
-                    {"id": c.id, "type": "function",
-                     "function": {"name": c.name, "arguments": json.dumps(c.arguments, ensure_ascii=False)}}
-                    for c in reply.tool_calls]})
+                scratch.append(tool_call_message(reply))
                 for c in reply.tool_calls:
                     result = await self.execute_tool(ctx, c.name, c.arguments, approval_thread=thread_id)
                     scratch.append({"role": "tool", "tool_call_id": c.id, "name": c.name, "content": result})
@@ -373,10 +370,7 @@ class Agent:
                 if not reply.tool_calls:
                     final = reply.content
                     break
-                messages.append({"role": "assistant", "content": reply.content or "", "tool_calls": [
-                    {"id": c.id, "type": "function",
-                     "function": {"name": c.name, "arguments": json.dumps(c.arguments, ensure_ascii=False)}}
-                    for c in reply.tool_calls]})
+                messages.append(tool_call_message(reply))
                 for c in reply.tool_calls:
                     res = await self.execute_tool(ctx, c.name, c.arguments, approval_thread=None)
                     messages.append({"role": "tool", "tool_call_id": c.id, "name": c.name, "content": res})
@@ -388,6 +382,17 @@ class Agent:
         finally:
             self._active -= 1
             self.set_status("Idle" if self._active == 0 else "Working")
+
+
+def tool_call_message(reply: BrainReply) -> dict:
+    """The assistant turn that requested tool calls, as it is replayed to the brain on the next step."""
+    msg = {"role": "assistant", "content": reply.content or "", "tool_calls": [
+        {"id": c.id, "type": "function",
+         "function": {"name": c.name, "arguments": json.dumps(c.arguments, ensure_ascii=False)}}
+        for c in reply.tool_calls]}
+    if reply.reasoning:  # thinking models (DeepSeek) need it back within the same tool-call turn
+        msg["reasoning_content"] = reply.reasoning
+    return msg
 
 
 def workspace_listing(root: Path) -> list[dict]:

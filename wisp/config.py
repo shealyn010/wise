@@ -12,15 +12,26 @@ def _bool(v: str | None, default: bool = False) -> bool:
     return v.strip().lower() in {"1", "true", "yes", "on"}
 
 
+# Defaults per brain. DeepSeek's V4 models think before answering, and its API rejects a replayed assistant
+# message without `reasoning_content` (tool-call turns must carry the original reasoning back).
+BRAIN_PRESETS = {
+    "openai": {"base_url": "http://127.0.0.1:8080/v1", "model": "local", "key_env": None,
+               "reasoning_replay": False},
+    "deepseek": {"base_url": "https://api.deepseek.com", "model": "deepseek-v4-pro", "key_env": "DEEPSEEK_API_KEY",
+                 "reasoning_replay": True},
+}
+
+
 @dataclass
 class Config:
     data_dir: Path = field(default_factory=lambda: Path(os.environ.get("WISP_DATA_DIR", "data")))
-    # "demo" = deterministic offline brain; "openai" = any OpenAI-compatible endpoint
-    # (local llama-server running Qwen, DeepSeek, OpenAI, ...).
+    # "demo" = deterministic offline brain; "openai" = any OpenAI-compatible endpoint (local llama-server
+    # running Qwen, OpenAI, ...); "deepseek" = the DeepSeek API preset (see BRAIN_PRESETS).
     brain: str = field(default_factory=lambda: os.environ.get("WISP_BRAIN", "demo"))
-    llm_base_url: str = field(default_factory=lambda: os.environ.get("WISP_LLM_BASE_URL", "http://127.0.0.1:8080/v1"))
-    llm_model: str = field(default_factory=lambda: os.environ.get("WISP_LLM_MODEL", "local"))
-    llm_api_key: str = field(default_factory=lambda: os.environ.get("WISP_LLM_API_KEY", "none"))
+    # Empty means "use the preset's default" (see llm_settings()).
+    llm_base_url: str = field(default_factory=lambda: os.environ.get("WISP_LLM_BASE_URL", ""))
+    llm_model: str = field(default_factory=lambda: os.environ.get("WISP_LLM_MODEL", ""))
+    llm_api_key: str = field(default_factory=lambda: os.environ.get("WISP_LLM_API_KEY", ""))
     llm_timeout: float = field(default_factory=lambda: float(os.environ.get("WISP_LLM_TIMEOUT", "300")))
     scheduler_tick: float = field(default_factory=lambda: float(os.environ.get("WISP_TICK_SECONDS", "10")))
     scheduler_enabled: bool = field(default_factory=lambda: _bool(os.environ.get("WISP_SCHEDULER"), True))
@@ -32,6 +43,16 @@ class Config:
     allowed_hosts: list[str] = field(default_factory=lambda: [h.strip().lower() for h in
                                                               os.environ.get("WISP_ALLOWED_HOSTS", "").split(",")
                                                               if h.strip()])
+
+    def llm_settings(self) -> dict:
+        """Resolved endpoint settings for the configured brain: explicit WISP_LLM_* values win over presets."""
+        preset = BRAIN_PRESETS.get(self.brain, BRAIN_PRESETS["openai"])
+        key = self.llm_api_key or (os.environ.get(preset["key_env"], "") if preset["key_env"] else "")
+        if preset["key_env"] and not key:
+            raise ValueError(f"WISP_BRAIN={self.brain} needs an API key: set {preset['key_env']} "
+                             "(or WISP_LLM_API_KEY) in the environment")
+        return {"base_url": self.llm_base_url or preset["base_url"], "model": self.llm_model or preset["model"],
+                "api_key": key or "none", "reasoning_replay": preset["reasoning_replay"]}
 
     @property
     def db_path(self) -> Path:

@@ -31,6 +31,9 @@ class BrainReply:
     tool_calls: list[ToolCall] = field(default_factory=list)
     # False when this reply finished an *earlier* request and the newest message still needs an answer.
     answered_latest: bool = True
+    # The model's visible chain of thought, when the endpoint returns one separately (DeepSeek, llama.cpp).
+    # Never shown to the user; replayed to endpoints that require it (OpenAIBrain.reasoning_replay).
+    reasoning: str = ""
 
 
 class Brain:
@@ -45,16 +48,32 @@ class OpenAIBrain(Brain):
     name = "openai"
 
     def __init__(self, base_url: str, model: str, api_key: str = "none", timeout: float = 300,
-                 transport: httpx.AsyncBaseTransport | None = None):
+                 transport: httpx.AsyncBaseTransport | None = None, reasoning_replay: bool = False,
+                 name: str = "openai"):
         self.transport = transport
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.api_key = api_key
         self.timeout = timeout
+        # DeepSeek's thinking models reject replayed assistant messages that lack `reasoning_content`;
+        # other endpoints (llama-server) get the field stripped so their behaviour is unchanged.
+        self.reasoning_replay = reasoning_replay
+        self.name = name
+
+    def _outgoing(self, messages: list[dict]) -> list[dict]:
+        out = []
+        for m in messages:
+            m = dict(m)
+            if self.reasoning_replay and m.get("role") == "assistant":
+                m.setdefault("reasoning_content", "")
+            elif not self.reasoning_replay:
+                m.pop("reasoning_content", None)
+            out.append(m)
+        return out
 
     async def complete(self, messages: list[dict], tools: list[dict]) -> BrainReply:
-        payload = {"model": self.model, "messages": messages, "tools": tools, "tool_choice": "auto",
-                   "temperature": 0.3}
+        payload = {"model": self.model, "messages": self._outgoing(messages), "tools": tools,
+                   "tool_choice": "auto", "temperature": 0.3}
         async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client:
             r = await client.post(f"{self.base_url}/chat/completions", json=payload,
                                   headers={"Authorization": f"Bearer {self.api_key}"})
@@ -69,7 +88,8 @@ class OpenAIBrain(Brain):
             except json.JSONDecodeError:
                 args = {"_raw": fn.get("arguments")}
             calls.append(ToolCall(fn.get("name", ""), args if isinstance(args, dict) else {}, tc.get("id") or ""))
-        return BrainReply(content, calls)
+        reasoning = msg.get("reasoning_content") or msg.get("reasoning") or ""
+        return BrainReply(content, calls, reasoning=reasoning if isinstance(reasoning, str) else "")
 
 
 # =====================================================================================
