@@ -76,7 +76,19 @@ token、签名密钥、白名单和会话映射存入 `WISP_DATA_DIR/channels/te
 
 `desktop/` 提供透明、置顶的原创 Wisp 精灵：拖动贴边，点击打开 Main 气泡聊天；等待审批时举牌，后台运行时打盹。审批沿用现有 Sentinel API。右键可打开完整界面、Goals、暂停主动消息或退出。
 
-Electron 未安装，真实窗口待用户验收。安装运行方法见 [Step 3 交接](docs/handoff-step3.md)。桌面端从仓库 `.venv` 启动后端，退出只终止自己创建的进程，8765 已占用则拒绝启动。渲染进程启用 context isolation 和 sandbox、禁用 Node，仅暴露拖动及菜单 IPC；导航限本机后端，外部链接限 http(s)。可先启动后端并用浏览器访问 `/pet.html` 预览。
+安装和启动（Electron 43 的 `npm install` 不再自动下载运行时，需要多一步）：
+
+```powershell
+cd desktop
+npm install
+node node_modules\electron\install.js   # 下载 Electron 运行时（约 100 MB，只需一次）
+npm start
+```
+
+- 桌面端从仓库 `.venv` 启动自己的后端，端口自动挑一个空闲的本机端口（也可用 `WISP_DESKTOP_PORT` 指定），所以不会和占用 8765 的其他程序冲突；它从不接管不是自己启动的进程，退出时只关掉自己的后端。数据目录同 `WISP_DATA_DIR`（默认仓库里的 `data/`）。
+- 收起时是 160×160 的精灵；有新消息时窗口向左上展开成气泡（精灵位置不动），8 秒后收回，点气泡打开聊天；聊天展开后消息直接进对话。审批卡先写「要做什么、为什么要批」，作用范围和允许/拒绝按钮一眼可见，完整参数点「详情」查看。
+- 安全：渲染进程启用 context isolation 和 sandbox、禁用 Node，仅暴露拖动及菜单 IPC；所有框架（包括 Artifact 的 iframe）只能在本机后端的源内跳转，外部链接只用系统浏览器打开 http(s)，权限请求一律拒绝。
+- 已在 Windows 实机验收：透明置顶、气泡展开/收回、聊天、审批（拒绝后 Sentinel 记录 denied、Wisp 回复未发送）。也可以先启动后端，用浏览器访问 `/pet.html` 预览。
 
 ## 快速开始
 
@@ -333,7 +345,7 @@ wisp/        后端：app（API）、agent（循环、摘要、分层）、senti
              goals（Goal Runner）、scheduler（任务、目标、事件）、clock、tools / connectors、
              brain（OpenAI 兼容 / DeepSeek / Demo / Routed）、ideas、feed、db
 web/         前端：index.html、style.css、app.js、i18n
-desktop/     Electron 壳、最小 preload、窗口导航和贴边策略（本次未安装 Electron）
+desktop/     Electron 壳（自选端口、气泡/聊天尺寸切换）、最小 preload、导航与框架跳转策略
 evals/       评测：harness、run（CLI）、report、scenarios/*.yaml
 scripts/     run-deepseek.ps1、deepseek_smoke.py（真实模型实测）、dsh_delegate.py（委派给 DeepSeek Harness）
 tests/       pytest
