@@ -70,7 +70,9 @@ class LookBack:
     def due(self, now: float) -> list[dict]:
         if self.db.profile()["proactivity"] == "off" or not proactive.get(self.db)["lookback"]:
             return []
-        if self.db.one("SELECT COUNT(*) n FROM activity WHERE kind='lookback' AND ts>?", (now - 86400,))["n"] >= PER_DAY:
+        left = PER_DAY - self.db.one("SELECT COUNT(*) n FROM activity WHERE kind='lookback' AND ts>?",
+                                     (now - 86400,))["n"]
+        if left <= 0:
             return []
         out = []
         for t in self.db.all("SELECT * FROM threads WHERE archived=0 AND id NOT IN "
@@ -84,7 +86,7 @@ class LookBack:
                                 (t["id"], t["lookback_msg"]))["n"]
             if fresh >= MIN_USER_MSGS:
                 out.append(t)
-        return out
+        return out[:left]  # the daily cap holds even when many chats go quiet in the same tick
 
     def transcript(self, t: dict) -> str:
         rows = self.db.all("SELECT role, content FROM messages WHERE thread_id=? AND id>? AND kind IN "

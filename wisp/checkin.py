@@ -55,15 +55,16 @@ class CheckIn:
         return None
 
     def changes(self, since: float, now: float) -> tuple[str, list[str], bool]:
-        """(what changed as text, refs, contains outside content)."""
-        parts, refs, untrusted = [], [], False
+        """(what changed as text, {ref: words that show a piece is about it}, contains outside content)."""
+        parts, cues, untrusted = [], {}, False
         mail = self.db.all("SELECT id, sender, subject, ts FROM mail WHERE folder='inbox' AND ts>? AND ts<=? "
                            "AND (source!='demo' OR NOT EXISTS (SELECT 1 FROM mail WHERE source='imap')) "
                            "ORDER BY ts DESC LIMIT 15", (since, now))
         if mail:
             lines = "\n".join(f"[{m['id']}] {m['sender']} — {m['subject']}" for m in mail)
             parts.append("### New email (ids for mail_read)\n" + wrap_untrusted("mail:list", lines))
-            refs += [f"mail:{m['id']}" for m in mail[:6]]  # answered or already told -> the piece stays quiet
+            for m in mail:
+                cues[f"mail:{m['id']}"] = [m["subject"][:24], handoff._addr(m["sender"])]
             untrusted = True
         start = datetime.fromtimestamp(now)
         events = self.db.all("SELECT * FROM calendar WHERE start>=? AND start<=? ORDER BY start",
@@ -72,14 +73,14 @@ class CheckIn:
             parts.append("### Coming up\n" + "\n".join(
                 f"[event {e['id']}] {e['start'].replace('T', ' ')} {e['title']}" + (f" @ {e['location']}" if e["location"] else "")
                 for e in events))
-            refs += [f"event:{e['id']}" for e in events[:4]]
+            cues.update({f"event:{e['id']}": [e["title"]] for e in events})
         goals = self.db.all("SELECT id, title, run_state, blockers FROM goals WHERE parent_id IS NULL AND status='active' "
                             "AND run_state IN ('waiting_user','blocked')")
         if goals:
             parts.append("### Goals that are stuck or waiting on the user\n" + "\n".join(
                 f"[goal {g['id']}] {g['title']} — {g['run_state']}" for g in goals))
-            refs += [f"goal:{g['id']}" for g in goals[:4]]
-        return "\n\n".join(parts), refs, untrusted
+            cues.update({f"goal:{g['id']}": [g["title"]] for g in goals})
+        return "\n\n".join(parts), cues, untrusted
 
     async def run(self, slot: float | None = None) -> int | None:
         if self.running:
@@ -88,7 +89,7 @@ class CheckIn:
         try:
             now = self.db.clock.now()
             since = self._last() or now - 12 * 3600
-            text, refs, untrusted = self.changes(since, now)
+            text, cues, untrusted = self.changes(since, now)
             self.db.log("checkin", "Checked in on what changed" if text else "Checked in: nothing changed", None,
                         slot=slot)
             if not text:
@@ -100,6 +101,9 @@ class CheckIn:
             piece = parse_piece(result)
             if piece is None:
                 return None
+            # The piece depends only on what it is about: an unrelated email being answered mustn't silence it.
+            about = f"{piece['title']}\n{piece['artifact']}".lower()
+            refs = [r for r, words in cues.items() if any(len(w) >= 4 and w.lower() in about for w in words)]
             hid = handoff.submit(self.db, "look", None, piece["title"], piece["artifact"], [*refs, *ctx.refs],
                                  kind=piece["kind"], question=piece["question"], options=piece["options"],
                                  untrusted=ctx.untrusted_seen, tainted=True)

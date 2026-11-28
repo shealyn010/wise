@@ -15,6 +15,7 @@ expires if nothing else comes up. Silence is a normal outcome, not a failure.
 """
 from __future__ import annotations
 
+import asyncio
 import difflib
 import re
 
@@ -127,7 +128,8 @@ def _norm(text: str) -> str:
 class Deliverer:
     def __init__(self, agent):
         self.agent, self.db = agent, agent.db
-        self.gate = None  # phase 3: quiet hours / proactivity settings; callable(handoff) -> reason to wait or None
+        self.gate = None  # quiet hours: callable(handoff) -> reason to wait, or None
+        self.lock = asyncio.Lock()
 
     # -- checks ------------------------------------------------------------------------------
     def stale(self, h: dict) -> tuple[str | None, dict]:
@@ -153,8 +155,10 @@ class Deliverer:
                 mid = ref[5:]
                 subject = [before["subject"]] if len(before.get("subject", "")) >= 8 else []
                 for n in [f"（#{mid}）", f"(#{mid})", f"email #{mid}", f"mail #{mid}", f"邮件 #{mid}", *subject]:
-                    if self.db.one("SELECT 1 FROM messages WHERE created>? AND kind IN ('text','proactive') "
-                                   "AND instr(content, ?) > 0 LIMIT 1", (h["created"], n)):
+                    exact = re.compile(re.escape(n) + (r"(?!\d)" if n[-1].isdigit() else ""))  # #1 isn't #12
+                    rows = self.db.all("SELECT content FROM messages WHERE created>? AND kind IN ('text','proactive') "
+                                       "AND instr(content, ?) > 0 LIMIT 20", (h["created"], n))
+                    if any(exact.search(r["content"]) for r in rows):
                         return "it already came up in a chat"
                 for n in subject:
                     if self.db.one("SELECT 1 FROM messages WHERE created>? AND role='agent' AND kind='proactive' "
@@ -216,9 +220,15 @@ class Deliverer:
 
     async def process(self, hid: int) -> str:
         """Verify one hand-off now and deliver, hold or discard it. Returns the new status."""
-        h = self.db.get("handoffs", hid)
+        async with self.lock:  # one at a time: overlapping process/flush calls must not deliver a piece twice
+            return await self._process(hid)
+
+    async def _process(self, hid: int) -> str:
+        h = self.db.get("handoffs", hid)  # re-read under the lock: another call may have settled it already
         if h is None or h["status"] not in ("pending", "held", "waiting"):
             return h["status"] if h else "missing"
+        if h["origin"] in ("lookback", "look") and self.db.profile()["proactivity"] == "off":
+            return self._close(h, "discarded", "you turned proactive messages off")
         wait = self.gate(h) if self.gate else None
         if wait:
             if h["status"] != "waiting":
@@ -270,9 +280,11 @@ class Deliverer:
         return self._close(h, "delivered", message_id=msg["id"])
 
     async def flush(self) -> None:
-        """Re-check everything still waiting (e.g. when the push window opens)."""
-        for h in self.db.all("SELECT id FROM handoffs WHERE status IN ('pending','waiting') ORDER BY id"):
-            await self.process(h["id"])
+        """Re-check everything still waiting (e.g. when the push window opens), and anything a restart left
+        half-done ('pending')."""
+        async with self.lock:
+            for h in self.db.all("SELECT id FROM handoffs WHERE status IN ('pending','waiting') ORDER BY id"):
+                await self._process(h["id"])
 
 
 def recent(db, limit: int = 30) -> list[dict]:

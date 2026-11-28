@@ -20,11 +20,17 @@ def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"\d{1,2}:\d{2}|\d+ (minutes?|hours?) ago", "", s)).strip().lower()
 
 
-def worth_surfacing(previous: str, result: str, proactivity: str) -> bool:
+def is_reminder(task: dict) -> bool:
+    """A reminder the user set up. Decided from the task itself, never from what a run wrote (outside content
+    could make a run's output start with "⏰")."""
+    return task["instruction"].lstrip().lower().startswith("remind the user")
+
+
+def worth_surfacing(previous: str, result: str, proactivity: str, reminder: bool = False) -> bool:
     """The bar for an unprompted message is high: new information, or something explicitly due."""
     if not result.strip():
         return False
-    if result.startswith("⏰"):  # reminders the user explicitly asked for are always delivered
+    if reminder:  # reminders the user explicitly asked for are always delivered
         return True
     if proactivity == "off":
         return False
@@ -94,8 +100,10 @@ class Scheduler:
         blocks no other."""
         now = now or self.db.clock.now()
         self.process_events(now)
-        if self.db.one("SELECT 1 FROM handoffs WHERE status='waiting' LIMIT 1") and proactive.in_window(self.db):
-            await self.agent.deliverer.flush()  # the push window opened: re-check and send what waited
+        if self.db.one("SELECT 1 FROM handoffs WHERE status IN ('waiting','pending') LIMIT 1") and (
+                proactive.in_window(self.db) or self.db.one("SELECT 1 FROM handoffs WHERE status='pending' LIMIT 1")):
+            await self.agent.deliverer.flush()  # the push window opened (re-check and send what waited), or a restart
+                                                # left something half-done
         due = [t for t in self.db.all("SELECT * FROM tasks WHERE enabled=1 AND next_run<=? ORDER BY next_run", (now,))
                if not self.is_running(t["id"])]
         jobs = [asyncio.create_task(self.run_task(t["id"])) for t in due]
@@ -198,8 +206,9 @@ class Scheduler:
                 raise
             except Exception as e:
                 result, status = f"Failed: {e}", "failed"
+            reminder = is_reminder(t)
             surfaced = status == "done" and worth_surfacing(t["last_result"], result,
-                                                              self.db.profile()["proactivity"])
+                                                              self.db.profile()["proactivity"], reminder)
             # Unknown (-1) stays for failed runs, which counts as untrusted next time.
             flags = {"untrusted": int(ctx.untrusted_seen), "tainted": int(ctx.tainted)} if ctx else {}
             self.db.update("task_runs", run_id, finished=self.db.clock.now(), status=status, summary=result,
@@ -212,7 +221,7 @@ class Scheduler:
                 # Labelled as before: private data and outside content.
                 # A reminder fires at the time the user chose, even outside the push window.
                 hid = handoff.submit(self.db, "task", task_id, t["title"], result, ctx.refs if ctx else (),
-                                     kind="urgent" if result.startswith("⏰") else "awaited",
+                                     kind="urgent" if reminder else "awaited",
                                      untrusted=True, tainted=True)
                 delivered = await self.agent.deliverer.process(hid) == "delivered"
                 if not delivered:

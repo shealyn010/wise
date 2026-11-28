@@ -175,6 +175,9 @@ class Sentinel:
             if action.goal_id is not None and action.method == "task_schedule":
                 # New recurring work isn't bound by the goal's budget or settings.
                 return Decision("ask", "a background goal run wants to schedule recurring work", ["once"])
+            if action.method == "avatar_set":
+                # Every switch is the user's call (the target is one constant, so a grant would cover any candidate).
+                return Decision("ask", "this changes how your agent looks everywhere", ["once"])
         if self._matching_grant(action):
             return Decision("allow", "matches an existing grant")
         if action.action_class == "purchase":
@@ -193,8 +196,6 @@ class Sentinel:
                                            "private data or outside content", self._options(action))
                 return Decision("allow", "allowed by policy") if mode == "allow" else Decision(
                     "ask", "needs your approval", self._options(action))
-            if action.method == "avatar_set":
-                return Decision("ask", "this changes how your agent looks everywhere", self._options(action))
             if action.target == "identity.md":
                 return Decision("ask", "this changes your agent's core identity and instructions",
                                 self._options(action))

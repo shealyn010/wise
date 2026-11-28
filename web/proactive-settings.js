@@ -25,7 +25,7 @@ export async function proactiveSettings(after) {
   after.after(section);
   const $ = (q) => section.querySelector(q);
   const looks = $("#pro-looks");
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < Math.min(6, Math.max(3, s.looks.length)); i++) {  // never drop saved times on save
     const input = document.createElement("input"); input.type = "time"; input.value = s.looks[i] || "";
     input.setAttribute("aria-label", `Check-in ${i + 1}`); looks.append(input);
   }

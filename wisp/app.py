@@ -269,7 +269,8 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         row = need(db.get("avatars", aid), "avatar")
         # Shown only via <img>/<image>; the headers also stop it acting as a page if opened directly.
         return Response(avatar.body(row), media_type=row["mime"], headers={
-            "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=31536000, immutable",
+            # Revalidated, not immutable: SQLite may reuse a deleted avatar's id for the next one.
+            "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-cache",
             "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox"})
 
     @app.post("/api/avatars/upload")
