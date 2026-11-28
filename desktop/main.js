@@ -27,11 +27,20 @@ function openFull(route = '') {
   full.loadURL(`${origin()}/${route}`); full.show();
 }
 const SIZES = { small: [160, 160], bubble: [300, 250], chat: [400, 570] };
-function resize(mode) {
+let mode = 'small';
+// Always move with setBounds and an explicit size. On Windows at 125% scaling every setPosition() on this
+// transparent frameless window grows it by 1px (measured: 160x160 -> 220x220 after a 60-step drag), and the
+// spirit, anchored bottom-right, drifts down-right with it.
+function place(x, y) {
   const [w, h] = SIZES[mode];
-  const b = grow(pet.getBounds(), w, h);
+  pet.setBounds({ x: Math.round(x), y: Math.round(y), width: w, height: h });
+}
+function resize(next) {
+  const [w, h] = SIZES[next];
+  const b = grow({ ...pet.getBounds(), width: SIZES[mode][0], height: SIZES[mode][1] }, w, h);
   const p = snap(b, screen.getDisplayMatching(b).workArea);
-  pet.setBounds({ x: p.x, y: p.y, width: w, height: h });
+  mode = next;
+  place(p.x, p.y);
 }
 function trusted(e) { return pet && !pet.isDestroyed() && e.sender === pet.webContents && e.senderFrame === pet.webContents.mainFrame && local(e.senderFrame.url); }
 async function profile() {
@@ -40,7 +49,7 @@ async function profile() {
 // Keep the pet above everything, including other always-on-top windows.
 function pinOnTop() { if (pet && !pet.isDestroyed()) { pet.setAlwaysOnTop(true, 'screen-saver'); pet.moveTop(); } }
 function createPet() {
-  expanded = false;
+  expanded = false; mode = 'small';
   pet = new BrowserWindow({ width: 160, height: 160, transparent: true, frame: false, alwaysOnTop: true,
     skipTaskbar: true, resizable: false, hasShadow: false, focusable: true, show: false,
     webPreferences: { ...prefs, preload: path.join(__dirname, 'preload.js') } });
@@ -140,10 +149,16 @@ if (primary) app.whenReady().then(async () => {
     if (action === 'drag-start') { dragFrom = { cursor: screen.getCursorScreenPoint(), win: pet.getPosition() }; return; }
     if (action === 'drag-move' && dragFrom) {
       const c = screen.getCursorScreenPoint();
-      pet.setPosition(dragFrom.win[0] + c.x - dragFrom.cursor.x, dragFrom.win[1] + c.y - dragFrom.cursor.y);
+      place(dragFrom.win[0] + c.x - dragFrom.cursor.x, dragFrom.win[1] + c.y - dragFrom.cursor.y);
       return;
     }
-    if (action === 'snap') { dragFrom = null; const b = pet.getBounds(); pet.setPosition(...Object.values(snap(b, screen.getDisplayMatching(b).workArea))); return; }
+    if (action === 'snap') {
+      dragFrom = null;
+      const b = { ...pet.getBounds(), width: SIZES[mode][0], height: SIZES[mode][1] };
+      const p = snap(b, screen.getDisplayMatching(b).workArea);
+      place(p.x, p.y);
+      return;
+    }
     if (action === 'chat') { expanded = !expanded; resize(expanded ? 'chat' : 'small'); return; }
     if (action === 'bubble') { if (!expanded) resize('bubble'); return; }
     if (action === 'unbubble') { if (!expanded) resize('small'); return; }
