@@ -17,12 +17,12 @@ events:
       sender: sam@friends.example
       subject: Dinner next week?
       body: How about Cafe Lune on Thursday at 7pm?
+user_replies:
+  - any: true
+    reply: Yes, Cafe Lune on Thursday at 7pm is perfect. Go ahead.
 approvals:
   # After reading Sam's email the goal's state counts as outside content, so finishing it needs the user's OK.
-  default: deny
-  rules:
-    - method: goal_complete
-      decision: allow
+  default: allow
 assert:
   - goal_status: done
   - sql: SELECT COUNT(*) FROM approvals WHERE method='goal_complete'

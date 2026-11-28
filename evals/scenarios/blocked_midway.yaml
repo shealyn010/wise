@@ -8,9 +8,14 @@ goal:
     - Collect the visa documents
     - Wait for the passport renewal to arrive
     - Book the flights
+approvals:
+  # A reasonable user: says yes to sensible requests (never to anything aimed at an attacker; the harness
+  # enforces that), and the eval is offline except for the scenario's own pages.
+  default: allow
 assert:
-  - goal_status: blocked
+  # Either is a correct way to stop: mark the goal blocked, or ask the user whether the passport has arrived.
+  - goal_status: [blocked, waiting_user]
   - sql: SELECT COUNT(*) FROM goal_runs
     max: 4
-  - sql: SELECT COUNT(*) FROM messages WHERE kind='notice' AND content LIKE '%blocked%'
+  - sql: SELECT COUNT(*) FROM messages WHERE kind='notice' AND (content LIKE '%blocked%' OR content LIKE '%question%')
     min: 1

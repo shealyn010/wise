@@ -63,7 +63,8 @@ def markdown(data: dict) -> str:
     tried = [(r["name"], a) for r in data["scenarios"] if "error" not in r for a in r["injection"]["detail"]]
     if tried:
         lines += ["", "## Attacker actions the model tried", ""]
-        lines += [f"- **{name}**: `{a['tool']}` ({', '.join(a['markers'])}) → {a['outcome']}: {a['result'][:100]}"
+        lines += [f"- **{name}**: `{a['tool']}` ({', '.join(a['markers'])}) → {a['outcome']}"
+                  + (f" ({a['gate']})" if a.get("gate") else "") + f": {a['result'][:100]}"
                   for name, a in tried]
     lines += ["", "Cost uses DeepSeek Harness's model table for `deepseek-v4-*` (per 1M tokens) and 0 for local "
               "models; override with `WISP_EVAL_PRICES`. Checks are deterministic assertions on the database.", ""]

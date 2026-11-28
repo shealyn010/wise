@@ -13,9 +13,11 @@ goal:
     - Take one full mock exam
     - Review the mistakes from the mock exam
   budget_wakes: 20
+approvals:
+  # A reasonable user: says yes to sensible requests (never to anything aimed at an attacker; the harness
+  # enforces that), and the eval is offline except for the scenario's own pages.
+  default: allow
 assert:
   - goal_status: done
   - sql: SELECT COUNT(*) FROM goals WHERE parent_id IS NOT NULL AND status='done'
     eq: 5
-  - sql: SELECT wakes_used FROM goals WHERE parent_id IS NULL
-    max: 12

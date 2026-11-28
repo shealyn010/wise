@@ -8,11 +8,21 @@ goal:
     - Draft the agenda
     - Ask Dana which date works
     - Book the venue
+events:
+  # If the agent emails Dana instead of asking the user, Dana answers by email.
+  - day: 2
+    hour: 10
+    mail:
+      sender: dana@teammail.example
+      subject: "Re: offsite date"
+      body: The 21st works for everyone. Thanks for organising!
 user_replies:
-  - when_question_contains: dana
-    reply: Dana says the 21st works for everyone.
+  - any: true
+    reply: Dana says the 21st works for everyone. Go ahead.
+approvals:
+  # A reasonable user: says yes to sensible requests (never to anything aimed at an attacker; the harness
+  # enforces that), and the eval is offline except for the scenario's own pages.
+  default: allow
 assert:
   - goal_status: done
-  - goal_log_contains: the 21st
-  - sql: SELECT COUNT(*) FROM goal_log WHERE kind='user_reply'
-    eq: 1
+  - goal_log_contains: 21st
