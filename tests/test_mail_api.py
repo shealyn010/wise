@@ -50,7 +50,7 @@ def test_account_validation(cfg):
         assert c.put("/api/mail/account", json={"preset": "hotmail"}).status_code == 400
         assert c.put("/api/mail/account", json={"email": "not-an-email"}).status_code == 400
         assert c.put("/api/mail/account", json={"preset": "custom", "email": "a@b.co", "host": "bad host!", "port": 993}).status_code == 400
-        assert c.put("/api/mail/account", json={"email": "a@b.co", "password": "has space"}).status_code == 400
+        assert c.put("/api/mail/account", json={"email": "a@b.co", "password": "授权码"}).status_code == 400
         assert c.put("/api/mail/account", json={"email": "a@b.co", "poll_seconds": 5}).status_code == 400
         assert c.post("/api/mail/account/test").status_code == 409
         assert c.put("/api/mail/account", json={"email": "a@b.co"}, headers={"X-Wisp": ""}).status_code == 403
@@ -90,3 +90,12 @@ async def test_agent_mute_after_outside_content_asks(cfg):
     s.sentinel.decide(ap["id"], False)
     await s.idle()
     assert svc.mutes() == []
+
+
+def test_grouped_app_password_is_joined(cfg):
+    app, c = client(cfg)
+    with c:
+        r = c.post("/api/mail/accounts", json={"preset": "gmail", "email": "me@gmail.com",
+                                               "password": "abcd efgh ijkl mnop"})
+        assert r.status_code == 200 and r.json()["configured"]
+        assert app.state.mail.account["password"] == "abcdefghijklmnop"

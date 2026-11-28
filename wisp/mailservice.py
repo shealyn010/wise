@@ -127,9 +127,12 @@ class MailService:
         if old_endpoint != (mail, host, port):
             a.pop("password", None)
         pw = data.get("password")
+        # Google shows app passwords in groups ("abcd efgh ijkl mnop"); no provider uses real spaces in them.
+        if isinstance(pw, str):
+            pw = "".join(pw.split()) or None  # blank means "keep the saved one"
         if pw is not None:
-            if not isinstance(pw, str) or len(pw) > 256 or any(c.isspace() for c in pw):
-                raise HTTPException(400, "invalid app password")
+            if not isinstance(pw, str) or len(pw) > 256 or not all(33 <= ord(c) < 127 for c in pw):
+                raise HTTPException(400, "The app password should be letters, digits and symbols only (spaces are removed automatically).")
             a["password"] = pw
         poll = data.get("poll_seconds", a.get("poll_seconds", 60))
         if type(poll) is not int or not MIN_POLL <= poll <= 3600:

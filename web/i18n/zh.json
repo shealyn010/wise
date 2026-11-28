@@ -1,6 +1,9 @@
 {
   "strings": {
     "Mailboxes": "邮箱列表",
+    "The app password should be letters, digits and symbols only (spaces are removed automatically).": "授权码只能包含字母、数字和符号（空格会自动去掉）。",
+    "mailbox already bound": "这个邮箱已经绑定过了",
+    "invalid email address": "邮箱地址格式不对",
     "Open QQ Mail on the web": "打开 QQ 邮箱网页版",
     "→ Settings → Account (and security) → turn on the IMAP/SMTP service → generate an app password (授权码), then paste it here.": "→ 设置 → 账号（与安全）→ 开启 IMAP/SMTP 服务 → 生成授权码，再粘贴到这里。",
     "Open 163 Mail on the web": "打开 163 邮箱网页版",
