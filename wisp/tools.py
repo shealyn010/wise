@@ -536,6 +536,27 @@ async def h_goal_autopilot(ctx, a):
     return f"Autopilot {'on' if on else 'off'} for goal #{goal['id']}" + (f" (up to {budget} wake-ups)." if on else ".")
 
 
+async def h_goal_subscribe(ctx, a):
+    goal = ctx.db.get("goals", int(a["goal_id"]))
+    if goal is None or goal["parent_id"] is not None:
+        return f"ERROR: no top-level goal #{a['goal_id']}"
+    sid = add_subscription(ctx.db, "goal", goal["id"], a.get("sender"), a.get("keywords"), a.get("debounce_minutes"))
+    ctx.bus.publish("goals")
+    return (f"Subscription #{sid}: goal #{goal['id']} wakes when a matching email arrives"
+            + ("" if goal["autopilot"] else " (once autopilot is on)") + ".")
+
+
+def add_subscription(db: DB, owner_kind: str, owner_id: int, sender=None, keywords=None,
+                     debounce_minutes=None) -> int:
+    if isinstance(keywords, str):
+        keywords = keywords.split(",")
+    words = [str(k).strip().lower()[:60] for k in (keywords or []) if str(k).strip()][:10]
+    minutes = max(1, min(int(debounce_minutes or 30), 1440))
+    return db.insert("subscriptions", owner_kind=owner_kind, owner_id=owner_id, event="mail.received",
+                     match_sender=str(sender or "").strip().lower()[:200], match_keywords=",".join(words),
+                     debounce_seconds=minutes * 60, created=db.clock.now())
+
+
 def _need_wake(a: dict) -> str | None:
     try:
         parse_when(a.get("when", ""), 0)
@@ -624,6 +645,14 @@ def build_tools() -> dict[str, Tool]:
              _goal_act("goal_autopilot", lambda a: f"{'Start' if a.get('enabled', True) else 'Stop'} working on goal "
                        f"#{a.get('goal_id')} in the background"
                        + (f" (up to {a['budget_wakes']} wake-ups)" if a.get("budget_wakes") else ""),
+                       target=lambda ctx, a: f"goal:{a.get('goal_id')}")),
+        Tool("goal_subscribe", "Wake a top-level goal early when a matching email arrives (sender substring "
+                               "and/or keywords; debounced).",
+             _obj({"goal_id": I, "sender": S, "keywords": {"type": "array", "items": S}, "debounce_minutes": I},
+                  ["goal_id"]), h_goal_subscribe,
+             _goal_act("goal_subscribe", lambda a: f"Wake goal #{a.get('goal_id')} on new email"
+                       + (f" from {a['sender']}" if a.get("sender") else "")
+                       + (f" mentioning {', '.join(map(str, a['keywords']))}" if a.get("keywords") else ""),
                        target=lambda ctx, a: f"goal:{a.get('goal_id')}")),
         # Only meaningful while advancing a goal in the background (Goal Runner).
         Tool("goal_log_progress", "Record what you did or learned for the goal you are advancing. This log is "

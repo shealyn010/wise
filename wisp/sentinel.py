@@ -54,7 +54,7 @@ NAT64 = ipaddress.ip_network("64:ff9b::/96")
 GOAL_BOOKKEEPING = {"goal_log_progress", "goal_step_done", "goal_schedule_wake", "goal_mark_blocked",
                     "goal_need_user"}
 # Goal changes that act like new instructions or widen what a goal may do: never from inside a goal run.
-GOAL_SETTINGS = {"goal_autopilot"}
+GOAL_SETTINGS = {"goal_autopilot", "goal_subscribe"}
 
 
 @dataclass

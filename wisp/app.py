@@ -23,7 +23,7 @@ from .db import DB
 from .events import EventBus
 from .scheduler import Scheduler
 from .sentinel import ALWAYS_ON, CONNECTORS, DEFAULT_MODES, SCOPE_LABELS, Sentinel
-from .tools import MEMORY_NAME, create_goal, create_task
+from .tools import MEMORY_NAME, add_subscription, create_goal, create_task
 
 # Windows' registry often maps .js to text/plain, which browsers refuse for module scripts.
 mimetypes.add_type("text/javascript", ".js")
@@ -384,6 +384,8 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
             out["log"] = db.all("SELECT * FROM goal_log WHERE goal_id=? ORDER BY id DESC LIMIT 20", (g["id"],))
             out["runs"] = db.all("SELECT * FROM goal_runs WHERE goal_id=? ORDER BY id DESC LIMIT 5", (g["id"],))
             out["running"] = scheduler.goals.is_running(g["id"])
+            out["subscriptions"] = db.all("SELECT * FROM subscriptions WHERE owner_kind='goal' AND owner_id=? "
+                                          "ORDER BY id", (g["id"],))
             return out
         return [top(g) for g in by_parent.get(None, [])]
 
@@ -464,6 +466,38 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         bus.publish("goals")
         return db.get("goals", gid)
 
+    def subscribe(kind: str, owner_id: int, data: dict) -> dict:
+        sender = _str(data, "sender", max_len=200) or ""
+        keywords = data.get("keywords") or []
+        if isinstance(keywords, str):
+            keywords = [k for k in keywords.split(",") if k.strip()]
+        if not isinstance(keywords, list) or not all(isinstance(k, str) for k in keywords) or len(keywords) > 10:
+            raise HTTPException(400, "keywords must be up to 10 strings")
+        sid = add_subscription(db, kind, owner_id, sender, keywords, _int(data, "debounce_minutes", 1, 1440))
+        db.log("settings", f"You subscribed {kind} #{owner_id} to new email"
+               + (f" from {sender}" if sender else "") + (f" mentioning {', '.join(keywords)}" if keywords else ""))
+        bus.publish("goals" if kind == "goal" else "tasks")
+        return db.get("subscriptions", sid)
+
+    @app.post("/api/goals/{gid}/subscriptions")
+    def goal_subscribe(gid: int, data: dict = Body(default={})):
+        g = need(db.get("goals", gid), "goal")
+        if g["parent_id"] is not None:
+            raise HTTPException(400, "only top-level goals can subscribe")
+        return subscribe("goal", gid, data)
+
+    @app.post("/api/tasks/{tid}/subscriptions")
+    def task_subscribe(tid: int, data: dict = Body(default={})):
+        need(db.get("tasks", tid), "task")
+        return subscribe("task", tid, data)
+
+    @app.delete("/api/subscriptions/{sid}")
+    def unsubscribe(sid: int):
+        sub = need(db.get("subscriptions", sid), "subscription")
+        db.execute("DELETE FROM subscriptions WHERE id=?", (sid,))
+        bus.publish("goals" if sub["owner_kind"] == "goal" else "tasks")
+        return {"ok": True}
+
     @app.post("/api/goals/{gid}/reviewed")
     def review_goal(gid: int, data: dict = Body(default={})):
         """You read the outside-content entries and vouch for them: they stop being labelled untrusted."""
@@ -495,6 +529,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         db.execute(f"DELETE FROM goals WHERE id IN ({marks})", ids)
         db.execute(f"DELETE FROM goal_log WHERE goal_id IN ({marks})", ids)
         db.execute(f"DELETE FROM goal_runs WHERE goal_id IN ({marks})", ids)
+        db.execute(f"DELETE FROM subscriptions WHERE owner_kind='goal' AND owner_id IN ({marks})", ids)
         # A check-in for a goal that no longer exists is pointless: remove linked background tasks too.
         db.execute(f"DELETE FROM tasks WHERE goal_id IN ({marks})", ids)
         bus.publish("tasks")
@@ -516,6 +551,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         for t in rows:
             t["running"] = scheduler.is_running(t["id"])
             t["runs"] = db.all("SELECT * FROM task_runs WHERE task_id=? ORDER BY id DESC LIMIT 5", (t["id"],))
+            t["subscriptions"] = db.all("SELECT * FROM subscriptions WHERE owner_kind='task' AND owner_id=?", (t["id"],))
         return rows
 
     @app.post("/api/tasks")
@@ -545,6 +581,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         need(db.get("tasks", tid), "task")
         scheduler.cancel(tid)
         db.execute("DELETE FROM tasks WHERE id=?", (tid,))
+        db.execute("DELETE FROM subscriptions WHERE owner_kind='task' AND owner_id=?", (tid,))
         bus.publish("tasks")
         return {"ok": True}
 

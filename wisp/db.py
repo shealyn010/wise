@@ -109,6 +109,14 @@ CREATE TABLE IF NOT EXISTS thread_summaries (
     untrusted_summary TEXT NOT NULL DEFAULT '', tainted INTEGER NOT NULL DEFAULT 0,
     untrusted INTEGER NOT NULL DEFAULT 0, updated REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS domain_events (
+    id INTEGER PRIMARY KEY, kind TEXT NOT NULL, ref_id INTEGER, ts REAL NOT NULL, processed INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS subscriptions (
+    id INTEGER PRIMARY KEY, owner_kind TEXT NOT NULL, owner_id INTEGER NOT NULL, event TEXT NOT NULL,
+    match_sender TEXT NOT NULL DEFAULT '', match_keywords TEXT NOT NULL DEFAULT '',
+    debounce_seconds INTEGER NOT NULL DEFAULT 1800, last_fired REAL, created REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS spaces (
     id INTEGER PRIMARY KEY, name TEXT NOT NULL, instructions TEXT NOT NULL DEFAULT '', created REAL NOT NULL
 );
@@ -170,7 +178,10 @@ class DB:
                         "ALTER TABLE approvals ADD COLUMN goal_id INTEGER",
                         "ALTER TABLE grants ADD COLUMN goal_id INTEGER",
                         # P2: was this message written after outside content was read? -1 = unknown (older rows)
-                        "ALTER TABLE messages ADD COLUMN untrusted INTEGER NOT NULL DEFAULT -1"):
+                        "ALTER TABLE messages ADD COLUMN untrusted INTEGER NOT NULL DEFAULT -1",
+                        # P3: why the next run happens early (an event), built by Wisp itself: trusted text.
+                        "ALTER TABLE goals ADD COLUMN wake_reason TEXT NOT NULL DEFAULT ''",
+                        "ALTER TABLE tasks ADD COLUMN wake_reason TEXT NOT NULL DEFAULT ''"):
                 try:  # upgrade databases created by older versions
                     self._conn.execute(ddl)
                 except sqlite3.OperationalError:

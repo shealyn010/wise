@@ -84,8 +84,20 @@ def mail_send(db: DB, to: str, subject: str, body: str) -> int:
 
 
 def mail_receive(db: DB, sender: str, subject: str, body: str) -> int:
-    return db.insert("mail", folder="inbox", sender=sender, recipient=ME, subject=subject, body=body,
-                     ts=db.clock.now(), unread=1)
+    mid = db.insert("mail", folder="inbox", sender=sender, recipient=ME, subject=subject, body=body,
+                    ts=db.clock.now(), unread=1)
+    # Durable, so a wake-up isn't lost if the process restarts before the next scheduler tick.
+    db.insert("domain_events", kind="mail.received", ref_id=mid, ts=db.clock.now())
+    return mid
+
+
+def mail_matches(sub: dict, mail: dict) -> bool:
+    """Deterministic filter (no model involved). Sender: substring; keywords: any, in subject or body."""
+    if sub["match_sender"] and sub["match_sender"].lower() not in mail["sender"].lower():
+        return False
+    words = [w for w in sub["match_keywords"].split(",") if w.strip()]
+    text = f"{mail['subject']}\n{mail['body']}".lower()
+    return not words or any(w.strip().lower() in text for w in words)
 
 
 # -- calendar ---------------------------------------------------------------------

@@ -107,10 +107,15 @@ class GoalRunner:
                 self._block(goal, self._over_budget(goal))
                 return None
             now = self.db.clock.now()
+            reason = goal["wake_reason"]
+            if reason and trigger == "schedule":
+                trigger = "event"
             # The wake is consumed: the run must schedule the next one (or the back-off will).
-            self.db.update("goals", goal_id, wakes_used=goal["wakes_used"] + 1, next_wake_at=None)
+            self.db.update("goals", goal_id, wakes_used=goal["wakes_used"] + 1, next_wake_at=None, wake_reason="")
             goal = self.db.get("goals", goal_id)
             extra, untrusted = self.state_prompt(goal)
+            if reason:  # composed by Wisp from ids only, so it is trusted text
+                extra += f"\n\nWoken early by: {reason}. Read it with mail_read if it matters."
             run_id = uuid.uuid4().hex[:12]
             grun = self.db.insert("goal_runs", goal_id=goal_id, run_id=run_id, trigger=trigger, started=now,
                                   untrusted=int(untrusted))

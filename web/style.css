@@ -177,6 +177,8 @@ textarea { resize: vertical; }
 .goal-log li { padding: 4px 6px; border-radius: 6px; overflow-wrap: anywhere; }
 .goal-log li.untrusted { background: color-mix(in srgb, var(--needs) 10%, transparent); }
 .goal-log time { color: var(--ink-3); font-size: 12px; margin-right: 4px; }
+.subs { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+.sub { font-size: 13px; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--agent) 8%, transparent); }
 .tag.outside { font-size: 11px; font-weight: 700; color: #8a5c00; white-space: nowrap; }
 .add-goal { display: grid; grid-template-columns: 1fr auto; gap: 10px; margin-bottom: 8px; }
 

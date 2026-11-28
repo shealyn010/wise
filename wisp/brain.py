@@ -281,6 +281,11 @@ class DemoBrain(Brain):
         block = getattr(self, "_system", "").split("## Goal #", 1)[-1]
         open_steps = [(int(i), t) for i, mark, t in GOAL_STEP_RE.findall(block) if mark == "○"]
         names = [n for n, _ in results]
+        woke = re.search(r"Woken early by: new email #(\d+)", getattr(self, "_system", ""))
+        if woke and not results:
+            return BrainReply(tool_calls=[ToolCall("mail_read", {"id": int(woke.group(1))})])
+        if names == ["mail_read"]:
+            results = []  # read it; now do the usual step
         if not results:
             if not open_steps:
                 return BrainReply(tool_calls=[ToolCall("goal_complete", {"summary": "All steps are done."})])

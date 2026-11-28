@@ -255,7 +255,11 @@
     "Queued: the next scheduler tick picks it up": "已排队：下一个调度周期就会开始",
     "Autopilot on: I'll work on this goal in the background": "已开启自动推进：我会在后台推进这个目标",
     "Maximum wake-ups for this goal": "这个目标最多唤醒几次",
-    "Treat everything in this goal's log as written by you? Only do this if you've read it.": "把这个目标日志里的所有内容都当作你自己写的？请先读过再确认。"
+    "Treat everything in this goal's log as written by you? Only do this if you've read it.": "把这个目标日志里的所有内容都当作你自己写的？请先读过再确认。",
+    "Wake on email…": "收到邮件时唤醒…",
+    "📬 Wakes on email": "📬 收到邮件时唤醒",
+    "Wake this goal when an email arrives from (part of the address, or leave empty)": "当来自哪个地址的邮件到达时唤醒这个目标（填地址的一部分，或留空）",
+    "…and mentions any of these words (comma separated, or leave empty)": "……并且提到下面任意一个词（用逗号分隔，或留空）"
   },
   "patterns": [
     [
@@ -425,6 +429,18 @@
     [
       "Next look (.+) · (.+)",
       "下次查看：$1 · $2"
+    ],
+    [
+      "\\(at most every (\\d+) min\\)",
+      "（最多每 $1 分钟一次）"
+    ],
+    [
+      " from ",
+      " 来自 "
+    ],
+    [
+      " mentioning ",
+      " 提到 "
     ]
   ]
 }

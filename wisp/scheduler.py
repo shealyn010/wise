@@ -5,6 +5,7 @@ import asyncio
 import re
 
 from .agent import Agent
+from .connectors import mail_matches
 from .db import DB
 from .goals import GoalRunner
 from .guard import wrap_untrusted
@@ -86,6 +87,7 @@ class Scheduler:
         """Start every due task and goal wake-up. They run independently, so one waiting for approval
         blocks no other."""
         now = now or self.db.clock.now()
+        self.process_events(now)
         due = [t for t in self.db.all("SELECT * FROM tasks WHERE enabled=1 AND next_run<=? ORDER BY next_run", (now,))
                if not self.is_running(t["id"])]
         jobs = [asyncio.create_task(self.run_task(t["id"])) for t in due]
@@ -96,6 +98,42 @@ class Scheduler:
         if wait and jobs:
             await asyncio.gather(*jobs, return_exceptions=True)
         return len(jobs)
+
+    # -- events (P3) --------------------------------------------------------------------
+    def process_events(self, now: float) -> int:
+        """Turn new connector events into early wake-ups. The woken run is an ordinary scheduled run of
+        the goal or task, so it goes through exactly the same Sentinel pipeline."""
+        events = self.db.all("SELECT * FROM domain_events WHERE processed=0 ORDER BY id")
+        for ev in events:
+            if ev["kind"] == "mail.received" and (mail := self.db.get("mail", ev["ref_id"])):
+                for sub in self.db.all("SELECT * FROM subscriptions WHERE event='mail.received' ORDER BY id"):
+                    if mail_matches(sub, mail):
+                        self._fire(sub, f"new email #{mail['id']} matched subscription #{sub['id']}", now)
+            self.db.update("domain_events", ev["id"], processed=1)
+        return len(events)
+
+    def _fire(self, sub: dict, reason: str, now: float) -> None:
+        goal = sub["owner_kind"] == "goal"
+        table, col = ("goals", "next_wake_at") if goal else ("tasks", "next_run")
+        owner = self.db.get(table, sub["owner_id"])
+        if owner is None:
+            self.db.execute("DELETE FROM subscriptions WHERE id=?", (sub["id"],))
+            return
+        if goal and not (owner["autopilot"] and owner["status"] == "active" and owner["run_state"] == "active"):
+            return
+        if not goal and not owner["enabled"]:
+            return
+        if owner["wake_reason"]:  # an event wake-up is already pending: fold this one in (debounce)
+            self.db.update(table, owner["id"], wake_reason=(owner["wake_reason"] + "; " + reason)[:500])
+            return
+        last = sub["last_fired"]
+        due = now if last is None or now - last >= sub["debounce_seconds"] else last + sub["debounce_seconds"]
+        current = owner[col]
+        self.db.update(table, owner["id"], wake_reason=reason, **{col: due if current is None else min(current, due)})
+        self.db.update("subscriptions", sub["id"], last_fired=due)
+        self.db.log("event", f"{reason[:1].upper() + reason[1:]}: waking “{owner['title']}”",
+                    **({"goal_id": owner["id"]} if goal else {"task_id": owner["id"]}))
+        self.agent.bus.publish("goals" if goal else "tasks")
 
     def _last_result_context(self, task: dict) -> tuple[str, bool, bool]:
         """What the previous run found, fed back so this run can tell what's new.
@@ -125,6 +163,9 @@ class Scheduler:
                 raise KeyError(task_id)
             self.db.update("tasks", task_id, next_run=self.db.clock.now() + t["interval_minutes"] * 60)
             extra, tainted, untrusted = self._last_result_context(t)
+            if t["wake_reason"]:
+                extra = (extra + "\n\n" if extra else "") + f"## Why you're running now\nWoken early: {t['wake_reason']}."
+                self.db.update("tasks", task_id, wake_reason="")
             run_id = self.db.insert("task_runs", task_id=task_id, started=self.db.clock.now())
             self.agent.bus.publish("tasks")
             ctx = None

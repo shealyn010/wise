@@ -349,6 +349,8 @@ function goalRunnerHTML(g) {
       ${g.autopilot && g.run_state === "active" && !g.running ? `<button class="link" data-act="wake">Work on it now</button>` : ""}
     </div>
     ${blocker}${nextAction}
+    <div class="subs">${(g.subscriptions || []).map((s) => `<span class="sub">📬 Wakes on email${s.match_sender ? ` from <b data-no-i18n>${esc(s.match_sender)}</b>` : ""}${s.match_keywords ? ` mentioning <b data-no-i18n>${esc(s.match_keywords.replaceAll(",", ", "))}</b>` : ""} <span class="faint">(at most every ${Math.round(s.debounce_seconds / 60)} min)</span> <button class="link" data-act="unsub" data-sub="${s.id}" aria-label="Remove">✕</button></span>`).join("")}
+      <button class="link" data-act="subscribe">Wake on email…</button></div>
     ${log ? `<details class="goal-log" data-log-for="${g.id}" ${open}><summary>Progress log (${g.log.length})${untrusted ? ` <button class="link" data-act="reviewall">Mark all reviewed</button>` : ""}</summary><ol>${log}</ol></details>` : ""}
   </div>`;
 }
@@ -364,6 +366,14 @@ async function onGoalClick(e) {
   if (act === "delete" && confirm("Delete this goal and its steps?")) await api("DELETE", `/api/goals/${id}`);
   if (act === "wake") { await POST(`/api/goals/${id}/wake`); toast("Queued: the next scheduler tick picks it up"); }
   if (act === "resume") await api("PATCH", `/api/goals/${id}`, { run_state: "active" });
+  if (act === "unsub") await api("DELETE", `/api/subscriptions/${b.dataset.sub}`);
+  if (act === "subscribe") {
+    const sender = prompt("Wake this goal when an email arrives from (part of the address, or leave empty)", "");
+    if (sender === null) return;
+    const words = prompt("…and mentions any of these words (comma separated, or leave empty)", "");
+    if (words === null) return;
+    await POST(`/api/goals/${id}/subscriptions`, { sender: sender.trim(), keywords: words, debounce_minutes: 30 });
+  }
   if (act === "review") { e.preventDefault(); await POST(`/api/goals/${id}/reviewed`, { log_id: Number(b.dataset.log) }); }
   if (act === "reviewall") {
     e.preventDefault();
