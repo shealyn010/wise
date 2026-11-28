@@ -145,3 +145,18 @@ Claude stopped two runs partway through, at the user's request. Run them again:
 - **P8/P9:** a real bot answers when the user enters their own token, and the user has tried it.
 - `uv run pytest -q` all green. One commit per phase. README updated: a section for the desktop pet, one for each
   bot with setup steps, and a security note per entry point.
+
+## 安装 Electron 后如何运行（P7 实施记录）
+
+本次无人值守运行没有下载或安装任何 Electron/npm/pip 包；自动测试使用已有 Python 和 Node。
+
+用户同意安装后，在 PowerShell 执行：
+
+```powershell
+cd D:\PythonProject\muse-clone\desktop
+npm install
+npm start
+```
+
+桌面端使用仓库现有 `.venv\Scripts\python.exe`。先停止占用 8765 的其他后端，桌面端会自行启动并在退出时关闭自己的后端。请人工验收透明置顶、跨屏拖动贴边、SSE 动画、聊天、审批及退出清理。
+不依赖 Electron 的测试：仓库根目录 `uv run pytest -q` 和 `node --test tests/js/pet.test.mjs`。

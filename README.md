@@ -47,6 +47,12 @@ Wisp 是一个本地运行的个人 AI agent：它会替你做事，会在后台
 
 ## 快速开始
 
+### 桌面宠物（P7）
+
+`desktop/` 提供透明、置顶的原创 Wisp 精灵：拖动贴边，点击打开 Main 气泡聊天；等待审批时举牌，后台运行时打盹。审批沿用现有 Sentinel API。右键可打开完整界面、Goals、暂停主动消息或退出。
+
+Electron 未安装，真实窗口待用户验收。安装运行方法见 [Step 3 交接](docs/handoff-step3.md)。桌面端从仓库 `.venv` 启动后端，退出只终止自己创建的进程，8765 已占用则拒绝启动。渲染进程启用 context isolation 和 sandbox、禁用 Node，仅暴露拖动及菜单 IPC；导航限本机后端，外部链接限 http(s)。可先启动后端并用浏览器访问 `/pet.html` 预览。
+
 需要 Python 3.13 和 [uv](https://docs.astral.sh/uv/)。
 
 ```bash

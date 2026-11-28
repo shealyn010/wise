@@ -1,0 +1,8 @@
+{
+  "name": "wisp-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "main": "main.js",
+  "scripts": { "start": "electron .", "test": "node --test ../tests/js/pet.test.mjs" },
+  "devDependencies": { "electron": "^43.0.0" }
+}

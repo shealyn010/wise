@@ -1,5 +1,13 @@
 {
   "strings": {
+    "Bubble chat": "气泡聊天",
+    "Close chat": "关闭聊天",
+    "Talk to Wisp": "和 Wisp 说话",
+    "Open chat": "打开聊天",
+    "Message": "消息",
+    "Connection unavailable": "暂时无法连接",
+    "Reconnecting…": "正在重新连接…",
+    "Approval scope": "授权范围",
     "A background": "后台",
     "A background task needs your OK": "后台任务需要你的批准",
     "A goal, a chore, something to keep an eye on. It keeps working after you close the tab and asks before anything hard to undo.": "目标、日常事务或需要关注的事项。关闭标签页后它仍会持续运行，并在执行难以撤销的操作前征求你的同意。",

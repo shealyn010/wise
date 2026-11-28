@@ -1,5 +1,5 @@
 :root {
-  --base: #eef0f7;
+  --base: #f2f0f8;
   --paper: #ffffff;
   --ink: #1b1f33;
   --ink-2: #4a5070;
@@ -44,7 +44,7 @@ h3 { font-size: 16px; }
 
 /* ---------- shell ---------- */
 #app { display: grid; grid-template-columns: 272px 1fr; height: 100vh; }
-.rail { display: flex; flex-direction: column; gap: 18px; padding: 18px 14px; border-right: 1px solid var(--line); overflow: auto; }
+.rail { display: flex; flex-direction: column; gap: 18px; padding: 18px 14px; border-right: 1px solid var(--line); overflow: auto; background: linear-gradient(165deg, var(--agent-soft), transparent 65%); }
 main { overflow: auto; outline: none; min-width: 0; }
 
 .me { display: flex; align-items: center; gap: 12px; border: 0; background: none; cursor: pointer; padding: 6px; border-radius: var(--r-m); text-align: left; }

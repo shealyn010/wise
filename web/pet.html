@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Wisp companion</title><link rel="stylesheet" href="/static/pet.css"></head>
+<body><section id="chat" hidden aria-label="Bubble chat"><header><strong id="name">Wisp</strong><button id="close" aria-label="Close chat">×</button></header>
+<div id="messages" role="log" aria-live="polite"></div><div id="approvals"></div>
+<form id="compose"><input id="text" maxlength="20000" required placeholder="Talk to Wisp" aria-label="Message"><button>Send</button></form></section>
+<div id="toast" hidden></div><button id="spirit" aria-label="Open chat" data-state="idle">
+<svg viewBox="0 0 140 140" aria-hidden="true"><ellipse class="shadow" cx="70" cy="124" rx="32" ry="6"/>
+<g class="body"><path class="aura" d="M30 84C18 48 47 42 65 15C63 36 104 34 112 67C125 111 91 121 70 111C47 126 32 107 30 84Z"/>
+<path class="shine" d="M46 66Q40 49 66 38"/><ellipse class="eye" cx="55" cy="78" rx="4" ry="6"/><ellipse class="eye" cx="85" cy="78" rx="4" ry="6"/><path class="smile" d="M62 92Q70 98 78 92"/>
+<g class="sign"><rect x="76" y="92" width="44" height="25" rx="6"/><text x="98" y="111" text-anchor="middle">!</text></g></g></svg></button>
+<script type="module" src="/static/pet.js"></script></body></html>

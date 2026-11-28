@@ -28,6 +28,7 @@ from .tools import MEMORY_NAME, add_subscription, create_goal, create_task
 
 # Windows' registry often maps .js to text/plain, which browsers refuse for module scripts.
 mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("text/javascript", ".mjs")
 mimetypes.add_type("text/css", ".css")
 
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -836,6 +837,10 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
     # ---------------------------------------------------------------- web client
     if WEB.exists():
         app.mount("/static", StaticFiles(directory=WEB), name="static")
+
+        @app.get("/pet.html", response_class=HTMLResponse)
+        def pet():
+            return FileResponse(WEB / "pet.html", headers={"Cache-Control": "no-cache"})
 
         @app.get("/", response_class=HTMLResponse)
         def index():
