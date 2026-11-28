@@ -634,7 +634,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         # marked exactly like the main thread after a proactive post: tainted and untrusted.
         tid = db.insert("threads", title=c["title"][:80] or "Discuss", kind="side", tainted=c["untrusted"],
                         untrusted=c["untrusted"], created=db.clock.now())
-        agent.post_message(tid, "agent", "text", f"**{c['title']}**\n\n{c['body']}")
+        agent.post_message(tid, "agent", "text", f"**{c['title']}**\n\n{c['body']}", untrusted=bool(c["untrusted"]))
         bus.publish("threads")
         return db.get("threads", tid)
 

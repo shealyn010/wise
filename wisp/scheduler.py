@@ -150,7 +150,7 @@ class Scheduler:
                 # A background summary carries private data and outside content into Main's history.
                 self.db.update("threads", self.db.main_thread_id, tainted=1, untrusted=1)
                 self.agent.post_message(self.db.main_thread_id, "agent", "proactive", result,
-                                        {"task_id": task_id, "task_title": t["title"]})
+                                        {"task_id": task_id, "task_title": t["title"]}, untrusted=True)
                 self.db.log("proactive", f"Told you about “{t['title']}”", None, task_id=task_id)
             self.agent.bus.publish("tasks")
             return self.db.get("task_runs", run_id)

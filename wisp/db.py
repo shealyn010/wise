@@ -104,6 +104,11 @@ CREATE TABLE IF NOT EXISTS goal_runs (
     started REAL NOT NULL, finished REAL, status TEXT NOT NULL DEFAULT 'running', summary TEXT NOT NULL DEFAULT '',
     steps INTEGER NOT NULL DEFAULT 0, tokens INTEGER NOT NULL DEFAULT 0, untrusted INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS thread_summaries (
+    thread_id INTEGER PRIMARY KEY, upto_id INTEGER NOT NULL, trusted_summary TEXT NOT NULL DEFAULT '',
+    untrusted_summary TEXT NOT NULL DEFAULT '', tainted INTEGER NOT NULL DEFAULT 0,
+    untrusted INTEGER NOT NULL DEFAULT 0, updated REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS spaces (
     id INTEGER PRIMARY KEY, name TEXT NOT NULL, instructions TEXT NOT NULL DEFAULT '', created REAL NOT NULL
 );
@@ -163,7 +168,9 @@ class DB:
                         "ALTER TABLE task_runs ADD COLUMN untrusted INTEGER NOT NULL DEFAULT -1",
                         "ALTER TABLE task_runs ADD COLUMN tainted INTEGER NOT NULL DEFAULT -1",
                         "ALTER TABLE approvals ADD COLUMN goal_id INTEGER",
-                        "ALTER TABLE grants ADD COLUMN goal_id INTEGER"):
+                        "ALTER TABLE grants ADD COLUMN goal_id INTEGER",
+                        # P2: was this message written after outside content was read? -1 = unknown (older rows)
+                        "ALTER TABLE messages ADD COLUMN untrusted INTEGER NOT NULL DEFAULT -1"):
                 try:  # upgrade databases created by older versions
                     self._conn.execute(ddl)
                 except sqlite3.OperationalError:

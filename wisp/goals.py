@@ -208,7 +208,7 @@ class GoalRunner:
 
     def _ask_user(self, goal: dict, question: str, untrusted: bool) -> None:
         tid = self.goal_thread(goal, untrusted)
-        self.agent.post_message(tid, "agent", "text", f"❓ {question}", {"goal_id": goal["id"]})
+        self.agent.post_message(tid, "agent", "text", f"❓ {question}", {"goal_id": goal["id"]}, untrusted=untrusted)
         self.agent.post_message(self.db.main_thread_id, "agent", "notice",
                                 f"Your goal “{goal['title']}” has a question for you. Answer it in its chat.",
                                 {"goal_id": goal["id"], "thread_id": tid})
