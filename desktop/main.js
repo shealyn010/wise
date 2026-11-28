@@ -1,11 +1,11 @@
-const { app, BrowserWindow, Menu, ipcMain, screen, shell, dialog } = require('electron');
+const { app, BrowserWindow, Menu, Tray, nativeImage, ipcMain, screen, shell, dialog } = require('electron');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 const net = require('node:net');
-const { backendEnv } = require('./security.cjs');
-const { origin, setOrigin, local, external, snap, frameAllowed, grow } = require('./security.cjs');
+const { origin, setOrigin, local, external, snap, frameAllowed, grow, backendEnv } = require('./security.cjs');
+const { iconBitmap, menuTemplate, LABELS } = require('./tray.cjs');
 const root = path.resolve(__dirname, '..');
-let backend, pet, full, expanded = false, paused = false, stopping = false;
+let backend, pet, full, tray, expanded = false, stopping = false;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const prefs = { contextIsolation: true, nodeIntegration: false, sandbox: true };
 function guard(win) {
@@ -34,6 +34,37 @@ function resize(mode) {
   pet.setBounds({ x: p.x, y: p.y, width: w, height: h });
 }
 function trusted(e) { return pet && e.sender === pet.webContents && e.senderFrame === pet.webContents.mainFrame && local(e.senderFrame.url); }
+async function profile() {
+  return fetch(`${origin()}/api/state`).then(r => r.json()).then(s => s.profile).catch(() => ({}));
+}
+// Keep the pet above everything, including other always-on-top windows.
+function pinOnTop() { if (pet && !pet.isDestroyed()) { pet.setAlwaysOnTop(true, 'screen-saver'); pet.moveTop(); } }
+function showPet() { pet.showInactive(); pinOnTop(); }
+function loginItem(on) {
+  // Dev build: start this Electron with the desktop folder as the app (a packaged build needs no args).
+  const opts = app.isPackaged ? {} : { path: process.execPath, args: [app.getAppPath()] };
+  if (on === undefined) return app.getLoginItemSettings(opts).openAtLogin;
+  app.setLoginItemSettings({ ...opts, openAtLogin: on });
+}
+async function buildMenu() {
+  const p = await profile();
+  const template = menuTemplate({ language: p.language === 'zh' ? 'zh' : 'en', paused: p.proactivity === 'off',
+                                  petVisible: pet.isVisible(), openAtLogin: loginItem() });
+  const run = {
+    open: () => openFull(), goals: () => openFull('#/goals'),
+    'toggle-pet': () => (pet.isVisible() ? pet.hide() : showPet()),
+    pause: () => fetch(`${origin()}/api/profile`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Wisp': '1' },
+      body: JSON.stringify({ proactivity: p.proactivity === 'off' ? 'normal' : 'off' }) }).catch(() => {}),
+    login: () => loginItem(!loginItem()),
+    quit: () => app.quit(),
+  };
+  return Menu.buildFromTemplate(template.map(({ act, ...item }) => (act ? { ...item, click: run[act] } : item)));
+}
+async function refreshTray() {
+  const p = await profile();
+  tray.setImage(nativeImage.createFromBitmap(iconBitmap(p.color), { width: 32, height: 32 }).resize({ width: 16, height: 16 }));
+  tray.setToolTip((LABELS[p.language] || LABELS.en).tip);
+}
 function freePort() {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();
@@ -70,13 +101,26 @@ async function stopBackend() {
   await Promise.race([exited, sleep(3000)]);
   if (child.exitCode === null) child.kill('SIGKILL');
 }
-if (!app.requestSingleInstanceLock()) app.quit();
-else app.whenReady().then(async () => {
+const primary = app.requestSingleInstanceLock();
+if (!primary) app.quit();
+// Starting Wisp again just brings the resident pet back.
+app.on('second-instance', () => { if (pet && !pet.isDestroyed()) showPet(); });
+if (primary) app.whenReady().then(async () => {
   await ready();
   pet = new BrowserWindow({ width: 160, height: 160, transparent: true, frame: false, alwaysOnTop: true,
-    resizable: false, hasShadow: false, webPreferences: { ...prefs, preload: path.join(__dirname, 'preload.js') } });
+    skipTaskbar: true, resizable: false, hasShadow: false, focusable: true, show: false,
+    webPreferences: { ...prefs, preload: path.join(__dirname, 'preload.js') } });
   guard(pet);
   pet.loadURL(`${origin()}/pet.html`);
+  pet.once('ready-to-show', showPet);
+  pet.on('show', pinOnTop);
+  pet.on('blur', pinOnTop);  // another topmost window took focus: stay above it
+  // The pet lives in the system tray, not on the taskbar.
+  tray = new Tray(nativeImage.createFromBitmap(iconBitmap(), { width: 32, height: 32 }).resize({ width: 16, height: 16 }));
+  tray.setToolTip('Wisp');
+  tray.on('click', () => (pet.isVisible() ? pet.hide() : showPet()));
+  tray.on('right-click', async () => tray.popUpContextMenu(await buildMenu()));
+  refreshTray();
   ipcMain.on('pet-drag', (e, delta) => {
     if (!trusted(e) || !delta || !Number.isFinite(delta.x) || !Number.isFinite(delta.y)) return;
     const [x, y] = pet.getPosition(); pet.setPosition(x + Math.round(Math.max(-200, Math.min(200, delta.x))), y + Math.round(Math.max(-200, Math.min(200, delta.y))));
@@ -88,17 +132,10 @@ else app.whenReady().then(async () => {
     if (action === 'bubble') { if (!expanded) resize('bubble'); return; }
     if (action === 'unbubble') { if (!expanded) resize('small'); return; }
     if (action !== 'menu') return;
-    const state = await fetch(`${origin()}/api/state`).then(r => r.json()).catch(() => null);
-    paused = state?.profile?.proactivity === 'off';
-    Menu.buildFromTemplate([
-      { label: 'Open Wisp', click: () => openFull() }, { label: 'Goals', click: () => openFull('#/goals') },
-      { label: 'Pause proactive', type: 'checkbox', checked: paused, click: async () => {
-        await fetch(`${origin()}/api/profile`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Wisp': '1' }, body: JSON.stringify({ proactivity: paused ? 'normal' : 'off' }) }).catch(() => {});
-      } }, { type: 'separator' }, { label: 'Quit', click: () => app.quit() }
-    ]).popup({ window: pet });
+    (await buildMenu()).popup({ window: pet });
   });
 }).catch(e => { dialog.showErrorBox('Wisp could not start', e.message); app.quit(); });
-app.on('window-all-closed', () => app.quit());
+app.on('window-all-closed', () => { /* resident in the tray; quit from the tray or pet menu */ });
 app.on('before-quit', e => {
   if (stopping) return;
   e.preventDefault(); stopping = true;
