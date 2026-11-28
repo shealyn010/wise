@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Tray, nativeImage, ipcMain, screen, shell, dialog } = require('electron');
+const { app, BrowserWindow, Menu, Tray, Notification, nativeImage, ipcMain, screen, shell, dialog } = require('electron');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 const net = require('node:net');
@@ -144,6 +144,13 @@ if (primary) app.whenReady().then(async () => {
   // Drag from the real cursor position: window = start window + (cursor - start cursor). Summing per-event
   // deltas drifted toward the bottom-right on scaled displays (rounding on every move).
   let dragFrom = null;
+  // New-mail notice while the pet is hidden: a Windows notification (plain text only); clicking shows the pet.
+  ipcMain.on('pet-notify', (e, text) => {
+    if (!trusted(e) || typeof text !== 'string' || pet.isVisible() || !Notification.isSupported()) return;
+    const n = new Notification({ title: 'Wisp', body: text.slice(0, 200), silent: false });
+    n.on('click', showPet);
+    n.show();
+  });
   ipcMain.on('pet-menu', async (e, action) => {
     if (!trusted(e)) return;
     if (action === 'drag-start') { dragFrom = { cursor: screen.getCursorScreenPoint(), win: pet.getPosition() }; return; }

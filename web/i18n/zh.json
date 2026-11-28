@@ -296,7 +296,34 @@
     "Talk to Wisp · /pro for the stronger model": "和 Wisp 说话 · 开头加 /pro 用更强的模型",
     "Soul & memory": "灵魂与记忆",
     "Soul · identity.md": "灵魂 · identity.md",
-    "Memory · user.md": "记忆 · user.md"
+    "Memory · user.md": "记忆 · user.md",
+    "Mailbox": "邮箱",
+    "Provider": "邮箱服务商",
+    "QQ Mail": "QQ 邮箱",
+    "163 Mail": "163 邮箱",
+    "Other (IMAP)": "其他（IMAP）",
+    "Email address": "邮箱地址",
+    "App password": "授权码 / 应用密码",
+    "Leave blank to keep the saved one": "留空则保留已保存的",
+    "IMAP host": "IMAP 服务器",
+    "IMAP port": "IMAP 端口",
+    "Check every (seconds)": "检查间隔（秒）",
+    "Notify on new mail": "新邮件提醒",
+    "Smart filtering (AI decides what's worth a ping)": "智能过滤（由 AI 判断是否值得提醒）",
+    "Save mailbox": "保存邮箱",
+    "Test login": "测试登录",
+    "Unbind": "解除绑定",
+    "Don't notify me about": "以下邮件不提醒",
+    "Sender contains": "发件人包含",
+    "Sender domain": "发件人域名",
+    "Subject contains": "主题包含",
+    "Subject or body contains": "主题或正文包含",
+    "Add rule": "添加规则",
+    "Remove": "删除",
+    "Not bound": "未绑定",
+    "Login works.": "登录成功。",
+    "Testing…": "正在测试…",
+    "Bind your real inbox (read-only: nothing is marked read or deleted). New mail is stored locally and can notify you on the desktop. Use an app password (QQ/163: 授权码; Gmail: app password). Outlook personal accounts aren't supported yet.": "绑定你的真实邮箱（只读：不会标记已读，也不会删除）。新邮件保存在本机，并可以在桌面提醒你。请使用授权码（QQ/163）或应用专用密码（Gmail）。暂不支持 Outlook 个人账号。"
   },
   "patterns": [
     [
@@ -478,6 +505,14 @@
     [
       " mentioning ",
       " 提到 "
+    ],
+    [
+      "Bound( · checking for new mail)?",
+      "已绑定$1"
+    ],
+    [
+      " · checking for new mail",
+      " · 正在检查新邮件"
     ]
   ]
 }

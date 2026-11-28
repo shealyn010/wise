@@ -10,7 +10,7 @@ async function api(path, method = 'GET', body) {
   if (!r.ok) throw new Error(t('Connection unavailable'));
   return r.json();
 }
-let bubbleTimer;
+let bubbleTimer, lastMail = null;
 function chatOpen() { return !$('#chat').hidden; }
 function showBubble(text) {
   if (chatOpen() || !text) return;  // with chat open the message is already in the conversation
@@ -81,7 +81,10 @@ function toggle() {
   // History was loaded while the chat was hidden (scrolling had no effect then): jump to the latest message.
   if (chatOpen()) requestAnimationFrame(() => requestAnimationFrame(() => { $('#messages').scrollTop = $('#messages').scrollHeight; }));
 }
-$('#toast').onclick = () => { hideBubble(); if (!chatOpen()) toggle(); };
+$('#toast').onclick = () => {
+  hideBubble(); if (!chatOpen()) toggle();
+  if (lastMail) { $('#text').value = `帮我看看这封邮件（#${lastMail}）`; lastMail = null; $('#text').focus(); }  // prefilled, not sent
+};
 $('#close').onclick = toggle;
 $('#compose').onsubmit = async e => { e.preventDefault(); const text = $('#text').value.trim(); if (!text) return; try { await api(`/api/threads/${state.main}/messages`, 'POST', { text }); $('#text').value = ''; } catch (e) { error(e); } };
 let drag;
@@ -108,6 +111,12 @@ async function boot() {
   events.onopen = () => snapshot().catch(error);
   events.onmessage = async e => {
     const event = JSON.parse(e.data); state = reduce(state, event);
+    if (event.type === 'mail_notify') {
+      // From an email: plain text only (showBubble uses textContent), clearly marked as mail.
+      showBubble(`📬 ${event.sender.replace(/\s*<.*>$/, '')}: ${event.summary || event.subject}`);
+      lastMail = event.mail_id;
+      if (document.hidden) window.wispWindow?.notify(`📬 ${event.sender.replace(/\s*<.*>$/, '')}: ${event.summary || event.subject}`);
+    }
     if (event.type === 'message') { message(event.message); if (event.message.role === 'agent' && state.bubble) showBubble(state.bubble); }
     if (event.type === 'profile') await snapshot(); render();
   };

@@ -292,3 +292,5 @@ table.perm select { width: auto; }
 .msg .md pre { white-space: pre; }
 .feed-card .feed-link { font-size: 13px; color: var(--agent); text-decoration: none; align-self: flex-start; }
 .feed-card .feed-link:hover { text-decoration: underline; }
+
+.mute-list{list-style:none;padding:0;margin:8px 0;display:grid;gap:4px}.mute-list li{display:flex;justify-content:space-between;gap:8px;padding:6px 10px;background:var(--paper);border-radius:var(--r-s)}

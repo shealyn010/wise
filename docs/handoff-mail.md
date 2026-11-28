@@ -95,10 +95,10 @@ tests pass and the README has a "邮箱" section.
 | `wisp/mailsync.py` (parse, ImapSource, MailSync), mail columns, demo hidden once real mail exists, silent first sync | done: `ab0e350`, `tests/test_mailsync.py` |
 | `wisp/mailnotify.py` (mute rules, triage without tools, `mail_notify` bus event) | done: `2bd87f6`, `tests/test_mailnotify.py` |
 | App wiring, API, agent mute tools | done |
-| API tests | next |
+| API tests | done |
 
-| Settings UI 邮箱 + 不提醒规则 (zh strings); pet bubble on `mail_notify`; Electron `Notification` when the pet is hidden | next |
-| README "邮箱" section | next |
+| Settings UI, pet bubble, Windows notification | done |
+| README | done |
 
 Hints for the next step: mirror `wisp/channels/service.py` (Channels: settings/start/stop/routes) as a
 `wisp/mailservice.py`, and wire it in `create_app` next to `channels`. The notifier `settings()` reads `notify`,

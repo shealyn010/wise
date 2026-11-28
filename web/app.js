@@ -520,6 +520,8 @@ async function viewSettings() {
     <section class="section"><h2>Try it out</h2><p>Simulate the world changing so you can watch background tasks react.</p>
       <div class="row"><button class="ghost" id="sim-mail">Deliver a new email</button><button class="ghost" id="theme">Switch light or dark</button><button class="ghost" id="lang" data-no-i18n>中文 / English</button></div></section>
   </div>`;
+  const { mailSettings } = await import('./mail-settings.js');
+  await mailSettings($("#view .page"));
   const { channelSettings } = await import('./channel-settings.js');
   await channelSettings($("#view .page"));
   let color = p.color, pro = p.proactivity;
