@@ -103,3 +103,55 @@ tests pass and the README has a "邮箱" section.
 Hints for the next step: mirror `wisp/channels/service.py` (Channels: settings/start/stop/routes) as a
 `wisp/mailservice.py`, and wire it in `create_app` next to `channels`. The notifier `settings()` reads `notify`,
 `triage` and `mutes` from the store and `language` from `db.profile()`.
+
+## Next: push on arrival (IMAP IDLE) + multiple mailboxes (requested 2026-11-28)
+
+Hand-off to Codex (gpt-6.1-sol). Branch `step3`; `uv run pytest -q` (397 tests at start) must stay green; one commit
+per part; don't weaken any security rule in README.
+
+### Part A: IMAP IDLE (react within seconds)
+
+- `ImapSource.idle_wait(timeout=25*60) -> bool`:
+  - Keep one connection open (login, ID, `SELECT INBOX readonly`).
+  - If `IDLE` is in `CAPABILITY`, send `<tag> IDLE`, wait for `+`, then read untagged lines with a socket timeout
+    until `* <n> EXISTS` (new mail) or the timeout.
+  - Then send `DONE` and read the tagged OK.
+  - Return True when new mail was signalled.
+  - Python is 3.13, so do this by hand with imaplib internals (`_new_tag`, `send`, `readline`, `sock.settimeout`),
+    in a thread via `asyncio.to_thread`.
+- `MailSync.run()`:
+  - If the source supports IDLE, loop `idle_wait` → `sync_once`.
+  - Re-issue IDLE before 29 min; reconnect with back-off on errors.
+  - Also run a safety `sync_once` every 10 min.
+  - Without IDLE, keep today's polling.
+- Settings: show "实时推送（IDLE）" vs "每 N 秒检查" in the account status (`public()` gets `mode: idle|poll`).
+- Tests: a fake source with `idle_wait` that returns True once → `sync_once` runs and the notifier fires; a source
+  without IDLE falls back to polling; IDLE errors back off. Parse `* 12 EXISTS` and other lines with a small pure
+  helper and unit-test it.
+
+### Part B: multiple mailboxes
+
+- Store: `accounts: [{id, preset, email, host, port, password, poll_seconds, notify, triage, label}]`, plus sync state
+  per account (`sync[id]`). Migrate the single `account` into `accounts[0]` on load.
+- `MailService` runs one `MailSync` per account. `mail.account` already holds the address. Mute rules stay global.
+  An account-level "notify" toggle lets one mailbox stay silent.
+- API, all under the X-Wisp guard:
+  - `GET /api/mail/accounts` (no passwords);
+  - `POST /api/mail/accounts`;
+  - `PUT` and `DELETE` on `/api/mail/accounts/{id}`;
+  - `POST /api/mail/accounts/{id}/test`.
+  - Keep `/api/mail/account` working for the first account, for compatibility, or remove it and its UI together.
+- Notification bubble: "📬 [label or address] sender: summary".
+- `mail_list` / `mail_read` cover all accounts. `mail_list` gets an optional `account` filter.
+- Settings UI (`web/mail-settings.js`): a list of bound mailboxes (address, mode, running, notify toggle, test,
+  unbind) plus an "添加邮箱" form. Add zh strings.
+- Tests:
+  - two fake accounts sync independently, without uid collisions between accounts;
+  - migration from the single account;
+  - passwords are never returned;
+  - per-account notify off stays silent;
+  - deleting an account stops its sync.
+
+Credentials come from the user only: never fill in or invent an app password. Don't install packages (stdlib
+imaplib only). Report at the end: commits, test counts, and anything you couldn't verify. A real-mailbox test needs
+the user's own login.
