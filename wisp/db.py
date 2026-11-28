@@ -123,6 +123,12 @@ CREATE TABLE IF NOT EXISTS brain_usage (
     completion_tokens INTEGER NOT NULL DEFAULT 0, escalated INTEGER NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS ix_brain_usage_run ON brain_usage(run_id);
+-- The agent's avatar. Rows are candidates; profile.avatar_id says which one is live (NULL = the emoji).
+CREATE TABLE IF NOT EXISTS avatars (
+    id INTEGER PRIMARY KEY, kind TEXT NOT NULL, mime TEXT NOT NULL, content TEXT NOT NULL,
+    prompt TEXT NOT NULL DEFAULT '', parent_id INTEGER, untrusted INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'agent', created REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS spaces (
     id INTEGER PRIMARY KEY, name TEXT NOT NULL, instructions TEXT NOT NULL DEFAULT '', created REAL NOT NULL
 );
@@ -193,7 +199,8 @@ class DB:
                         "ALTER TABLE mail ADD COLUMN account TEXT NOT NULL DEFAULT ''",
                         "ALTER TABLE mail ADD COLUMN uid INTEGER",
                         "ALTER TABLE mail ADD COLUMN message_id TEXT NOT NULL DEFAULT ''",
-                        "CREATE INDEX IF NOT EXISTS ix_mail_account_uid ON mail(account, uid)"):
+                        "CREATE INDEX IF NOT EXISTS ix_mail_account_uid ON mail(account, uid)",
+                        "ALTER TABLE profile ADD COLUMN avatar_id INTEGER"):
                 try:  # upgrade databases created by older versions
                     self._conn.execute(ddl)
                 except sqlite3.OperationalError:

@@ -72,6 +72,10 @@ function message(m) {
 async function snapshot() {
   const data = await api('/api/state'); state = reduce(state, { ...data, type: 'snapshot' });
   $('#name').textContent = data.profile.name;
+  // A chosen avatar replaces the built-in creature; the float/think animations and the "!" sign still apply.
+  const face = $('.face-img'), id = Number(data.profile.avatar_id) || 0;
+  if (id) face.setAttribute('href', `/api/avatars/${id}/image`); else face.removeAttribute('href');
+  $('#spirit').toggleAttribute('data-avatar', !!id);
   if (/^#[\da-f]{3,8}$/i.test(data.profile.color)) document.documentElement.style.setProperty('--agent', data.profile.color);
   await setLang(data.profile.language); render();
 }

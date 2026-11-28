@@ -1,6 +1,18 @@
 {
   "strings": {
     "Mailboxes": "邮箱列表",
+    "Emoji": "表情符号",
+    "Use this avatar": "用这个头像",
+    "In use": "使用中",
+    "Use": "使用",
+    "Using the emoji": "正在使用表情符号",
+    "Change avatar…": "换头像…",
+    "Upload picture": "上传图片",
+    "Use the emoji instead": "改回表情符号",
+    "Pictures must be 512 KB or smaller": "图片不能超过 512 KB",
+    "that avatar is in use; switch to another one first": "这个头像正在使用，请先换成别的",
+    "upload a PNG, JPEG, WebP or GIF image": "请上传 PNG、JPEG、WebP 或 GIF 图片",
+    "invalid image": "图片无效",
     "The app password should be letters, digits and symbols only (spaces are removed automatically).": "授权码只能包含字母、数字和符号（空格会自动去掉）。",
     "mailbox already bound": "这个邮箱已经绑定过了",
     "invalid email address": "邮箱地址格式不对",
@@ -356,6 +368,8 @@
     "Bind your real inbox (read-only: nothing is marked read or deleted). New mail is stored locally and can notify you on the desktop. Use an app password (QQ/163: 授权码; Gmail: app password). Outlook personal accounts aren't supported yet.": "绑定你的真实邮箱（只读：不会标记已读，也不会删除）。新邮件保存在本机，并可以在桌面提醒你。请使用授权码（QQ/163）或应用专用密码（Gmail）。暂不支持 Outlook 个人账号。"
   },
   "patterns": [
+    ["Avatar candidate #(\\d+)", "候选头像 #$1"],
+    ["Delete avatar #(\\d+)", "删除头像 #$1"],
     ["Check every (\\d+) seconds", "每 $1 秒检查"],
     [
       "(\\d+) actions? waiting for your approval",

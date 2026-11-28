@@ -193,6 +193,8 @@ class Sentinel:
                                            "private data or outside content", self._options(action))
                 return Decision("allow", "allowed by policy") if mode == "allow" else Decision(
                     "ask", "needs your approval", self._options(action))
+            if action.method == "avatar_set":
+                return Decision("ask", "this changes how your agent looks everywhere", self._options(action))
             if action.target == "identity.md":
                 return Decision("ask", "this changes your agent's core identity and instructions",
                                 self._options(action))

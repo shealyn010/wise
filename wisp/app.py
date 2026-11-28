@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import json
 import logging
 import mimetypes
@@ -11,11 +13,11 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Body, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import connectors, feed, ideas
+from . import avatar, connectors, feed, ideas
 from .agent import Agent, workspace_listing
 from .brain import Brain, DemoBrain, OpenAIBrain, RoutedBrain
 from .clock import Clock
@@ -235,6 +237,55 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         db.update("profile", 1, **allowed)
         bus.publish("profile")
         return db.profile()
+
+    # ---------------------------------------------------------------- avatar (candidates → active)
+    @app.get("/api/avatars")
+    def list_avatars():
+        active = db.profile().get("avatar_id")
+        return [avatar.public(r, active) for r in db.all("SELECT * FROM avatars ORDER BY id DESC LIMIT 40")]
+
+    @app.get("/api/avatars/{aid}/image")
+    def avatar_image(aid: int):
+        row = need(db.get("avatars", aid), "avatar")
+        # Shown only via <img>/<image>; the headers also stop it acting as a page if opened directly.
+        return Response(avatar.body(row), media_type=row["mime"], headers={
+            "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=31536000, immutable",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox"})
+
+    @app.post("/api/avatars/upload")
+    def upload_avatar(data: dict = Body(...)):
+        try:
+            raw = base64.b64decode(str(data.get("data", "")), validate=True)
+            mime = avatar.sniff_image(raw)
+        except (ValueError, binascii.Error) as e:
+            raise HTTPException(400, str(e) if isinstance(e, ValueError) and "image" in str(e) else "invalid image")
+        aid = avatar.create(db, "image", mime, base64.b64encode(raw).decode(), _str(data, "prompt", max_len=300) or "",
+                            source="user")
+        bus.publish("avatars")
+        return avatar.public(db.get("avatars", aid), db.profile().get("avatar_id"))
+
+    @app.post("/api/avatars/{aid}/activate")
+    def activate_avatar(aid: int):
+        need(db.get("avatars", aid), "avatar")
+        avatar.activate(db, aid)  # the user's own click: no approval needed
+        db.log("avatar", f"You switched to avatar #{aid}")
+        bus.publish("profile")
+        return db.profile()
+
+    @app.post("/api/avatars/reset")
+    def reset_avatar():
+        avatar.activate(db, None)
+        bus.publish("profile")
+        return db.profile()
+
+    @app.delete("/api/avatars/{aid}")
+    def delete_avatar(aid: int):
+        need(db.get("avatars", aid), "avatar")
+        if db.profile().get("avatar_id") == aid:
+            raise HTTPException(409, "that avatar is in use; switch to another one first")
+        db.execute("DELETE FROM avatars WHERE id=?", (aid,))
+        bus.publish("avatars")
+        return {"ok": True}
 
     # ---------------------------------------------------------------- threads & chat
     @app.get("/api/threads")

@@ -51,10 +51,49 @@ function every(min) {
 function applyProfile(p) {
   S.profile = p;
   document.documentElement.style.setProperty("--agent", p.color || "#5b4bff");
-  $("#orb-face").textContent = p.avatar;
+  const face = $("#orb-face");
+  face.replaceChildren();
+  if (p.avatar_id) {
+    const img = document.createElement("img"); img.src = `/api/avatars/${Number(p.avatar_id)}/image`; img.alt = "";
+    face.append(img);
+  } else face.textContent = p.avatar;
   $("#me-name").textContent = p.name;
   document.title = p.name;
   setLang(p.language);
+}
+// Settings: the live avatar and its candidates. Drawing a new one is a chat message, like the rest of the agent.
+async function avatarGallery(box) {
+  const list = await api("GET", "/api/avatars");
+  const live = list.find((a) => a.active);
+  box.innerHTML = `<div class="row wrap">${live ? "" : `<span class="orb small"><span>${esc(S.profile.avatar)}</span></span><span class="faint">Using the emoji</span>`}
+      ${list.map((a) => `<figure class="${a.active ? "on" : ""}" data-avatar="${a.id}"><img src="${esc(a.url)}" alt=""><figcaption>
+        ${a.active ? `<span class="faint">In use</span>` : `<button type="button" data-av="use">Use</button><button type="button" class="link danger" data-av="del" aria-label="Delete avatar #${a.id}">✕</button>`}
+      </figcaption></figure>`).join("")}</div>
+    <div class="row"><button type="button" class="ghost" data-av="draw">Change avatar…</button>
+      <label class="ghost upload">Upload picture<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden data-av="upload"></label>
+      ${live ? `<button type="button" class="link" data-av="emoji">Use the emoji instead</button>` : ""}</div>`;
+  box.onclick = async (e) => {
+    const b = e.target.closest("[data-av]");
+    if (!b || b.dataset.av === "upload") return;
+    const id = b.closest("[data-avatar]")?.dataset.avatar;
+    try {
+      if (b.dataset.av === "draw") {
+        S.draft = S.profile.language === "zh" ? "把你的头像换成：" : "Change your avatar to ";
+        location.hash = "#/chat"; return;
+      }
+      if (b.dataset.av === "use") applyProfile(await POST(`/api/avatars/${Number(id)}/activate`));
+      if (b.dataset.av === "emoji") applyProfile(await POST("/api/avatars/reset"));
+      if (b.dataset.av === "del") await api("DELETE", `/api/avatars/${Number(id)}`);
+      await avatarGallery(box);
+    } catch (err) { toast(err.message); }
+  };
+  box.onchange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 512 * 1024) return toast("Pictures must be 512 KB or smaller");
+    const data = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1]); r.readAsDataURL(file); });
+    try { await POST("/api/avatars/upload", { data }); await avatarGallery(box); } catch (err) { toast(err.message); }
+  };
 }
 function setStatus(text, busy) {
   $("#me-status").textContent = text === "Idle" ? idleLine() : text;
@@ -159,6 +198,7 @@ async function viewChat() {
   let st;
   $("#search").addEventListener("input", (e) => { clearTimeout(st); st = setTimeout(() => runSearch(e.target.value), 250); });
   stream.addEventListener("click", onStreamClick);
+  if (S.draft) { input.value = S.draft; S.draft = ""; }  // e.g. Settings → "Change avatar" starts a chat message
   input.focus();
 }
 function emptyChat() {
@@ -202,6 +242,11 @@ function appendMessage(m, scroll = true) {
 function renderMessage(m) {
   if (m.kind === "approval") return ticketHTML(S.approvals[m.meta.approval_id] || { id: m.meta.approval_id, purpose: m.content, status: "pending", options: ["once"] }, m.meta.background);
   if (m.kind === "artifact") return `<button class="art-card" data-artifact="${m.meta.artifact_id}"><span class="glyph">◧</span><span><b>${esc(m.content)}</b><br><span class="faint">Open artifact</span></span></button>`;
+  if (m.kind === "avatar") {
+    const id = Number(m.meta.avatar_id), live = Number(S.profile.avatar_id) === id;
+    return `<div class="avatar-card"><img src="/api/avatars/${id}/image" alt=""><div><b>${esc(m.content)}</b><br><span class="faint">Avatar candidate #${id}</span><br>
+      <button data-avatar-use="${id}" ${live ? "disabled" : ""}>${live ? "In use" : "Use this avatar"}</button></div></div>`;
+  }
   if (m.kind === "options") return `<div class="options"><span>${esc(m.content)}</span><div class="row">${(m.meta.options || []).map((o) => `<button data-option="${esc(o)}">${esc(o)}</button>`).join("")}</div></div>`;
   if (m.kind === "proactive") return `<div class="msg proactive"><span class="via">From your background task “${esc(m.meta.task_title || "")}”</span><div class="md">${md(m.content)}</div></div>`;
   if (m.kind === "notice") return `<div class="msg notice">${esc(m.content)}</div>`;
@@ -228,6 +273,11 @@ async function onStreamClick(e) {
   if (t.dataset.suggest) return sendText(t.dataset.suggest);
   if (t.dataset.option) { t.closest(".options").querySelectorAll("button").forEach((b) => (b.disabled = true)); return sendText(t.dataset.option); }
   if (t.dataset.artifact) return openArtifact(Number(t.dataset.artifact));
+  if (t.dataset.avatarUse) {  // the user's own click activates it; the agent's avatar_set goes through Sentinel
+    applyProfile(await POST(`/api/avatars/${Number(t.dataset.avatarUse)}/activate`));
+    $$("[data-avatar-use]").forEach((b) => { const on = b === t; b.disabled = on; b.textContent = on ? "In use" : "Use this avatar"; });
+    return;
+  }
   if (t.dataset.del) { await api("DELETE", `/api/messages/${t.dataset.del}`); return; }
   if (t.dataset.decide) return decideFromTicket(t);
 }
@@ -495,7 +545,8 @@ async function viewSettings() {
     <section class="section"><h2>Your agent</h2><p>How ${esc(p.name)} looks, sounds and how often it speaks up on its own.</p>
       <form class="form-grid" id="profile-form">
         <label for="pf-name">Name</label><input id="pf-name" value="${esc(p.name)}">
-        <label for="pf-avatar">Avatar</label><input id="pf-avatar" value="${esc(p.avatar)}" maxlength="4" style="max-width:90px">
+        <label for="pf-avatar">Emoji</label><input id="pf-avatar" value="${esc(p.avatar)}" maxlength="4" style="max-width:90px">
+        <span>Avatar</span><div class="avatar-gallery" id="pf-avatars"></div>
         <span>Colour</span><div class="swatches" id="pf-colors">${COLORS.map((c) => `<button type="button" style="background:${c}" data-color="${c}" class="${c === p.color ? "on" : ""}" aria-label="Colour ${c}"></button>`).join("")}</div>
         <label for="pf-vibe">Style</label><textarea id="pf-vibe" rows="2">${esc(p.vibe)}</textarea>
         <span>Speaks up</span><div class="seg" id="pf-pro">${["off", "low", "normal", "high"].map((x) => `<button type="button" data-pro="${x}" class="${x === p.proactivity ? "on" : ""}">${{ off: "Never", low: "Only urgent", normal: "When useful", high: "Often" }[x]}</button>`).join("")}</div>
@@ -524,6 +575,7 @@ async function viewSettings() {
   await mailSettings($("#view .page"));
   const { channelSettings } = await import('./channel-settings.js');
   await channelSettings($("#view .page"));
+  await avatarGallery($("#pf-avatars"));
   let color = p.color, pro = p.proactivity;
   $("#pf-colors").onclick = (e) => { const b = e.target.closest("[data-color]"); if (!b) return; color = b.dataset.color; $$("#pf-colors button").forEach((x) => x.classList.toggle("on", x === b)); };
   $("#pf-pro").onclick = (e) => { const b = e.target.closest("[data-pro]"); if (!b) return; pro = b.dataset.pro; $$("#pf-pro button").forEach((x) => x.classList.toggle("on", x === b)); };

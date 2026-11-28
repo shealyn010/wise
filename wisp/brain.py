@@ -378,6 +378,29 @@ class DemoBrain(Brain):
                 return call("secret_list")
             return BrainReply("Your stored credentials (I only ever see surrogate tokens):\n" + results[-1][1])
 
+        use = re.search(r"(?:use|switch to|activate)\s+avatar\s*#(\d+)|(?:用|换成|启用)\s*#(\d+)\s*(?:号)?(?:当|做|作为)?头像", low)
+        if use:
+            aid = int(use.group(1) or use.group(2))
+            if not results:
+                return call("avatar_set", id=aid)
+            if denied:
+                return BrainReply("Okay — I'm keeping my current look.")
+            return BrainReply(f"Done — avatar #{aid} is my new look.")
+
+        look = re.search(r"(?:change|update|new)\s+(?:your\s+)?avatar(?:\s+to)?\s*(.*)|(?:换|改)(?:个|一下)?(?:你的)?头像(?:成|为)?\s*(.*)",
+                         text, re.I)
+        if look:
+            desc = (look.group(1) or look.group(2) or "").strip(" .!?。！？") or "a fresh look"
+            if not results:
+                from .avatar import demo_svg
+                return call("avatar_create", prompt=desc, svg=demo_svg(desc))
+            r = results[-1][1]
+            if r.startswith(("DENIED", "ERROR")):
+                return BrainReply("I couldn't draw that avatar: " + r.split(":", 1)[-1].strip())
+            aid = re.search(r"#(\d+)", r)
+            return BrainReply(f"Here's a candidate ({desc}). My current look stays until you click “Use this avatar”"
+                              f"{f' or tell me to use avatar #{aid.group(1)}' if aid else ''}.")
+
         space = re.search(r"\b(?:make|create|start|set up)\s+(?:me\s+)?a\s+space\s+(?:about|for|on)\s+(.+)", low)
         if space:
             topic = text[space.start(1):].strip(" .!?。！？")

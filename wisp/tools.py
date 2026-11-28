@@ -12,7 +12,8 @@ from urllib.parse import urlparse
 from . import connectors as C
 from .db import DB
 from .events import EventBus
-from .guard import filter_sensitive_email
+from . import avatar as AV
+from .guard import filter_sensitive_email, wrap_untrusted
 from .sentinel import SURROGATE_RE, Action, Sentinel
 
 MEMORY_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}\.md$")
@@ -268,6 +269,61 @@ async def h_memory_write(ctx, a):
     ctx.db.log("memory", f"Updated memory file {name}", ctx.run_id)
     ctx.bus.publish("memory", file=name)
     return f"Saved to memory ({name})."
+
+
+async def h_avatar_get(ctx, a):
+    p = ctx.db.profile()
+    if a.get("id") is not None:
+        row = ctx.db.get("avatars", int(a["id"]))
+        if row is None:
+            return f"No avatar #{a['id']}."
+        if row["kind"] != "svg":
+            return f"Avatar #{row['id']} is an uploaded picture; it can't be edited as SVG. Draw a new one instead."
+        text = f"Avatar #{row['id']} ({row['prompt']}):\n{row['content']}"
+        return wrap_untrusted(f"avatar:{row['id']}", text) if row["untrusted"] else text
+    rows = ctx.db.all("SELECT * FROM avatars ORDER BY id DESC LIMIT 8")
+    lines = [f"Name: {p['name']}. Emoji fallback: {p['avatar']}.",
+             f"Active avatar: #{p['avatar_id']}" if p.get("avatar_id") else "Active avatar: the emoji (no picture)."]
+    lines += [f"- #{r['id']} {'(active) ' if r['id'] == p.get('avatar_id') else ''}{r['kind']}, by {r['source']}: "
+              f"{r['prompt'] or '(no description)'}" for r in rows]
+    text = "\n".join(lines)
+    return wrap_untrusted("avatar:list", text) if any(r["untrusted"] for r in rows) else text
+
+
+async def _avatar_candidate(ctx, a, parent_id=None):
+    try:
+        svg = AV.sanitize_svg(a.get("svg", ""))
+    except ValueError as e:
+        return f"ERROR: {e}. Send a complete <svg> using basic shapes (path, circle, ellipse, rect, polygon, gradients)."
+    prompt = str(a.get("prompt", "")).strip()[:300]
+    aid = AV.create(ctx.db, "svg", "image/svg+xml", svg, prompt, parent_id, ctx.untrusted_seen)
+    if ctx.post:
+        ctx.post("avatar", prompt or "New avatar", {"avatar_id": aid})
+    ctx.db.log("avatar", f"Drew avatar candidate #{aid}", ctx.run_id)
+    ctx.bus.publish("avatars")
+    return (f"Avatar candidate #{aid} is shown to the user. It is NOT active yet: call avatar_set with id {aid} "
+            "only if the user asked to switch, or let them click “Use this avatar”.")
+
+
+async def h_avatar_create(ctx, a):
+    return await _avatar_candidate(ctx, a)
+
+
+async def h_avatar_edit(ctx, a):
+    base = ctx.db.get("avatars", int(a.get("id", 0)))
+    if base is None:
+        return f"ERROR: no avatar #{a.get('id')} to edit."
+    return await _avatar_candidate(ctx, a, base["id"])
+
+
+async def h_avatar_set(ctx, a):
+    try:
+        AV.activate(ctx.db, int(a["id"]))
+    except KeyError:
+        return f"ERROR: no avatar #{a['id']}."
+    ctx.db.log("avatar", f"Switched to avatar #{a['id']}", ctx.run_id)
+    ctx.bus.publish("profile")
+    return f"Avatar #{a['id']} is now active everywhere (chat, sidebar, desktop pet)."
 
 
 async def h_artifact_create(ctx, a):
@@ -671,6 +727,19 @@ def build_tools() -> dict[str, Tool]:
              h_artifact_update,
              _act("self", "artifact_update", "write", lambda a: f"artifact:{a.get('id')}",
                   lambda a: f"Replace the content of artifact #{a.get('id')}")),
+        Tool("avatar_get", "Your own avatar: the active one and recent candidates; with id, that avatar's SVG source.",
+             _obj({"id": I}), h_avatar_get),
+        Tool("avatar_create", "Draw a new avatar for yourself as a square SVG (basic shapes and gradients only; "
+             "no text, images or scripts). It becomes a candidate the user sees; it does not replace the current one.",
+             _obj({"prompt": S, "svg": S}, ["prompt", "svg"]), h_avatar_create,
+             _act("self", "avatar_create", "write", "avatars", lambda a: f"Draw an avatar candidate: {a.get('prompt')}")),
+        Tool("avatar_edit", "Make a changed version of an existing avatar (read it with avatar_get id first). "
+             "The result is a new candidate.",
+             _obj({"id": I, "prompt": S, "svg": S}, ["id", "prompt", "svg"]), h_avatar_edit,
+             _act("self", "avatar_edit", "write", "avatars", lambda a: f"Edit avatar #{a.get('id')}: {a.get('prompt')}")),
+        Tool("avatar_set", "Make a candidate your active avatar (only when the user asked to switch).",
+             _obj({"id": I}, ["id"]), h_avatar_set,
+             _act("self", "avatar_set", "write", "avatar", lambda a: f"Change your avatar to #{a.get('id')}")),
         Tool("goal_create", "Create a goal with an action plan (steps become sub-goals).",
              _obj({"title": S, "steps": {"type": "array", "items": S}, "category": S, "notes": S, "parent_id": I},
                   ["title"]), h_goal_create,
