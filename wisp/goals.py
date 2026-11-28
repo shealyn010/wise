@@ -1,0 +1,226 @@
+"""Goal Runner: advances autopilot goals across days, one clean-context background run per wake-up.
+
+Between runs only structured state is carried (steps, next action, blockers, the last few progress-log
+entries, budget), never a conversation. Taint travels with that state:
+
+* Goal state is the user's private data, so every goal run starts tainted (egress needs approval).
+* A log entry or state field written after the run read outside content (mail, web) is stored as
+  untrusted. When fed back it sits inside <untrusted> tags, and the next run starts untrusted too, so a
+  paraphrase can't launder injected text into "trusted" memory. Only the user can clear the label.
+"""
+from __future__ import annotations
+
+import asyncio
+import uuid
+from datetime import datetime
+
+from .agent import Agent
+from .db import DB
+from .guard import wrap_untrusted
+from .tools import RunContext, goal_log
+
+LOG_WINDOW = 8  # progress-log entries fed back to each run
+BACKOFF_BASE = 3600  # no wake scheduled: wait 1h, 2h, 4h... while nothing moves
+BACKOFF_MAX = 86400
+
+RUNNER_HEADER = """## Goal Runner
+You are advancing one long-running goal in the background. You only see its saved state below, not any
+earlier conversation. Do one useful chunk of work now, then record it before you finish:
+- goal_log_progress: what you did and learned (this log is your only memory between runs);
+- goal_step_done when a step is finished;
+- goal_schedule_wake(when, reason) for when to look again (at least 15 minutes ahead),
+  or goal_complete / goal_mark_blocked / goal_need_user.
+If you finish without scheduling a wake-up you'll be woken again after a back-off."""
+
+
+def _fmt(ts: float | None) -> str:
+    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M") if ts else "—"
+
+
+class GoalRunner:
+    def __init__(self, db: DB, agent: Agent):
+        self.db, self.agent = db, agent
+        self.running: dict[int, asyncio.Task] = {}
+        agent.goal_reply_hook = self.handle_reply
+
+    # -- selection --------------------------------------------------------------------
+    def due(self, now: float) -> list[dict]:
+        rows = self.db.all("SELECT * FROM goals WHERE parent_id IS NULL AND autopilot=1 AND status='active' "
+                           "AND run_state='active' AND next_wake_at IS NOT NULL AND next_wake_at<=? "
+                           "ORDER BY next_wake_at", (now,))
+        return [g for g in rows if not self.is_running(g["id"])]
+
+    def is_running(self, goal_id: int) -> bool:
+        job = self.running.get(goal_id)
+        return job is not None and not job.done()
+
+    def cancel(self, goal_id: int) -> bool:
+        job = self.running.get(goal_id)
+        if job is None or job.done():
+            return False
+        job.cancel()
+        return True
+
+    # -- the structured state a run sees -------------------------------------------------
+    def state_prompt(self, goal: dict) -> tuple[str, bool]:
+        """(prompt block, whether it carries untrusted content)."""
+        gid = goal["id"]
+        steps = self.db.all("SELECT * FROM goals WHERE parent_id=? ORDER BY position, id", (gid,))
+        log = list(reversed(self.db.all("SELECT * FROM goal_log WHERE goal_id=? ORDER BY id DESC LIMIT ?",
+                                        (gid, LOG_WINDOW))))
+        state_untrusted = bool(goal["state_untrusted"])
+        untrusted = state_untrusted or any(e["untrusted"] for e in log)
+
+        def field(label: str, value: str) -> str:
+            if not value:
+                return f"{label}: —"
+            return f"{label}:\n{wrap_untrusted('goal-state', value)}" if state_untrusted else f"{label}: {value}"
+
+        lines = [RUNNER_HEADER, "", f"## Goal #{gid}: {goal['title']}", f"Category: {goal['category']}"]
+        if goal["notes"]:
+            lines.append(f"Notes from the user: {goal['notes']}")
+        lines.append("Steps:")
+        lines += [f"[{s['id']}] {'✓' if s['status'] == 'done' else '○'} {s['title']}" for s in steps] or ["(no steps)"]
+        lines += [field("Next action", goal["next_action"]), field("Blockers / open question", goal["blockers"])]
+        budget = f"This is wake-up {goal['wakes_used']} of {goal['budget_wakes']}."
+        if goal["budget_tokens"]:
+            budget += f" Tokens used so far: {goal['tokens_used']} of {goal['budget_tokens']}."
+        lines.append(f"Budget: {budget}")
+        lines.append("Recent progress log (oldest first):")
+        if not log:
+            lines.append("(empty: this is the first run)")
+        for e in log:
+            entry = f"- {_fmt(e['ts'])} {e['kind']}: {e['text']}"
+            lines.append(wrap_untrusted("goal-log", entry) if e["untrusted"] else entry)
+        return "\n".join(lines), untrusted
+
+    # -- one wake-up ------------------------------------------------------------------------
+    async def run_goal(self, goal_id: int, trigger: str = "schedule") -> dict | None:
+        if self.is_running(goal_id) and self.running[goal_id] is not asyncio.current_task():
+            raise RuntimeError("goal already running")
+        self.running[goal_id] = asyncio.current_task()
+        try:
+            goal = self.db.get("goals", goal_id)
+            if goal is None or goal["parent_id"] is not None or goal["status"] != "active":
+                return None
+            if self._over_budget(goal):
+                self._block(goal, self._over_budget(goal))
+                return None
+            now = self.db.clock.now()
+            # The wake is consumed: the run must schedule the next one (or the back-off will).
+            self.db.update("goals", goal_id, wakes_used=goal["wakes_used"] + 1, next_wake_at=None)
+            goal = self.db.get("goals", goal_id)
+            extra, untrusted = self.state_prompt(goal)
+            run_id = uuid.uuid4().hex[:12]
+            grun = self.db.insert("goal_runs", goal_id=goal_id, run_id=run_id, trigger=trigger, started=now,
+                                  untrusted=int(untrusted))
+            self.agent.bus.publish("goals")
+            ctx: RunContext | None = None
+            try:
+                # Goal state is private data: the run starts tainted, and untrusted if its state is.
+                final, ctx = await self.agent.background(f"Advance goal #{goal_id}.", goal_id=goal_id,
+                                                         extra_system=extra, tainted=True, untrusted=untrusted,
+                                                         run_id=run_id)
+                status = "done"
+            except asyncio.CancelledError:
+                self.db.update("goal_runs", grun, finished=self.db.clock.now(), status="stopped",
+                               summary="Stopped by you")
+                self._backoff(self.db.get("goals", goal_id), None)
+                self.agent.bus.publish("goals")
+                raise
+            except Exception as e:  # the goal survives a failed run; it just tries again later
+                final, status = f"Failed: {e}", "failed"
+                self.db.log("error", f"Goal run failed: {e}", run_id, goal_id=goal_id)
+            self._after_run(goal_id, ctx, final, status, grun)
+            return self.db.get("goal_runs", grun)
+        finally:
+            if self.running.get(goal_id) is asyncio.current_task():
+                self.running.pop(goal_id, None)
+
+    def _after_run(self, goal_id: int, ctx: RunContext | None, final: str, status: str, grun: int) -> None:
+        goal = self.db.get("goals", goal_id)
+        if goal is None:
+            return
+        untrusted = bool(ctx and ctx.untrusted_seen)
+        tokens = ctx.tokens if ctx else 0
+        self.db.update("goals", goal_id, tokens_used=goal["tokens_used"] + tokens)
+        if ctx and not ctx.progress and not ctx.final_state and final.strip() and status == "done":
+            # The model didn't log anything: keep its closing words so the next run knows what happened.
+            goal_log(self.db, goal_id, "summary", final.strip(), ctx.run_id, untrusted)
+        goal = self.db.get("goals", goal_id)
+        if goal["status"] == "active" and goal["run_state"] == "active":
+            if ctx and ctx.wake_scheduled:
+                if ctx.progress:
+                    self.db.update("goals", goal_id, idle_streak=0)
+            else:
+                self._backoff(goal, ctx)
+            goal = self.db.get("goals", goal_id)
+            if reason := self._over_budget(goal):
+                self._block(goal, reason)
+        for q in (ctx.questions if ctx else []):
+            self._ask_user(goal, q, untrusted)
+        if ctx and ctx.final_state == "blocked":
+            self._notify(goal, f"Your goal “{goal['title']}” is blocked. See the Goals page.")
+        if ctx and ctx.final_state == "done":
+            self._notify(goal, f"🎉 Your goal “{goal['title']}” is complete.")
+        self.db.update("goal_runs", grun, finished=self.db.clock.now(), status=status, summary=final[:2000],
+                       steps=ctx.steps if ctx else 0, tokens=tokens, untrusted=int(untrusted))
+        self.agent.bus.publish("goals")
+
+    def _backoff(self, goal: dict | None, ctx: RunContext | None) -> None:
+        if goal is None or goal["status"] != "active" or goal["run_state"] != "active":
+            return
+        streak = 0 if (ctx and ctx.progress) else goal["idle_streak"] + 1
+        delay = min(BACKOFF_BASE * 2 ** max(streak - 1, 0), BACKOFF_MAX)
+        self.db.update("goals", goal["id"], idle_streak=streak, next_wake_at=self.db.clock.now() + delay)
+        goal_log(self.db, goal["id"], "system", f"No wake-up was scheduled; trying again in {delay / 3600:g}h.",
+                 tainted=False)
+
+    @staticmethod
+    def _over_budget(goal: dict) -> str | None:
+        if goal["wakes_used"] >= goal["budget_wakes"]:
+            return f"Its wake-up budget ({goal['budget_wakes']}) is used up. Raise it on the Goals page to continue."
+        if goal["budget_tokens"] and goal["tokens_used"] >= goal["budget_tokens"]:
+            return f"Its token budget ({goal['budget_tokens']}) is used up. Raise it on the Goals page to continue."
+        return None
+
+    def _block(self, goal: dict, reason: str) -> None:
+        self.db.update("goals", goal["id"], run_state="blocked", blockers=reason, next_wake_at=None)
+        goal_log(self.db, goal["id"], "blocked", reason, tainted=False)
+        self._notify(goal, f"Your goal “{goal['title']}” paused: {reason}")
+        self.agent.bus.publish("goals")
+
+    def _notify(self, goal: dict, text: str) -> None:
+        """A short note in Main. Only the goal's title (already in every system prompt) and fixed text."""
+        self.agent.post_message(self.db.main_thread_id, "agent", "notice", text, {"goal_id": goal["id"]})
+
+    def goal_thread(self, goal: dict, untrusted: bool = False) -> int:
+        tid = goal["thread_id"]
+        if tid is None or self.db.get("threads", tid) is None:
+            tid = self.db.insert("threads", title=f"Goal: {goal['title']}"[:80], kind="side", tainted=1,
+                                 untrusted=int(untrusted), created=self.db.clock.now())
+            self.db.update("goals", goal["id"], thread_id=tid)
+            self.agent.bus.publish("threads")
+        else:
+            # The goal's state is private; a question written after outside content was read is outside content.
+            self.db.update("threads", tid, tainted=1, **({"untrusted": 1} if untrusted else {}))
+        return tid
+
+    def _ask_user(self, goal: dict, question: str, untrusted: bool) -> None:
+        tid = self.goal_thread(goal, untrusted)
+        self.agent.post_message(tid, "agent", "text", f"❓ {question}", {"goal_id": goal["id"]})
+        self.agent.post_message(self.db.main_thread_id, "agent", "notice",
+                                f"Your goal “{goal['title']}” has a question for you. Answer it in its chat.",
+                                {"goal_id": goal["id"], "thread_id": tid})
+
+    # -- the user's answer ----------------------------------------------------------------------
+    def handle_reply(self, thread_id: int, text: str) -> bool:
+        goal = self.db.one("SELECT * FROM goals WHERE thread_id=? AND parent_id IS NULL", (thread_id,))
+        if goal is None or goal["run_state"] != "waiting_user":
+            return False
+        goal_log(self.db, goal["id"], "user_reply", text)  # the user's own words: trusted
+        self.db.update("goals", goal["id"], run_state="active", blockers="", next_wake_at=self.db.clock.now())
+        self.agent.post_message(thread_id, "agent", "notice", "Thanks! I'll pick this goal back up on the next run.",
+                                {"goal_id": goal["id"]})
+        self.agent.bus.publish("goals")
+        return True

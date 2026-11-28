@@ -31,6 +31,8 @@ STATUS_LABELS = {
     "memory_write": "Updating memory", "memory_read": "Recalling memory", "file_write": "Writing a file",
 }
 HISTORY_LIMIT = 40
+GOAL_RUN_ONLY = {"goal_log_progress", "goal_step_done", "goal_schedule_wake", "goal_mark_blocked",
+                 "goal_need_user", "goal_complete"}
 
 DEFAULT_IDENTITY = """# Identity
 I am {name}, a personal agent. My purpose is to make my user's life better.
@@ -48,6 +50,7 @@ class Agent:
         self.parked: dict[asyncio.Task, tuple[int | None, int]] = {}  # task -> (thread_id, approval_id)
         self._active = 0
         self.status = "Idle"
+        self.goal_reply_hook = None  # set by GoalRunner: (thread_id, text) -> handled?
         (cfg.workspace / "files").mkdir(parents=True, exist_ok=True)
         mem = cfg.workspace / "memory"
         mem.mkdir(parents=True, exist_ok=True)
@@ -75,6 +78,9 @@ class Agent:
     # -- public API ----------------------------------------------------------------
     async def send(self, thread_id: int, text: str) -> dict:
         msg = self.post_message(thread_id, "user", "text", text)
+        # The user answering a question a background goal run asked: hand it to the Goal Runner.
+        if self.goal_reply_hook and self.goal_reply_hook(thread_id, text):
+            return msg
         if not self.is_running(thread_id):
             self.runs[thread_id] = asyncio.create_task(self._run_thread(thread_id, msg["id"] - 1))
             self.bus.publish("run", thread_id=thread_id, running=True)
@@ -228,8 +234,9 @@ class Agent:
             self.set_status("Idle" if self._active == 0 else "Working")
             self.bus.publish("run", thread_id=thread_id, running=False)
 
-    async def _think(self, messages: list[dict]) -> BrainReply:
-        tools = [t.schema() for t in self.tools.values()]
+    async def _think(self, messages: list[dict], goal_run: bool = False) -> BrainReply:
+        # Goal bookkeeping tools only make sense (and only pass Sentinel) inside a goal run.
+        tools = [t.schema() for n, t in self.tools.items() if goal_run or n not in GOAL_RUN_ONLY]
         return await self.brain.complete(messages, tools)
 
     async def execute_tool(self, ctx: RunContext, name: str, args: dict, approval_thread: int | None) -> str:
@@ -354,17 +361,29 @@ class Agent:
 
     # -- background --------------------------------------------------------------------
     async def run_background(self, instruction: str, task_id: int | None = None) -> str:
-        run_id = uuid.uuid4().hex[:12]
-        ctx = RunContext(self.db, self.bus, self.sentinel, self.cfg.workspace, run_id, None, task_id=task_id)
-        messages = [{"role": "system", "content": self.system_prompt(background=True)},
-                    {"role": "user", "content": instruction}]
+        final, _ctx = await self.background(instruction, task_id=task_id)
+        return final
+
+    async def background(self, instruction: str, task_id: int | None = None, goal_id: int | None = None,
+                         extra_system: str = "", tainted: bool = False, untrusted: bool = False,
+                         run_id: str | None = None) -> tuple[str, RunContext]:
+        """A clean-context background run. Nothing from earlier runs is carried except `extra_system`
+        (structured state the caller builds), and the taint flags that state carries."""
+        run_id = run_id or uuid.uuid4().hex[:12]
+        ctx = RunContext(self.db, self.bus, self.sentinel, self.cfg.workspace, run_id, None, task_id=task_id,
+                         goal_id=goal_id, tainted=tainted, untrusted_seen=untrusted)
+        system = self.system_prompt(background=True) + (("\n\n" + extra_system) if extra_system else "")
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": instruction}]
         self._active += 1
         self.set_status("Working in the background")
-        self.db.log("background", f"Background task: {instruction[:80]}", run_id, task_id=task_id)
+        self.db.log("background", f"Background {'goal run' if goal_id else 'task'}: {instruction[:80]}", run_id,
+                    task_id=task_id, goal_id=goal_id)
         final = ""
         try:
             for _ in range(self.cfg.max_steps):
-                reply = await self._think(messages)
+                ctx.steps += 1
+                reply = await self._think(messages, goal_run=goal_id is not None)
+                ctx.tokens += sum(reply.usage.values()) if reply.usage else 0
                 if not reply.tool_calls:
                     final = reply.content
                     break
@@ -372,10 +391,10 @@ class Agent:
                 for c in reply.tool_calls:
                     res = await self.execute_tool(ctx, c.name, c.arguments, approval_thread=None)
                     messages.append({"role": "tool", "tool_call_id": c.id, "name": c.name, "content": res})
-            return final
+            return final, ctx
         except asyncio.CancelledError:
             self.sentinel.expire_run(run_id)
-            self.db.log("run_stopped", "You stopped a background task", run_id, task_id=task_id)
+            self.db.log("run_stopped", "You stopped a background run", run_id, task_id=task_id, goal_id=goal_id)
             raise
         finally:
             self._active -= 1

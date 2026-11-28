@@ -94,6 +94,16 @@ CREATE TABLE IF NOT EXISTS feed (
     untrusted INTEGER NOT NULL DEFAULT 0, reaction INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'new',
     score REAL NOT NULL DEFAULT 0, created REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS goal_log (
+    id INTEGER PRIMARY KEY, goal_id INTEGER NOT NULL, ts REAL NOT NULL, run_id TEXT, kind TEXT NOT NULL,
+    text TEXT NOT NULL DEFAULT '', untrusted INTEGER NOT NULL DEFAULT 0, tainted INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_goal_log_goal ON goal_log(goal_id, id);
+CREATE TABLE IF NOT EXISTS goal_runs (
+    id INTEGER PRIMARY KEY, goal_id INTEGER NOT NULL, run_id TEXT, trigger TEXT NOT NULL DEFAULT 'schedule',
+    started REAL NOT NULL, finished REAL, status TEXT NOT NULL DEFAULT 'running', summary TEXT NOT NULL DEFAULT '',
+    steps INTEGER NOT NULL DEFAULT 0, tokens INTEGER NOT NULL DEFAULT 0, untrusted INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS spaces (
     id INTEGER PRIMARY KEY, name TEXT NOT NULL, instructions TEXT NOT NULL DEFAULT '', created REAL NOT NULL
 );
@@ -136,7 +146,24 @@ class DB:
                         "ALTER TABLE feed ADD COLUMN link TEXT NOT NULL DEFAULT ''",
                         "ALTER TABLE threads ADD COLUMN space_id INTEGER",
                         "ALTER TABLE profile ADD COLUMN feed_prompt TEXT NOT NULL DEFAULT "
-                        "'A short, skimmable feed about my goals, inbox and background tasks. No clickbait.'"):
+                        "'A short, skimmable feed about my goals, inbox and background tasks. No clickbait.'",
+                        # Goal Runner state (P1). autopilot is opt-in so existing goals never start running.
+                        "ALTER TABLE goals ADD COLUMN autopilot INTEGER NOT NULL DEFAULT 0",
+                        "ALTER TABLE goals ADD COLUMN run_state TEXT NOT NULL DEFAULT 'active'",
+                        "ALTER TABLE goals ADD COLUMN next_action TEXT NOT NULL DEFAULT ''",
+                        "ALTER TABLE goals ADD COLUMN blockers TEXT NOT NULL DEFAULT ''",
+                        "ALTER TABLE goals ADD COLUMN state_untrusted INTEGER NOT NULL DEFAULT 0",
+                        "ALTER TABLE goals ADD COLUMN next_wake_at REAL",
+                        "ALTER TABLE goals ADD COLUMN budget_wakes INTEGER NOT NULL DEFAULT 30",
+                        "ALTER TABLE goals ADD COLUMN wakes_used INTEGER NOT NULL DEFAULT 0",
+                        "ALTER TABLE goals ADD COLUMN budget_tokens INTEGER NOT NULL DEFAULT 0",
+                        "ALTER TABLE goals ADD COLUMN tokens_used INTEGER NOT NULL DEFAULT 0",
+                        "ALTER TABLE goals ADD COLUMN idle_streak INTEGER NOT NULL DEFAULT 0",
+                        "ALTER TABLE goals ADD COLUMN thread_id INTEGER",
+                        "ALTER TABLE task_runs ADD COLUMN untrusted INTEGER NOT NULL DEFAULT -1",
+                        "ALTER TABLE task_runs ADD COLUMN tainted INTEGER NOT NULL DEFAULT -1",
+                        "ALTER TABLE approvals ADD COLUMN goal_id INTEGER",
+                        "ALTER TABLE grants ADD COLUMN goal_id INTEGER"):
                 try:  # upgrade databases created by older versions
                     self._conn.execute(ddl)
                 except sqlite3.OperationalError:

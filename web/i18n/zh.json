@@ -117,7 +117,7 @@
     "Plan my week": "计划我的本周",
     "Plan the week ahead": "规划下周",
     "Playful, with a bit of wit": "活泼，带点幽默",
-    "Progress": "进度",
+    "Progress": "进展",
     "Read": "阅读",
     "Reading your email": "正在阅读你的邮件",
     "Ready when you are": "随时准备就绪",
@@ -173,7 +173,7 @@
     "Unpin": "取消置顶",
     "Upcoming": "即将开始",
     "Updated": "已更新",
-    "Waiting for you": "等待你",
+    "Waiting for you": "等你回复",
     "Warm and encouraging": "温暖且鼓舞人心",
     "Watch my inbox": "查看我的收件箱",
     "Watch my inbox for me": "替我监控收件箱",
@@ -229,7 +229,33 @@
     "read": "读取",
     "write": "写入",
     "network": "联网",
-    "purchase": "购买"
+    "purchase": "购买",
+    "Allow for this goal": "允许本目标",
+    "Autopilot": "自动推进",
+    "Autopilot on": "自动推进中",
+    "Autopilot off": "未开启自动推进",
+    "Working now": "正在推进",
+    "Blocked": "受阻",
+    "Done": "已完成",
+    "Budget": "预算",
+    "Work on it now": "现在就推进",
+    "Resume": "继续",
+    "Question for you": "需要你回答",
+    "Answer in chat": "去对话里回答",
+    "Mark reviewed": "标记已审阅",
+    "Mark all reviewed": "全部标记已审阅",
+    "⚠ outside content": "⚠ 外部内容",
+    "Step done": "完成步骤",
+    "Wake-up": "唤醒",
+    "Question": "提问",
+    "Your answer": "你的回答",
+    "Run summary": "运行总结",
+    "Note": "备注",
+    "Next:": "下一步：",
+    "Queued: the next scheduler tick picks it up": "已排队：下一个调度周期就会开始",
+    "Autopilot on: I'll work on this goal in the background": "已开启自动推进：我会在后台推进这个目标",
+    "Maximum wake-ups for this goal": "这个目标最多唤醒几次",
+    "Treat everything in this goal's log as written by you? Only do this if you've read it.": "把这个目标日志里的所有内容都当作你自己写的？请先读过再确认。"
   },
   "patterns": [
     [
@@ -387,6 +413,18 @@
     [
       "(Mail|Calendar|Shopping|Web browsing|Agent memory & tasks), (read|write|network|purchase) access",
       "$1，$2权限"
+    ],
+    [
+      "Progress log \\((\\d+)\\)",
+      "进度日志（$1）"
+    ],
+    [
+      "Wake-ups (\\d+)/(\\d+)",
+      "唤醒 $1/$2 次"
+    ],
+    [
+      "Next look (.+) · (.+)",
+      "下次查看：$1 · $2"
     ]
   ]
 }

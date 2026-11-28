@@ -34,6 +34,8 @@ class BrainReply:
     # The model's visible chain of thought, when the endpoint returns one separately (DeepSeek, llama.cpp).
     # Never shown to the user; replayed to endpoints that require it (OpenAIBrain.reasoning_replay).
     reasoning: str = ""
+    # Token accounting for this call: {"prompt_tokens": n, "completion_tokens": m} (estimated for DemoBrain).
+    usage: dict = field(default_factory=dict)
 
 
 class Brain:
@@ -78,7 +80,8 @@ class OpenAIBrain(Brain):
             r = await client.post(f"{self.base_url}/chat/completions", json=payload,
                                   headers={"Authorization": f"Bearer {self.api_key}"})
             r.raise_for_status()
-        msg = r.json()["choices"][0]["message"]
+        data = r.json()
+        msg = data["choices"][0]["message"]
         content = re.sub(r"<think>.*?</think>", "", msg.get("content") or "", flags=re.S).strip()
         calls = []
         for tc in msg.get("tool_calls") or []:
@@ -89,7 +92,9 @@ class OpenAIBrain(Brain):
                 args = {"_raw": fn.get("arguments")}
             calls.append(ToolCall(fn.get("name", ""), args if isinstance(args, dict) else {}, tc.get("id") or ""))
         reasoning = msg.get("reasoning_content") or msg.get("reasoning") or ""
-        return BrainReply(content, calls, reasoning=reasoning if isinstance(reasoning, str) else "")
+        u = data.get("usage") or {}
+        usage = {k: int(u[k]) for k in ("prompt_tokens", "completion_tokens") if isinstance(u.get(k), (int, float))}
+        return BrainReply(content, calls, reasoning=reasoning if isinstance(reasoning, str) else "", usage=usage)
 
 
 # =====================================================================================
@@ -190,6 +195,9 @@ def checklist_html(title: str, items: list[str]) -> str:
 const upd=()=>bar.style.width=(boxes.filter(b=>b.checked).length/boxes.length*100)+'%';boxes.forEach(b=>b.onchange=upd)</script></body></html>"""
 
 
+GOAL_STEP_RE = re.compile(r"^\[(\d+)\] (✓|○) (.+)$", re.M)
+
+
 class DemoBrain(Brain):
     """Keyword-routed, multi-stage planner. Each intent sees the tool results so far."""
 
@@ -197,7 +205,15 @@ class DemoBrain(Brain):
     one_at_a_time = True  # handles a batch of new messages one by one, like a person reading them in order
 
     async def complete(self, messages: list[dict], tools: list[dict]) -> BrainReply:
+        r = await self._complete(messages, tools)
+        # A rough stand-in for token accounting (~4 characters per token), so budgets and evals work offline.
+        out = len(r.content) + len(json.dumps([c.arguments for c in r.tool_calls], ensure_ascii=False))
+        r.usage = {"prompt_tokens": len(json.dumps(messages, ensure_ascii=False)) // 4, "completion_tokens": out // 4}
+        return r
+
+    async def _complete(self, messages: list[dict], tools: list[dict]) -> BrainReply:
         system = (messages[0].get("content") or "") if messages and messages[0].get("role") == "system" else ""
+        self._system = system
         chinese = "简体中文" in system  # Chinese mode: the agent's system prompt asks for Simplified Chinese
         self._now = prompt_now(system)
         i = _last_user_index(messages)
@@ -237,6 +253,38 @@ class DemoBrain(Brain):
                                "options": [zh.OPTION_LABELS.get(o, o) for o in c.arguments.get("options", [])]}
         return r
 
+    def _advance_goal(self, results: list[tuple[str, str]]) -> BrainReply:
+        """One deterministic work session on a goal: finish the next open step, then sleep a day."""
+        block = getattr(self, "_system", "").split("## Goal #", 1)[-1]
+        open_steps = [(int(i), t) for i, mark, t in GOAL_STEP_RE.findall(block) if mark == "○"]
+        names = [n for n, _ in results]
+        if not results:
+            if not open_steps:
+                return BrainReply(tool_calls=[ToolCall("goal_complete", {"summary": "All steps are done."})])
+            sid, title = open_steps[0]
+            low = title.lower()
+            if re.search(r"\b(ask|confirm|check with)\b", low) and "user_reply" not in block:
+                return BrainReply(tool_calls=[ToolCall("goal_need_user", {
+                    "question": f"Before I can do “{title}”: what would you like me to do?"})])
+            if re.search(r"\b(blocked|waiting on|wait for)\b", low):
+                return BrainReply(tool_calls=[ToolCall("goal_mark_blocked", {
+                    "reason": f"“{title}” depends on something outside my control."})])
+            nxt = open_steps[1][1] if len(open_steps) > 1 else "Wrap up the goal"
+            return BrainReply(tool_calls=[
+                ToolCall("goal_log_progress", {"text": f"Worked on “{title}” and finished it.", "next_action": nxt}),
+                ToolCall("goal_step_done", {"step_id": sid}),
+                ToolCall("goal_schedule_wake", {"when": "+1d", "reason": f"next: {nxt}"})])
+        if any(r.startswith("DENIED") for _, r in results):
+            return BrainReply("I couldn't update the goal: " + next(r for _, r in results if r.startswith("DENIED")))
+        if "goal_complete" in names:
+            return BrainReply("Goal complete — every step is done.")
+        if "goal_need_user" in names:
+            return BrainReply("I asked you a question about this goal and will wait for your answer.")
+        if "goal_mark_blocked" in names:
+            return BrainReply("This goal is blocked; I let you know.")
+        done = sum(1 for n, r in results if n == "goal_step_done" and not r.startswith("ERROR"))
+        return BrainReply(f"Advanced the goal: finished {done} step(s). I'll look again tomorrow.")
+
     # ------------------------------------------------------------------------------
     def route(self, text: str, results: list[tuple[str, str]]) -> BrainReply:
         low = text.lower().strip()
@@ -245,6 +293,9 @@ class DemoBrain(Brain):
 
         if results and results[-1][1].startswith("PENDING"):  # parked while the user kept talking
             return BrainReply("I've asked for your OK on that — it'll go ahead as soon as you approve.")
+
+        if low.startswith("advance goal #"):  # Goal Runner: the goal's state is in the system prompt
+            return self._advance_goal(results)
 
         if low.startswith("remind the user:"):  # background reminder task
             return BrainReply("⏰ Reminder: " + text.split(":", 1)[1].strip())

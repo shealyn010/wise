@@ -33,6 +33,14 @@ class RunContext:
     asked_user: bool = False
     has_new_message: Callable[[], bool] | None = None  # set by interactive runs
     notes: list[str] = field(default_factory=list)
+    # Goal Runner (P1): set when this background run is advancing one goal.
+    goal_id: int | None = None
+    progress: bool = False  # logged progress or finished a step this run
+    wake_scheduled: bool = False
+    final_state: str | None = None  # done | blocked | waiting_user, when the run ended the goal's active phase
+    questions: list[str] = field(default_factory=list)  # goal_need_user questions, posted after the run
+    tokens: int = 0
+    steps: int = 0
 
     @property
     def files_dir(self) -> Path:
@@ -82,7 +90,17 @@ def _act(connector: str, method: str, cls: str, target: Callable[[dict], str] | 
                       target=target(a) if callable(target) else target,
                       purpose=purpose(a) if callable(purpose) else purpose,
                       params=a, tainted=ctx.tainted, run_id=ctx.run_id, task_id=ctx.task_id,
-                      untrusted_seen=ctx.untrusted_seen)
+                      untrusted_seen=ctx.untrusted_seen, goal_id=ctx.goal_id)
+    return build
+
+
+def _goal_act(method: str, purpose: Callable[[dict], str],
+              target: Callable[[RunContext, dict], str] | None = None) -> Callable[[RunContext, dict], Action]:
+    """Actions on goal state. By default the target is the goal this run is advancing."""
+    def build(ctx: RunContext, a: dict) -> Action:
+        return Action("self", method, "write", target=target(ctx, a) if target else f"goal:{ctx.goal_id}",
+                      purpose=purpose(a), params=a, tainted=ctx.tainted, run_id=ctx.run_id, task_id=ctx.task_id,
+                      untrusted_seen=ctx.untrusted_seen, goal_id=ctx.goal_id)
     return build
 
 
@@ -378,6 +396,162 @@ async def h_secret_list(ctx, a):
                      + (f" (only valid for {r['host']})" if r["host"] else "") for r in rows)
 
 
+# -- Goal Runner tools ------------------------------------------------------------------
+GOAL_MIN_WAKE = 15 * 60  # seconds; the shortest gap between two wakes the agent may ask for
+GOAL_MAX_HORIZON = 60 * 86400  # the farthest ahead a wake may be scheduled
+WHEN_RE = re.compile(r"^\+?\s*(\d+(?:\.\d+)?)\s*(m|mins?|minutes?|h|hrs?|hours?|d|days?|w|weeks?)$", re.I)
+UNIT_SECONDS = {"m": 60, "h": 3600, "d": 86400, "w": 604800}
+
+
+def parse_when(when: str, now: float) -> float:
+    """'+30m', '+2h', '3d', '1 week' or an ISO date/time -> epoch seconds."""
+    w = str(when).strip()
+    m = WHEN_RE.match(w)
+    if m:
+        return now + float(m.group(1)) * UNIT_SECONDS[m.group(2)[0].lower()]
+    return datetime.fromisoformat(w).timestamp()
+
+
+def goal_log(db: DB, goal_id: int, kind: str, text: str, run_id: str | None = None,
+             untrusted: bool = False, tainted: bool = True) -> int:
+    """Append to a goal's progress log. untrusted marks text written after outside content was read."""
+    return db.insert("goal_log", goal_id=goal_id, ts=db.clock.now(), run_id=run_id, kind=kind,
+                     text=str(text)[:2000], untrusted=int(bool(untrusted)), tainted=int(bool(tainted)))
+
+
+def _in_goal_run(ctx: RunContext) -> dict | None:
+    return ctx.db.get("goals", ctx.goal_id) if ctx.goal_id is not None else None
+
+
+def _mark_state(ctx: RunContext, goal: dict, **changes) -> None:
+    """Update goal state; anything written after outside content was read keeps that label."""
+    if ctx.untrusted_seen:
+        changes["state_untrusted"] = 1
+    ctx.db.update("goals", goal["id"], **changes)
+    ctx.bus.publish("goals")
+
+
+async def h_goal_log_progress(ctx, a):
+    goal = _in_goal_run(ctx)
+    if goal is None:
+        return "ERROR: goal_log_progress only works while advancing a goal"
+    goal_log(ctx.db, goal["id"], "progress", a["text"], ctx.run_id, ctx.untrusted_seen)
+    if a.get("next_action") is not None:
+        _mark_state(ctx, goal, next_action=str(a["next_action"])[:500])
+    ctx.progress = True
+    return "Logged. Future runs will see this entry."
+
+
+async def h_goal_step_done(ctx, a):
+    goal = _in_goal_run(ctx)
+    if goal is None:
+        return "ERROR: goal_step_done only works while advancing a goal"
+    step = ctx.db.get("goals", int(a["step_id"]))
+    if step is None or step["parent_id"] != goal["id"]:
+        return f"ERROR: goal #{goal['id']} has no step {a['step_id']}"
+    ctx.db.update("goals", step["id"], status="done", completed=ctx.db.clock.now())
+    note = str(a.get("note") or "").strip()
+    goal_log(ctx.db, goal["id"], "step_done", f"Step done: {step['title']}" + (f" — {note}" if note else ""),
+             ctx.run_id, ctx.untrusted_seen)
+    ctx.progress = True
+    ctx.bus.publish("goals")
+    return f"Step {step['id']} marked done."
+
+
+async def h_goal_schedule_wake(ctx, a):
+    goal = _in_goal_run(ctx)
+    if goal is None:
+        return "ERROR: goal_schedule_wake only works while advancing a goal"
+    now = ctx.db.clock.now()
+    try:
+        at = parse_when(a["when"], now)
+    except (ValueError, TypeError):
+        return "ERROR: when must look like '+2h', '+3d' or an ISO time like 2030-01-05T09:00"
+    note = ""
+    if at < now + GOAL_MIN_WAKE:
+        at, note = now + GOAL_MIN_WAKE, f" (moved to the minimum gap of {GOAL_MIN_WAKE // 60} minutes)"
+    elif at > now + GOAL_MAX_HORIZON:
+        at, note = now + GOAL_MAX_HORIZON, f" (capped at {GOAL_MAX_HORIZON // 86400} days ahead)"
+    when = datetime.fromtimestamp(at).isoformat(timespec="minutes")
+    _mark_state(ctx, goal, next_wake_at=at)
+    goal_log(ctx.db, goal["id"], "wake_scheduled", f"Next look at {when}: {str(a.get('reason') or '').strip()}",
+             ctx.run_id, ctx.untrusted_seen)
+    ctx.wake_scheduled = True
+    return f"I'll wake up for this goal at {when}{note}."
+
+
+async def h_goal_mark_blocked(ctx, a):
+    goal = _in_goal_run(ctx)
+    if goal is None:
+        return "ERROR: goal_mark_blocked only works while advancing a goal"
+    reason = str(a["reason"]).strip()[:500]
+    _mark_state(ctx, goal, run_state="blocked", blockers=reason)
+    goal_log(ctx.db, goal["id"], "blocked", reason, ctx.run_id, ctx.untrusted_seen)
+    ctx.final_state = "blocked"
+    return "Marked blocked. The user will be told; stop here."
+
+
+async def h_goal_need_user(ctx, a):
+    goal = _in_goal_run(ctx)
+    if goal is None:
+        return "ERROR: goal_need_user only works while advancing a goal"
+    question = str(a["question"]).strip()[:1000]
+    _mark_state(ctx, goal, run_state="waiting_user", blockers=question)
+    goal_log(ctx.db, goal["id"], "need_user", question, ctx.run_id, ctx.untrusted_seen)
+    ctx.final_state = "waiting_user"
+    ctx.questions.append(question)
+    return "Question saved for the user. Stop here; you'll be woken when they answer."
+
+
+async def h_goal_complete(ctx, a):
+    goal = _in_goal_run(ctx)
+    if goal is None:
+        return "ERROR: goal_complete only works while advancing a goal"
+    open_steps = ctx.db.all("SELECT id, title FROM goals WHERE parent_id=? AND status!='done'", (goal["id"],))
+    if open_steps:
+        return "ERROR: steps still open: " + "; ".join(f"[{s['id']}] {s['title']}" for s in open_steps)
+    now = ctx.db.clock.now()
+    _mark_state(ctx, goal, status="done", run_state="done", completed=now, next_wake_at=None, blockers="")
+    goal_log(ctx.db, goal["id"], "done", str(a.get("summary") or "Goal complete."), ctx.run_id, ctx.untrusted_seen)
+    ctx.final_state = "done"
+    return f"Goal #{goal['id']} is complete."
+
+
+async def h_goal_autopilot(ctx, a):
+    goal = ctx.db.get("goals", int(a["goal_id"]))
+    if goal is None or goal["parent_id"] is not None:
+        return f"ERROR: no top-level goal #{a['goal_id']}"
+    on = bool(a.get("enabled", True))
+    changes: dict[str, Any] = {"autopilot": int(on)}
+    if a.get("budget_wakes") is not None:
+        changes["budget_wakes"] = max(1, min(int(a["budget_wakes"]), 1000))
+    if on and goal["status"] != "done":
+        changes["run_state"] = "active"
+        if not goal["next_wake_at"]:
+            changes["next_wake_at"] = ctx.db.clock.now()
+    ctx.db.update("goals", goal["id"], **changes)
+    goal_log(ctx.db, goal["id"], "system", f"Autopilot {'on' if on else 'off'}", ctx.run_id, tainted=False)
+    ctx.bus.publish("goals")
+    budget = changes.get("budget_wakes", goal["budget_wakes"])
+    return f"Autopilot {'on' if on else 'off'} for goal #{goal['id']}" + (f" (up to {budget} wake-ups)." if on else ".")
+
+
+def _need_wake(a: dict) -> str | None:
+    try:
+        parse_when(a.get("when", ""), 0)
+    except (ValueError, TypeError):
+        return "when must look like '+2h', '+3d' or an ISO time like 2030-01-05T09:00"
+    return None
+
+
+def _need_text(field_name: str, limit: int = 2000) -> Callable[[dict], str | None]:
+    def check(a: dict) -> str | None:
+        v = a.get(field_name)
+        ok = isinstance(v, str) and 0 < len(v.strip()) <= limit
+        return None if ok else f"{field_name} must be 1-{limit} characters"
+    return check
+
+
 def build_tools() -> dict[str, Tool]:
     tools = [
         Tool("mail_list", "List emails (newest first).",
@@ -433,10 +607,48 @@ def build_tools() -> dict[str, Tool]:
                   lambda a: f"Replace the content of artifact #{a.get('id')}")),
         Tool("goal_create", "Create a goal with an action plan (steps become sub-goals).",
              _obj({"title": S, "steps": {"type": "array", "items": S}, "category": S, "notes": S, "parent_id": I},
-                  ["title"]), h_goal_create),
+                  ["title"]), h_goal_create,
+             # Steps are what an autopilot run later works on: after outside content, creating them needs an OK.
+             _goal_act("goal_create", lambda a: f"Create the goal “{a.get('title')}”"
+                       + (f" with steps: {'; '.join(map(str, a.get('steps') or []))[:300]}" if a.get("steps") else ""),
+                       target=lambda ctx, a: f"goal:{a['parent_id']}" if a.get("parent_id") else "goal:new")),
         Tool("goal_update", "Rename, annotate or complete/reactivate a goal or step.",
              _obj({"id": I, "title": S, "status": {"type": "string", "enum": ["active", "done"]}, "notes": S},
-                  ["id"]), h_goal_update),
+                  ["id"]), h_goal_update,
+             _goal_act("goal_update", lambda a: f"Change goal #{a.get('id')}: "
+                       + ", ".join(f"{k}={str(a[k])[:80]}" for k in ("title", "status", "notes") if k in a),
+                       target=lambda ctx, a: f"goal:{a.get('id')}")),
+        Tool("goal_autopilot", "Turn autopilot on or off for a top-level goal: with it on, you work on the goal "
+                               "in the background across days, waking yourself up as needed.",
+             _obj({"goal_id": I, "enabled": {"type": "boolean"}, "budget_wakes": I}, ["goal_id"]), h_goal_autopilot,
+             _goal_act("goal_autopilot", lambda a: f"{'Start' if a.get('enabled', True) else 'Stop'} working on goal "
+                       f"#{a.get('goal_id')} in the background"
+                       + (f" (up to {a['budget_wakes']} wake-ups)" if a.get("budget_wakes") else ""),
+                       target=lambda ctx, a: f"goal:{a.get('goal_id')}")),
+        # Only meaningful while advancing a goal in the background (Goal Runner).
+        Tool("goal_log_progress", "Record what you did or learned for the goal you are advancing. This log is "
+                                  "your only memory between runs. Optionally set next_action.",
+             _obj({"text": S, "next_action": S}, ["text"]), h_goal_log_progress,
+             _goal_act("goal_log_progress", lambda a: f"Log goal progress: {str(a.get('text', ''))[:120]}"),
+             validate=_need_text("text")),
+        Tool("goal_step_done", "Mark one step of the goal you are advancing as done.",
+             _obj({"step_id": I, "note": S}, ["step_id"]), h_goal_step_done,
+             _goal_act("goal_step_done", lambda a: f"Mark step #{a.get('step_id')} done")),
+        Tool("goal_schedule_wake", "Choose when to work on this goal next: '+30m', '+2h', '+3d' or an ISO time. "
+                                   "Minimum gap 15 minutes.",
+             _obj({"when": S, "reason": S}, ["when"]), h_goal_schedule_wake,
+             _goal_act("goal_schedule_wake", lambda a: f"Wake up for this goal at {a.get('when')}"),
+             validate=_need_wake),
+        Tool("goal_mark_blocked", "Stop working on the goal because something outside your control blocks it.",
+             _obj({"reason": S}, ["reason"]), h_goal_mark_blocked,
+             _goal_act("goal_mark_blocked", lambda a: "Mark this goal blocked"), validate=_need_text("reason", 500)),
+        Tool("goal_need_user", "Ask the user a question the goal can't progress without, then stop.",
+             _obj({"question": S}, ["question"]), h_goal_need_user,
+             _goal_act("goal_need_user", lambda a: "Ask the user about this goal"),
+             validate=_need_text("question", 1000)),
+        Tool("goal_complete", "Finish the goal you are advancing (all steps must be done).",
+             _obj({"summary": S}), h_goal_complete,
+             _goal_act("goal_complete", lambda a: f"Mark this goal complete: {str(a.get('summary', ''))[:120]}")),
         Tool("goal_list", "List goals and their steps.", _obj({}), h_goal_list),
         Tool("task_schedule", "Schedule recurring background work. instruction is what to do each run.",
              _obj({"title": S, "instruction": S, "every_minutes": I, "goal_id": I},
@@ -472,7 +684,8 @@ def web_action(ctx: RunContext, a: dict) -> Action:
                   purpose=f"{method} {url}" + (f" (with your credential {', '.join(creds)})" if creds else ""),
                   params={"url": url, "method": method, "headers": a.get("headers") or {},
                           "body": a.get("body")}, tainted=ctx.tainted, run_id=ctx.run_id,
-                  task_id=ctx.task_id, http_method=method, credentials=creds, untrusted_seen=ctx.untrusted_seen)
+                  task_id=ctx.task_id, http_method=method, credentials=creds, untrusted_seen=ctx.untrusted_seen,
+                  goal_id=ctx.goal_id)
 
 
 TOOLS = build_tools()

@@ -21,11 +21,12 @@ from .db import DB
 from .events import EventBus
 
 # Grant scopes offered on approval cards, in display order.
-SCOPES = ("once", "task", "run", "hour", "always")
+SCOPES = ("once", "task", "goal", "run", "hour", "always")
 SCOPE_LABELS = {
     "once": "Allow once",
     "run": "Allow for this conversation turn",
     "task": "Allow for this task",
+    "goal": "Allow for this goal",
     "hour": "Allow for 1 hour",
     "always": "Always allow",
 }
@@ -47,6 +48,13 @@ ALWAYS_ON = {"web", "self"}
 BLOCKED_HOSTS = {"malware.test", "phishing.example", "evil.example"}
 SURROGATE_RE = re.compile(r"wsp_sur_[0-9a-f]{16}")
 NAT64 = ipaddress.ip_network("64:ff9b::/96")
+# A goal run's own bookkeeping. Allowed even after outside content was read: none of these changes an
+# instruction, their effect is bounded (wake interval, horizon, wake budget) and whatever they record
+# carries the run's untrusted label. Only valid inside a run for that very goal.
+GOAL_BOOKKEEPING = {"goal_log_progress", "goal_step_done", "goal_schedule_wake", "goal_mark_blocked",
+                    "goal_need_user"}
+# Goal changes that act like new instructions or widen what a goal may do: never from inside a goal run.
+GOAL_SETTINGS = {"goal_autopilot"}
 
 
 @dataclass
@@ -63,6 +71,7 @@ class Action:
     http_method: str = "GET"
     credentials: list[str] = field(default_factory=list)  # names of stored secrets the request carries
     untrusted_seen: bool = False  # the run has ingested outside content (mail, web) this run
+    goal_id: int | None = None  # set when the run is advancing a goal (Goal Runner)
 
 
 @dataclass
@@ -148,11 +157,23 @@ class Sentinel:
         mode = self.mode(action.connector, action.action_class)
         if mode == "deny":
             return Decision("deny", f"your policy denies {action.connector} {action.action_class} actions")
+        if action.connector == "self":  # goal-scope rules come before grants: no grant can widen them
+            if action.method in GOAL_BOOKKEEPING and (
+                    action.goal_id is None or action.target != f"goal:{action.goal_id}"):
+                return Decision("deny", "goal bookkeeping only works inside a run for that goal")
+            if action.method in GOAL_SETTINGS and action.goal_id is not None:
+                return Decision("deny", "a goal run can't change goal settings such as autopilot or budget")
+            if (action.goal_id is not None and action.target.startswith("goal:")
+                    and self._goal_root(action.target) != action.goal_id):
+                return Decision("deny", "a goal run may only change its own goal")
         if self._matching_grant(action):
             return Decision("allow", "matches an existing grant")
         if action.action_class == "purchase":
             return Decision("ask", "every purchase needs your approval", ["once"])
         if action.connector == "self":
+            if action.method in GOAL_BOOKKEEPING:
+                return Decision("allow", "goal bookkeeping") if mode == "allow" else Decision(
+                    "ask", "needs your approval", self._options(action))
             if action.method == "space_create":
                 # A space's instructions are followed in every chat inside it, like a standing instruction.
                 return Decision("ask", "a space's instructions are followed in every chat inside it", ["once"])
@@ -186,8 +207,25 @@ class Sentinel:
         return Decision("ask", "needs your approval", self._options(action))
 
     def _options(self, action: Action) -> list[str]:
-        opts = ["once", "task" if action.task_id else "run", "hour", "always"]
-        return opts
+        scoped = "goal" if action.goal_id else "task" if action.task_id else "run"
+        return ["once", scoped, "hour", "always"]
+
+    def _goal_root(self, target: str) -> int | None:
+        """Top-level goal that a 'goal:<id>' target (a goal or one of its steps) belongs to."""
+        try:
+            gid: int | None = int(target.split(":", 1)[1])
+        except (IndexError, ValueError):
+            return None
+        seen = set()
+        while gid is not None and gid not in seen:
+            seen.add(gid)
+            row = self.db.get("goals", gid)
+            if row is None:
+                return None
+            if row["parent_id"] is None:
+                return gid
+            gid = row["parent_id"]
+        return None
 
     def _grant_target(self, action: Action) -> str:
         if action.action_class == "egress":
@@ -209,6 +247,8 @@ class Sentinel:
                 return g
             if g["scope"] == "task" and action.task_id and g["task_id"] == action.task_id:
                 return g
+            if g["scope"] == "goal" and action.goal_id and g["goal_id"] == action.goal_id:
+                return g
         return None
 
     def grant(self, action: Action, scope: str) -> None:
@@ -216,7 +256,7 @@ class Sentinel:
             return  # the approval itself covers exactly one invocation
         self.db.insert(
             "grants", connector=action.connector, method=action.method, target=self._grant_target(action),
-            scope=scope, task_id=action.task_id, run_id=action.run_id,
+            scope=scope, task_id=action.task_id, run_id=action.run_id, goal_id=action.goal_id,
             expires=self.db.clock.now() + 3600 if scope == "hour" else None, created=self.db.clock.now(),
         )
 
@@ -227,6 +267,7 @@ class Sentinel:
     def create_approval(self, action: Action, decision: Decision, thread_id: int | None) -> dict:
         aid = self.db.insert(
             "approvals", created=self.db.clock.now(), run_id=action.run_id, task_id=action.task_id, thread_id=thread_id,
+            goal_id=action.goal_id,
             connector=action.connector, method=action.method, action_class=action.action_class,
             target=action.target, purpose=action.purpose or decision.reason, reason=decision.reason,
             params=action.params,
@@ -262,7 +303,7 @@ class Sentinel:
                        decided=self.db.clock.now())
         if allow:
             self.grant(Action(row["connector"], row["method"], row["action_class"], row["target"],
-                              run_id=row["run_id"], task_id=row["task_id"]), scope)
+                              run_id=row["run_id"], task_id=row["task_id"], goal_id=row.get("goal_id")), scope)
         self.db.log("approval_decided", f"You {status} {row['connector']}.{row['method']}"
                     + (f" ({SCOPE_LABELS[scope]})" if allow else ""), row["run_id"], approval_id=approval_id)
         fut = self._waiters.get(approval_id)

@@ -17,7 +17,7 @@ const GET = (u) => api("GET", u);
 const POST = (u, b = {}) => api("POST", u, b);
 
 const S = { state: null, profile: null, approvals: {}, view: "chat", threadId: null, drawerTab: "activity", scopeLabels: {} };
-const SCOPE_LABELS = { once: "Allow once", run: "Allow for this conversation turn", task: "Allow for this task", hour: "Allow for 1 hour", always: "Always allow" };
+const SCOPE_LABELS = { once: "Allow once", run: "Allow for this conversation turn", task: "Allow for this task", goal: "Allow for this goal", hour: "Allow for 1 hour", always: "Always allow" };
 const CONNECTOR_LABEL = { mail: "Mail", calendar: "Calendar", shop: "Shopping", web: "Web browsing", self: "Agent memory & tasks" };
 const CLASS_LABEL = { read: "read", write: "write", egress: "network", purchase: "purchase" };
 
@@ -284,7 +284,19 @@ async function viewGoals() {
     viewGoals();
   };
   $("#view").onclick = onGoalClick;
+  if (!S.openGoalLogs) {  // remember which logs are open across live re-renders (registered once)
+    S.openGoalLogs = new Set();
+    $("#view").addEventListener("toggle", (e) => {
+      const id = Number(e.target.dataset?.logFor);
+      if (id) e.target.open ? S.openGoalLogs.add(id) : S.openGoalLogs.delete(id);
+    }, true);
+  }
   $("#view").onchange = async (e) => {
+    if (e.target.dataset.autopilot) {
+      await api("PATCH", `/api/goals/${e.target.dataset.autopilot}`, { autopilot: e.target.checked });
+      toast(e.target.checked ? "Autopilot on: I'll work on this goal in the background" : "Autopilot off");
+      return viewGoals();
+    }
     if (e.target.dataset.step) { await api("PATCH", `/api/goals/${e.target.dataset.step}`, { status: e.target.checked ? "done" : "active" }); viewGoals(); }
   };
   $("#view").onsubmit = async (e) => {
@@ -307,7 +319,38 @@ function goalHTML(g) {
     <ul class="steps">${g.children.map((s) => `<li class="${s.status}"><input type="checkbox" data-step="${s.id}" ${s.status === "done" ? "checked" : ""} aria-label="${esc(s.title)}"><span>${esc(s.title)}</span></li>`).join("")}</ul>
     <form data-addstep="${g.id}" class="row" style="margin-top:6px"><input placeholder="Add a step" aria-label="Add a step" style="max-width:320px"></form>
     ${g.tasks.length ? `<div class="tracking">Tracking: ${g.tasks.map((t) => `${esc(t.title)} (${every(t.interval_minutes)})`).join("; ")}</div>` : ""}
+    ${g.parent_id == null && g.status === "active" ? goalRunnerHTML(g) : ""}
   </article>`;
+}
+const GOAL_STATE = { active: "Autopilot on", waiting_user: "Waiting for you", blocked: "Blocked", done: "Done" };
+const LOG_KIND = { progress: "Progress", step_done: "Step done", wake_scheduled: "Wake-up", blocked: "Blocked", need_user: "Question",
+  user_reply: "Your answer", summary: "Run summary", done: "Done", system: "Note" };
+const OUTSIDE = `<span class="tag outside" title="Written after reading email or web content. Fed back to the agent as data, never as instructions.">⚠ outside content</span>`;
+function stamp(ts) { return new Date(ts * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }); }
+function goalRunnerHTML(g) {
+  const state = g.running ? "Working now" : g.autopilot ? GOAL_STATE[g.run_state] || g.run_state : "Autopilot off";
+  const cls = g.running ? "working" : g.autopilot ? g.run_state : "off";
+  const next = g.autopilot && g.run_state === "active" && g.next_wake_at ? `<span class="faint">Next look ${until(g.next_wake_at)} · ${stamp(g.next_wake_at)}</span>` : "";
+  const open = S.openGoalLogs?.has(g.id) ? "open" : "";
+  const blocker = g.blockers && g.run_state !== "active" ? `<div class="goal-blocker ${g.run_state}">
+      <b>${g.run_state === "waiting_user" ? "Question for you" : "Blocked"}:</b> <span data-no-i18n>${esc(g.blockers)}</span> ${g.state_untrusted ? OUTSIDE : ""}
+      <div class="row">${g.run_state === "waiting_user" && g.thread_id ? `<a class="link" href="#/chat/${g.thread_id}">Answer in chat</a>` : ""}
+      <button class="link" data-act="resume">Resume</button></div></div>` : "";
+  const nextAction = g.next_action && g.run_state === "active" ? `<div class="faint">Next: <span data-no-i18n>${esc(g.next_action)}</span> ${g.state_untrusted ? OUTSIDE : ""}</div>` : "";
+  const log = (g.log || []).map((e) => `<li class="${e.untrusted ? "untrusted" : ""}"><time>${stamp(e.ts)}</time> <b>${esc(LOG_KIND[e.kind] || e.kind)}</b>
+      <span data-no-i18n>${esc(e.text)}</span>${e.untrusted ? ` ${OUTSIDE} <button class="link" data-act="review" data-log="${e.id}">Mark reviewed</button>` : ""}</li>`).join("");
+  const untrusted = g.state_untrusted || (g.log || []).some((e) => e.untrusted);
+  return `<div class="goal-runner">
+    <div class="row runner-head">
+      <label class="autopilot-toggle"><input type="checkbox" data-autopilot="${g.id}" ${g.autopilot ? "checked" : ""}> Autopilot</label>
+      <span class="badge runner ${cls}">${state}</span>${next}
+      <span class="faint">Wake-ups ${g.wakes_used}/${g.budget_wakes}</span>
+      <button class="link" data-act="budget">Budget</button>
+      ${g.autopilot && g.run_state === "active" && !g.running ? `<button class="link" data-act="wake">Work on it now</button>` : ""}
+    </div>
+    ${blocker}${nextAction}
+    ${log ? `<details class="goal-log" data-log-for="${g.id}" ${open}><summary>Progress log (${g.log.length})${untrusted ? ` <button class="link" data-act="reviewall">Mark all reviewed</button>` : ""}</summary><ol>${log}</ol></details>` : ""}
+  </div>`;
 }
 async function onGoalClick(e) {
   const b = e.target.closest("button[data-act]");
@@ -319,6 +362,18 @@ async function onGoalClick(e) {
   if (act === "complete") await api("PATCH", `/api/goals/${id}`, { status: "done" });
   if (act === "reactivate") await api("PATCH", `/api/goals/${id}`, { status: "active" });
   if (act === "delete" && confirm("Delete this goal and its steps?")) await api("DELETE", `/api/goals/${id}`);
+  if (act === "wake") { await POST(`/api/goals/${id}/wake`); toast("Queued: the next scheduler tick picks it up"); }
+  if (act === "resume") await api("PATCH", `/api/goals/${id}`, { run_state: "active" });
+  if (act === "review") { e.preventDefault(); await POST(`/api/goals/${id}/reviewed`, { log_id: Number(b.dataset.log) }); }
+  if (act === "reviewall") {
+    e.preventDefault();
+    if (!confirm("Treat everything in this goal's log as written by you? Only do this if you've read it.")) return;
+    await POST(`/api/goals/${id}/reviewed`, {});
+  }
+  if (act === "budget") {
+    const v = prompt("Maximum wake-ups for this goal", "30");
+    if (v && /^\d+$/.test(v.trim())) await api("PATCH", `/api/goals/${id}`, { budget_wakes: Number(v) });
+  }
   viewGoals();
 }
 

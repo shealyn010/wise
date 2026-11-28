@@ -161,6 +161,23 @@ textarea { resize: vertical; }
 .steps li.done span { text-decoration: line-through; color: var(--ink-3); }
 .steps input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--agent); }
 .tracking { font-size: 14px; color: var(--ink-2); margin-top: 8px; }
+.goal-runner { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); display: grid; gap: 8px; font-size: 14px; }
+.runner-head { gap: 10px; flex-wrap: wrap; align-items: center; }
+.autopilot-toggle { display: inline-flex; gap: 6px; align-items: center; font-weight: 600; cursor: pointer; }
+.autopilot-toggle input { width: 16px; height: 16px; accent-color: var(--agent); }
+.badge.runner.active, .badge.runner.working { background: color-mix(in srgb, var(--agent) 18%, transparent); color: var(--agent); }
+.badge.runner.working { animation: pulse 1.4s ease-in-out infinite; }
+.badge.runner.waiting_user { background: color-mix(in srgb, var(--needs) 25%, transparent); color: #8a5c00; }
+.badge.runner.blocked { background: color-mix(in srgb, var(--deny) 15%, transparent); color: var(--deny); }
+@keyframes pulse { 50% { opacity: .55; } }
+.goal-blocker { padding: 8px 10px; border-radius: var(--r-s); background: color-mix(in srgb, var(--needs) 12%, transparent); }
+.goal-blocker.blocked { background: color-mix(in srgb, var(--deny) 9%, transparent); }
+.goal-log summary { cursor: pointer; color: var(--ink-2); }
+.goal-log ol { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; max-height: 260px; overflow: auto; }
+.goal-log li { padding: 4px 6px; border-radius: 6px; overflow-wrap: anywhere; }
+.goal-log li.untrusted { background: color-mix(in srgb, var(--needs) 10%, transparent); }
+.goal-log time { color: var(--ink-3); font-size: 12px; margin-right: 4px; }
+.tag.outside { font-size: 11px; font-weight: 700; color: #8a5c00; white-space: nowrap; }
 .add-goal { display: grid; grid-template-columns: 1fr auto; gap: 10px; margin-bottom: 8px; }
 
 /* ---------- ideas ---------- */

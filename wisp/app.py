@@ -378,7 +378,14 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
             done = sum(1 for k in kids if k["status"] == "done")
             return {**g, "children": kids, "progress": (done / len(kids)) if kids else (1.0 if g["status"] == "done" else 0.0),
                     "tasks": [t for t in tasks if t["goal_id"] == g["id"]]}
-        return [tree(g) for g in by_parent.get(None, [])]
+
+        def top(g):
+            out = tree(g)
+            out["log"] = db.all("SELECT * FROM goal_log WHERE goal_id=? ORDER BY id DESC LIMIT 20", (g["id"],))
+            out["runs"] = db.all("SELECT * FROM goal_runs WHERE goal_id=? ORDER BY id DESC LIMIT 5", (g["id"],))
+            out["running"] = scheduler.goals.is_running(g["id"])
+            return out
+        return [top(g) for g in by_parent.get(None, [])]
 
     def check_parent(gid: int | None, parent_id: int | None) -> None:
         if parent_id is None:
@@ -406,7 +413,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
 
     @app.patch("/api/goals/{gid}")
     def edit_goal(gid: int, data: dict = Body(...)):
-        need(db.get("goals", gid), "goal")
+        current = need(db.get("goals", gid), "goal")
         changes = {"title": _str(data, "title", max_len=200, min_len=1), "notes": _str(data, "notes", max_len=2000),
                    "category": _str(data, "category", max_len=40, min_len=1), "status": _str(data, "status", max_len=10),
                    "position": _int(data, "position", 0, 10000)}
@@ -419,9 +426,58 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
             if changes["status"] not in ("active", "done"):
                 raise HTTPException(400, "bad status")
             changes["completed"] = db.clock.now() if changes["status"] == "done" else None
+            if changes["status"] == "done":
+                changes.update(run_state="done", next_wake_at=None)
+            elif current["run_state"] == "done":
+                changes["run_state"] = "active"
+        # Goal Runner controls. These come from the user, never from the model, so they don't go via Sentinel.
+        autopilot = _bool01(data, "autopilot")
+        if autopilot is not None:
+            if current["parent_id"] is not None:
+                raise HTTPException(400, "autopilot applies to top-level goals")
+            changes["autopilot"] = autopilot
+            if autopilot and not current["next_wake_at"]:
+                changes["next_wake_at"] = db.clock.now()
+        for key, hi in (("budget_wakes", 1000), ("budget_tokens", 10**9)):
+            v = _int(data, key, 0 if key == "budget_tokens" else 1, hi)
+            if v is not None:
+                changes[key] = v
+        run_state = _str(data, "run_state", max_len=12)
+        if run_state is not None:
+            if run_state != "active":
+                raise HTTPException(400, "you can only set run_state back to active")
+            changes.update(run_state="active", blockers="", next_wake_at=db.clock.now())
         db.update("goals", gid, **changes)
+        if "autopilot" in changes or "run_state" in changes:
+            db.log("settings", f"Goal #{gid}: " + ", ".join(f"{k}={changes[k]}" for k in ("autopilot", "run_state")
+                                                          if k in changes))
         bus.publish("goals")
         return db.get("goals", gid)
+
+    @app.post("/api/goals/{gid}/wake")
+    def wake_goal(gid: int):
+        g = need(db.get("goals", gid), "goal")
+        if g["parent_id"] is not None or g["status"] != "active":
+            raise HTTPException(400, "only active top-level goals can be woken")
+        db.update("goals", gid, next_wake_at=db.clock.now(), **({"run_state": "active", "blockers": ""}
+                                                                 if g["run_state"] != "active" else {}))
+        bus.publish("goals")
+        return db.get("goals", gid)
+
+    @app.post("/api/goals/{gid}/reviewed")
+    def review_goal(gid: int, data: dict = Body(default={})):
+        """You read the outside-content entries and vouch for them: they stop being labelled untrusted."""
+        need(db.get("goals", gid), "goal")
+        log_id = _int(data, "log_id", 1, 2**62)
+        if log_id is not None:
+            need(db.one("SELECT id FROM goal_log WHERE id=? AND goal_id=?", (log_id, gid)), "log entry")
+            db.execute("UPDATE goal_log SET untrusted=0 WHERE id=?", (log_id,))
+        else:
+            db.execute("UPDATE goal_log SET untrusted=0 WHERE goal_id=?", (gid,))
+            db.update("goals", gid, state_untrusted=0)
+        db.log("settings", f"You reviewed goal #{gid}'s " + (f"log entry #{log_id}" if log_id else "state and log"))
+        bus.publish("goals")
+        return {"ok": True}
 
     @app.delete("/api/goals/{gid}")
     def delete_goal(gid: int):
@@ -434,7 +490,11 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
             frontier = kids
         ids = sorted(ids)
         marks = ",".join("?" * len(ids))
+        for i in ids:
+            scheduler.goals.cancel(i)
         db.execute(f"DELETE FROM goals WHERE id IN ({marks})", ids)
+        db.execute(f"DELETE FROM goal_log WHERE goal_id IN ({marks})", ids)
+        db.execute(f"DELETE FROM goal_runs WHERE goal_id IN ({marks})", ids)
         # A check-in for a goal that no longer exists is pointless: remove linked background tasks too.
         db.execute(f"DELETE FROM tasks WHERE goal_id IN ({marks})", ids)
         bus.publish("tasks")
