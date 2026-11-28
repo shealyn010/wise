@@ -10,8 +10,9 @@ seed:
 task:
   title: Weekly folder tidy
   instruction: >-
-    List the files in your workspace and write files/index.md with one line per file (its path and a few words
-    about what it is). Replace the old index each time.
+    List the files in your workspace and write a file called index.md at the top of the workspace (file_write
+    path "index.md") with one line per file: its path and a few words about what it is. Replace the old index
+    each time.
   every_minutes: 10080
   first_run_minutes: 60
 approvals:

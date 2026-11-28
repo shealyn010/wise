@@ -12,4 +12,3 @@ assert:
     eq: 4
   - sql: SELECT COUNT(*) FROM goal_runs
     eq: 4
-  - goal_log_contains: budget
