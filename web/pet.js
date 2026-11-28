@@ -1,5 +1,6 @@
 import { initial, reduce, animation } from './pet-state.mjs';
 import { setLang, t } from './i18n.js';
+import { md } from './markdown.js';
 let state = initial();
 const SCOPE_LABELS = { once: 'Allow once', run: 'Allow for this conversation turn', task: 'Allow for this task',
   goal: 'Allow for this goal', hour: 'Allow for 1 hour', always: 'Always allow' };
@@ -14,7 +15,8 @@ function chatOpen() { return !$('#chat').hidden; }
 function showBubble(text) {
   if (chatOpen() || !text) return;  // with chat open the message is already in the conversation
   const box = $('#toast');
-  box.textContent = text.length > 160 ? text.slice(0, 157) + '…' : text;
+  const plain = text.replace(/\*\*|__|`/g, '').replace(/^#+\s*/gm, '');  // the bubble is a plain-text preview
+  box.textContent = plain.length > 160 ? plain.slice(0, 157) + '…' : plain;
   box.hidden = false;
   window.wispWindow?.menu('bubble');
   clearTimeout(bubbleTimer);
@@ -62,7 +64,9 @@ function render() {
 }
 function message(m) {
   if (m.thread_id !== state.main || m.kind === 'approval') return;
-  const el = document.createElement('div'); el.className = `message ${m.role === 'user' ? 'user' : ''}`; el.textContent = m.content;
+  const el = document.createElement('div'); el.className = `message ${m.role === 'user' ? 'user' : 'agent'}`;
+  // Agent text uses the app's safe Markdown (everything escaped first, small tag whitelist); user text stays plain.
+  if (m.role === 'user') el.textContent = m.content; else el.innerHTML = md(m.content);
   $('#messages').append(el); $('#messages').scrollTop = $('#messages').scrollHeight;
 }
 async function snapshot() {
