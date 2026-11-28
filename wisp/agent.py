@@ -14,7 +14,8 @@ import json
 import uuid
 from pathlib import Path
 
-from .brain import SUMMARIZER_PROMPT, SUMMARIZER_UNTRUSTED_NOTE, SUMMARY_CHARS, Brain, BrainReply
+from .brain import (ACCEPT_PROMPT, SUMMARIZER_PROMPT, SUMMARIZER_UNTRUSTED_NOTE, SUMMARY_CHARS, Brain, BrainReply,
+                    ToolCall)
 from .config import Config
 from .db import DB
 from .events import EventBus
@@ -283,17 +284,21 @@ class Agent:
                     awaiting_answer = True
                     steps = 0
                     ctx.asked_user = False
+                    ctx.call_sigs, ctx.cap_escalated = set(), False  # a new request: loop detection starts over
                 if ctx.asked_user and not fresh:
                     break
                 if steps >= self.cfg.max_steps:
-                    self.post_message(thread_id, "agent", "text",
-                                      "I've taken a lot of steps on this — pausing here. Tell me how to continue.")
-                    break
+                    if self.routed and not ctx.cap_escalated:  # one last step for the planner to wrap up
+                        ctx.cap_escalated, ctx.escalate = True, "step limit reached"
+                    else:
+                        self.post_message(thread_id, "agent", "text",
+                                          "I've taken a lot of steps on this — pausing here. Tell me how to continue.")
+                        break
                 steps += 1
                 self.set_status("Thinking")
                 messages = [{"role": "system", "content": self.system_prompt(thread_id=thread_id) + summary_text}] \
                     + base + scratch
-                reply = await self._think(messages)
+                reply = await self._step(ctx, messages)
                 if reply.content and not reply.tool_calls:
                     self.post_message(thread_id, "agent", "text", reply.content, untrusted=ctx.untrusted_seen)
                     scratch.append({"role": "assistant", "content": reply.content})
@@ -329,16 +334,83 @@ class Agent:
             self.set_status("Idle" if self._active == 0 else "Working")
             self.bus.publish("run", thread_id=thread_id, running=False)
 
-    async def _think(self, messages: list[dict], goal_run: bool = False) -> BrainReply:
+    # -- thinking: model tiers and escalation (P4) -------------------------------------------
+    @property
+    def routed(self) -> bool:
+        return bool(getattr(self.brain, "routed", False))
+
+    async def _step(self, ctx: RunContext, messages: list[dict], goal_run: bool = False,
+                    first: bool = False) -> BrainReply:
+        """One model step. With two tiers the executor thinks, unless the previous step asked for escalation
+        or this is a goal run's planning step; an executor reply that is unusable (unknown tool, unparseable
+        arguments, a repeat of an earlier call) is discarded and the planner redoes the step."""
+        reason, ctx.escalate = ctx.escalate, None
+        if not self.routed:
+            reply = await self._think(messages, goal_run, ctx=ctx)
+        else:
+            role = "planner" if reason or (goal_run and first) else "executor"
+            reply = await self._think(messages, goal_run, ctx=ctx, role=role,
+                                      reason=reason or ("plan" if role == "planner" else ""), escalated=bool(reason))
+            if role == "executor" and (bad := self._unusable(ctx, reply)):
+                reply = await self._think(messages, goal_run, ctx=ctx, role="planner", reason=bad, escalated=True)
+        for c in reply.tool_calls:
+            ctx.call_sigs.add(_call_sig(c))
+        return reply
+
+    def _unusable(self, ctx: RunContext, reply: BrainReply) -> str | None:
+        for c in reply.tool_calls:
+            if c.name not in self.tools:
+                return f"unknown tool {c.name!r}"
+            if "_raw" in c.arguments:
+                return f"unparseable arguments for {c.name}"
+            if _call_sig(c) in ctx.call_sigs:
+                return f"repeated identical call to {c.name}"
+        return None
+
+    async def _think(self, messages: list[dict], goal_run: bool = False, ctx: RunContext | None = None,
+                     role: str = "single", reason: str = "", escalated: bool = False,
+                     no_tools: bool = False) -> BrainReply:
         # Goal bookkeeping tools only make sense (and only pass Sentinel) inside a goal run.
-        tools = [t.schema() for n, t in self.tools.items() if goal_run or n not in GOAL_RUN_ONLY]
-        return await self.brain.complete(messages, tools)
+        tools = [] if no_tools else [t.schema() for n, t in self.tools.items() if goal_run or n not in GOAL_RUN_ONLY]
+        brain = self.brain.pick(role) if role in ("planner", "executor") else self.brain
+        reply = await brain.complete(messages, tools)
+        if ctx is not None:
+            usage = reply.usage or {}
+            ctx.tokens += sum(usage.values())
+            self.db.insert("brain_usage", ts=self.db.clock.now(), run_id=ctx.run_id, thread_id=ctx.thread_id,
+                           task_id=ctx.task_id, goal_id=ctx.goal_id, step=ctx.steps, role=role, brain=_label(brain),
+                           prompt_tokens=int(usage.get("prompt_tokens", 0)),
+                           completion_tokens=int(usage.get("completion_tokens", 0)), escalated=int(escalated),
+                           reason=reason)
+        return reply
+
+    async def _accept(self, ctx: RunContext) -> tuple[bool, str]:
+        """The planner's acceptance check before a goal is marked complete (two tiers only)."""
+        goal = self.db.get("goals", ctx.goal_id)
+        steps = self.db.all("SELECT * FROM goals WHERE parent_id=? ORDER BY position, id", (ctx.goal_id,))
+        log = list(reversed(self.db.all("SELECT * FROM goal_log WHERE goal_id=? ORDER BY id DESC LIMIT 8",
+                                        (ctx.goal_id,))))
+        lines = [f"Goal #{goal['id']}: {goal['title']}", "Steps:"]
+        lines += [f"[{s['id']}] {'✓' if s['status'] == 'done' else '○'} {s['title']}" for s in steps]
+        lines.append("Recent progress log:")
+        for e in log:
+            entry = f"- {e['kind']}: {e['text']}"
+            lines.append(wrap_untrusted("goal-log", entry) if e["untrusted"] else entry)
+        reply = await self._think([{"role": "system", "content": ACCEPT_PROMPT},
+                                   {"role": "user", "content": "\n".join(lines)}], ctx=ctx, role="planner",
+                                  reason="acceptance check", no_tools=True)
+        verdict = (reply.content or "").strip()
+        if verdict.upper().startswith("ACCEPT"):
+            return True, ""
+        return False, verdict.split(":", 1)[-1].strip() if ":" in verdict else (verdict or "no verdict")
 
     async def execute_tool(self, ctx: RunContext, name: str, args: dict, approval_thread: int | None) -> str:
         tool = self.tools.get(name)
         if tool is None:
+            ctx.escalate = f"unknown tool {name!r}"
             return f"ERROR: unknown tool {name}"
         if not isinstance(args, dict):
+            ctx.escalate = f"arguments for {name} were not an object"
             return f"ERROR: arguments for {name} must be an object"
         self.set_status(STATUS_LABELS.get(name, f"Using {name}"))
         self.db.log("tool", activity_line(name, args), ctx.run_id, tool=name, args=describe_args(args))
@@ -347,6 +419,7 @@ class Agent:
         except Exception as e:  # a malformed argument must not take the whole run down
             problem = f"invalid arguments ({e})"
         if problem:
+            ctx.escalate = f"invalid arguments for {name}"
             return f"ERROR: {problem}"
         action = tool.action(ctx, args) if tool.action else None
         if action is not None:
@@ -385,12 +458,20 @@ class Agent:
                 if not allowed:
                     return "DENIED: the user declined this action"
                 self.set_status(STATUS_LABELS.get(name, f"Using {name}"))
+        if name == "goal_complete" and self.routed and ctx.goal_id is not None:
+            ok, why = await self._accept(ctx)
+            if not ok:
+                ctx.escalate = "acceptance check failed"
+                self.db.log("acceptance", f"Acceptance check rejected completing goal #{ctx.goal_id}: {why}",
+                            ctx.run_id, goal_id=ctx.goal_id)
+                return f"ERROR: acceptance check failed: {why}"
         return await self._run_handler(ctx, tool, name, args)
 
     async def _run_handler(self, ctx: RunContext, tool, name: str, args: dict) -> str:
         try:
             result = await tool.handler(ctx, args)
         except (KeyError, TypeError) as e:
+            ctx.escalate = f"bad arguments for {name}"
             result = f"ERROR: bad arguments for {name}: {e}"
         except PermissionError as e:
             self.db.log("denied", f"Sentinel blocked credential use: {e}", ctx.run_id)
@@ -482,10 +563,13 @@ class Agent:
                     task_id=task_id, goal_id=goal_id)
         final = ""
         try:
-            for _ in range(self.cfg.max_steps):
+            for i in range(self.cfg.max_steps + 1):
+                if i == self.cfg.max_steps:
+                    if not self.routed:
+                        break
+                    ctx.cap_escalated, ctx.escalate = True, "step limit reached"  # planner gets the last word
                 ctx.steps += 1
-                reply = await self._think(messages, goal_run=goal_id is not None)
-                ctx.tokens += sum(reply.usage.values()) if reply.usage else 0
+                reply = await self._step(ctx, messages, goal_run=goal_id is not None, first=i == 0)
                 if not reply.tool_calls:
                     final = reply.content
                     break
@@ -501,6 +585,14 @@ class Agent:
         finally:
             self._active -= 1
             self.set_status("Idle" if self._active == 0 else "Working")
+
+
+def _label(brain) -> str:
+    return getattr(brain, "label", None) or getattr(brain, "name", "brain")
+
+
+def _call_sig(c: ToolCall) -> str:
+    return c.name + json.dumps(c.arguments, sort_keys=True, ensure_ascii=False, default=str)
 
 
 def tool_call_message(reply: BrainReply) -> dict:

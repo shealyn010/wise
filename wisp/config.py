@@ -32,6 +32,10 @@ class Config:
     llm_base_url: str = field(default_factory=lambda: os.environ.get("WISP_LLM_BASE_URL", ""))
     llm_model: str = field(default_factory=lambda: os.environ.get("WISP_LLM_MODEL", ""))
     llm_api_key: str = field(default_factory=lambda: os.environ.get("WISP_LLM_API_KEY", ""))
+    # Model tiers (P4). Each is a brain kind ("deepseek", "openai" or "demo"), with optional
+    # WISP_PLANNER_{BASE_URL,MODEL,API_KEY} / WISP_EXECUTOR_{...} overrides. Neither set: one brain (WISP_BRAIN).
+    planner: str = field(default_factory=lambda: os.environ.get("WISP_PLANNER", ""))
+    executor: str = field(default_factory=lambda: os.environ.get("WISP_EXECUTOR", ""))
     llm_timeout: float = field(default_factory=lambda: float(os.environ.get("WISP_LLM_TIMEOUT", "300")))
     scheduler_tick: float = field(default_factory=lambda: float(os.environ.get("WISP_TICK_SECONDS", "10")))
     scheduler_enabled: bool = field(default_factory=lambda: _bool(os.environ.get("WISP_SCHEDULER"), True))
@@ -53,6 +57,16 @@ class Config:
                              "(or WISP_LLM_API_KEY) in the environment")
         return {"base_url": self.llm_base_url or preset["base_url"], "model": self.llm_model or preset["model"],
                 "api_key": key or "none", "reasoning_replay": preset["reasoning_replay"]}
+
+    def role_config(self, role: str) -> "Config":
+        """Brain settings for one tier; a tier that isn't configured uses the main brain's settings."""
+        kind = self.planner if role == "planner" else self.executor
+        if not kind:
+            return self
+        p = f"WISP_{role.upper()}_"
+        return Config(data_dir=self.data_dir, brain=kind, llm_base_url=os.environ.get(p + "BASE_URL", ""),
+                      llm_model=os.environ.get(p + "MODEL", ""), llm_api_key=os.environ.get(p + "API_KEY", ""),
+                      llm_timeout=self.llm_timeout, planner="", executor="")
 
     @property
     def db_path(self) -> Path:

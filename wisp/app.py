@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from . import connectors, feed, ideas
 from .agent import Agent, workspace_listing
-from .brain import Brain, DemoBrain, OpenAIBrain
+from .brain import Brain, DemoBrain, OpenAIBrain, RoutedBrain
 from .clock import Clock
 from .config import Config
 from .db import DB
@@ -94,12 +94,18 @@ class Onboarding(BaseModel):
     starter_tasks: list[str] = []
 
 
-def make_brain(cfg: Config) -> Brain:
+def _one_brain(cfg: Config) -> Brain:
     if cfg.brain in ("openai", "deepseek"):
         s = cfg.llm_settings()
         return OpenAIBrain(s["base_url"], s["model"], s["api_key"], cfg.llm_timeout,
                            reasoning_replay=s["reasoning_replay"], name=cfg.brain)
     return DemoBrain()
+
+
+def make_brain(cfg: Config) -> Brain:
+    if not (cfg.planner or cfg.executor):
+        return _one_brain(cfg)
+    return RoutedBrain(_one_brain(cfg.role_config("planner")), _one_brain(cfg.role_config("executor")))
 
 
 STARTER_TASKS = {
@@ -360,6 +366,14 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         return secrets_list()
 
     # ---------------------------------------------------------------- activity
+    @app.get("/api/brain-usage")
+    def brain_usage(limit: int = 200):
+        totals = db.all("SELECT brain, role, COUNT(*) calls, SUM(prompt_tokens) prompt_tokens, "
+                        "SUM(completion_tokens) completion_tokens, SUM(escalated) escalations "
+                        "FROM brain_usage GROUP BY brain, role ORDER BY brain, role")
+        recent = db.all("SELECT * FROM brain_usage ORDER BY id DESC LIMIT ?", (max(1, min(limit, 1000)),))
+        return {"brain": agent.brain.name, "totals": totals, "recent": recent}
+
     @app.get("/api/activity")
     def activity(limit: int = 200):
         return db.all("SELECT * FROM activity ORDER BY id DESC LIMIT ?", (limit,))

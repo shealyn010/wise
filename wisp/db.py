@@ -117,6 +117,12 @@ CREATE TABLE IF NOT EXISTS subscriptions (
     match_sender TEXT NOT NULL DEFAULT '', match_keywords TEXT NOT NULL DEFAULT '',
     debounce_seconds INTEGER NOT NULL DEFAULT 1800, last_fired REAL, created REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS brain_usage (
+    id INTEGER PRIMARY KEY, ts REAL NOT NULL, run_id TEXT, thread_id INTEGER, task_id INTEGER, goal_id INTEGER,
+    step INTEGER NOT NULL DEFAULT 0, role TEXT NOT NULL, brain TEXT NOT NULL, prompt_tokens INTEGER NOT NULL DEFAULT 0,
+    completion_tokens INTEGER NOT NULL DEFAULT 0, escalated INTEGER NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ix_brain_usage_run ON brain_usage(run_id);
 CREATE TABLE IF NOT EXISTS spaces (
     id INTEGER PRIMARY KEY, name TEXT NOT NULL, instructions TEXT NOT NULL DEFAULT '', created REAL NOT NULL
 );

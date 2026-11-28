@@ -41,6 +41,10 @@ class RunContext:
     questions: list[str] = field(default_factory=list)  # goal_need_user questions, posted after the run
     tokens: int = 0
     steps: int = 0
+    # Model tiers (P4): why the next step goes to the planner, and calls already made (loop detection).
+    escalate: str | None = None
+    call_sigs: set = field(default_factory=set)
+    cap_escalated: bool = False
 
     @property
     def files_dir(self) -> Path:
