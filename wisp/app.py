@@ -20,6 +20,7 @@ from .agent import Agent, workspace_listing
 from .brain import Brain, DemoBrain, OpenAIBrain, RoutedBrain
 from .clock import Clock
 from .channels.service import Channels
+from .mailservice import MailService
 from .config import Config
 from .db import DB
 from .events import EventBus
@@ -134,16 +135,20 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
     agent = Agent(cfg, db, bus, sentinel, brain)
     scheduler = Scheduler(db, agent, cfg.scheduler_tick)
     channels = Channels(cfg, agent)
+    mail = MailService(cfg, agent)
+    db.mail_service = mail  # the agent's mail_mute tools edit the same rules
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         try:
             await channels.start()
             if cfg.scheduler_enabled:
+                await mail.start()
                 scheduler.start()
             yield
         finally:
             await channels.stop()
+            await mail.stop()
             await scheduler.stop()
             for t in list(agent.runs.values()):
                 t.cancel()
@@ -153,6 +158,8 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
     app.state.sentinel, app.state.agent, app.state.scheduler = sentinel, agent, scheduler
     app.state.channels = channels
     channels.routes(app)
+    app.state.mail = mail
+    mail.routes(app)
 
     allowed_hosts = {"127.0.0.1", "localhost", "[::1]", "testserver", *cfg.allowed_hosts}
 

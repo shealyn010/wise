@@ -573,6 +573,33 @@ def add_subscription(db: DB, owner_kind: str, owner_id: int, sender=None, keywor
                      debounce_seconds=minutes * 60, created=db.clock.now())
 
 
+def _mail_service(ctx):
+    return getattr(ctx.db, "mail_service", None)
+
+
+async def h_mail_mute(ctx, a):
+    svc = _mail_service(ctx)
+    if svc is None:
+        return "ERROR: no mailbox service"
+    field = next((f for f in ("sender", "domain", "subject", "keyword") if a.get(f)), None)
+    if field is None:
+        return "ERROR: give one of sender, domain, subject or keyword"
+    rule = svc.add_mute(field, a[field])
+    return f"Rule #{rule['id']}: emails matching {field} “{rule['value']}” won't notify the user any more."
+
+
+async def h_mail_unmute(ctx, a):
+    svc = _mail_service(ctx)
+    return "Rule removed." if svc and svc.remove_mute(int(a["id"])) else f"No rule {a.get('id')}."
+
+
+async def h_mail_mute_list(ctx, a):
+    svc = _mail_service(ctx)
+    rules = svc.mutes() if svc else []
+    lines = [f"[{r['id']}] {r['field']} contains “{r['value']}”" for r in rules]
+    return "\n".join(lines) or "No mute rules."
+
+
 def _need_wake(a: dict) -> str | None:
     try:
         parse_when(a.get("when", ""), 0)
@@ -665,6 +692,15 @@ def build_tools() -> dict[str, Tool]:
                        f"#{a.get('goal_id')} in the background"
                        + (f" (up to {a['budget_wakes']} wake-ups)" if a.get("budget_wakes") else ""),
                        target=lambda ctx, a: f"goal:{a.get('goal_id')}")),
+        Tool("mail_mute", "Stop notifying the user about emails that match: sender, domain, subject or keyword "
+                          "(give exactly one). Use when the user says certain mail needn't alert them.",
+             _obj({"sender": S, "domain": S, "subject": S, "keyword": S}), h_mail_mute,
+             _act("self", "mail_mute", "write", lambda a: "mail-mutes",
+                  lambda a: "Stop notifications for emails where " + ", ".join(f"{k} contains “{v}”"
+                                                                           for k, v in a.items() if v))),
+        Tool("mail_unmute", "Remove an email mute rule by id.", _obj({"id": I}, ["id"]), h_mail_unmute,
+             _act("self", "mail_unmute", "write", lambda a: "mail-mutes", lambda a: f"Remove mail mute rule #{a.get('id')}")),
+        Tool("mail_mute_list", "List the email mute rules.", _obj({}), h_mail_mute_list),
         Tool("goal_subscribe", "Wake a top-level goal early when a matching email arrives (sender substring "
                                "and/or keywords; debounced).",
              _obj({"goal_id": I, "sender": S, "keywords": {"type": "array", "items": S}, "debounce_minutes": I},
