@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import re
-import time
 
 from .agent import Agent
 from .db import DB
@@ -81,7 +80,7 @@ class Scheduler:
 
     async def run_due(self, now: float | None = None, wait: bool = True) -> int:
         """Start every due task. Tasks run independently, so one waiting for approval blocks no other."""
-        now = now or time.time()
+        now = now or self.db.clock.now()
         due = [t for t in self.db.all("SELECT * FROM tasks WHERE enabled=1 AND next_run<=? ORDER BY next_run", (now,))
                if not self.is_running(t["id"])]
         jobs = [asyncio.create_task(self.run_task(t["id"])) for t in due]
@@ -97,21 +96,21 @@ class Scheduler:
             t = self.db.get("tasks", task_id)
             if t is None:
                 raise KeyError(task_id)
-            self.db.update("tasks", task_id, next_run=time.time() + t["interval_minutes"] * 60)
-            run_id = self.db.insert("task_runs", task_id=task_id, started=time.time())
+            self.db.update("tasks", task_id, next_run=self.db.clock.now() + t["interval_minutes"] * 60)
+            run_id = self.db.insert("task_runs", task_id=task_id, started=self.db.clock.now())
             self.agent.bus.publish("tasks")
             try:
                 result = await self.agent.run_background(t["instruction"], task_id=task_id)
                 status = "done"
             except asyncio.CancelledError:
-                self.db.update("task_runs", run_id, finished=time.time(), status="stopped", summary="Stopped by you")
+                self.db.update("task_runs", run_id, finished=self.db.clock.now(), status="stopped", summary="Stopped by you")
                 self.agent.bus.publish("tasks")
                 raise
             except Exception as e:
                 result, status = f"Failed: {e}", "failed"
             surfaced = status == "done" and worth_surfacing(t["last_result"], result,
                                                               self.db.profile()["proactivity"])
-            self.db.update("task_runs", run_id, finished=time.time(), status=status, summary=result,
+            self.db.update("task_runs", run_id, finished=self.db.clock.now(), status=status, summary=result,
                            surfaced=int(surfaced))
             if status == "done":
                 self.db.update("tasks", task_id, last_result=result)

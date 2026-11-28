@@ -1,7 +1,6 @@
 """Idea generation: concrete, actionable suggestions derived from goals, inbox, calendar and memory."""
 from __future__ import annotations
 
-import time
 
 from .db import DB
 
@@ -36,7 +35,8 @@ def generate(db: DB) -> list[int]:
     if unread >= 3:
         new.append((f"Clear {unread} unread emails", "I'll summarize them and flag anything that needs you.",
                     "Triage my inbox", None))
-    nxt_event = db.one("SELECT * FROM calendar WHERE start >= datetime('now','localtime') ORDER BY start")
+    nxt_event = db.one("SELECT * FROM calendar WHERE start >= ? ORDER BY start",
+                       (db.clock.dt().isoformat(timespec="minutes"),))
     if nxt_event:
         new.append((f"Prep for “{nxt_event['title']}”", f"Coming up {nxt_event['start'].replace('T', ' ')}.",
                     f"Make me a checklist to prepare for {nxt_event['title']}", None))
@@ -57,5 +57,5 @@ def generate(db: DB) -> list[int]:
             continue
         existing.add(title)
         ids.append(db.insert("ideas", title=title, body=body, prompt=prompt, goal_id=goal_id, source="wisp",
-                             created=time.time()))
+                             created=db.clock.now()))
     return ids

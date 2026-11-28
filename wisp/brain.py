@@ -131,8 +131,17 @@ def _clean_goal_title(text: str) -> str:
     return (t[:1].upper() + t[1:]) if t else "New goal"
 
 
-def _parse_when(text: str) -> datetime:
-    now = datetime.now().replace(second=0, microsecond=0)
+NOW_RE = re.compile(r"^Now: \w+ (\d{4}-\d{2}-\d{2} \d{2}:\d{2})\.", re.M)
+
+
+def prompt_now(system: str) -> datetime | None:
+    """The agent's notion of 'now' (from the system prompt), so the demo brain follows a simulated clock."""
+    m = NOW_RE.search(system or "")
+    return datetime.strptime(m.group(1), "%Y-%m-%d %H:%M") if m else None
+
+
+def _parse_when(text: str, now: datetime | None = None) -> datetime:
+    now = (now or datetime.now()).replace(second=0, microsecond=0)
     day = now
     low = text.lower()
     if "tomorrow" in low:
@@ -190,6 +199,7 @@ class DemoBrain(Brain):
     async def complete(self, messages: list[dict], tools: list[dict]) -> BrainReply:
         system = (messages[0].get("content") or "") if messages and messages[0].get("role") == "system" else ""
         chinese = "简体中文" in system  # Chinese mode: the agent's system prompt asks for Simplified Chinese
+        self._now = prompt_now(system)
         i = _last_user_index(messages)
         if i < 0:
             return self._answer("hi", [], chinese)
@@ -396,7 +406,7 @@ class DemoBrain(Brain):
 
         if re.search(r"\b(schedule|book|add)\b.*\b(tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|at \d)", low):
             if not results:
-                when = _parse_when(text)
+                when = _parse_when(text, getattr(self, "_now", None))
                 title = re.sub(r"\b(schedule|book|add)( a| an)?\b|\b(tomorrow|today|on \w+day|\w+day|at \d{1,2}(:\d{2})?\s*(am|pm)?)\b|"
                                r"\bto my calendar\b", "", text, flags=re.I).strip(" ,.") or "Event"
                 return call("calendar_create", title=title[:1].upper() + title[1:],

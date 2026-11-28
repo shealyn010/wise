@@ -5,7 +5,6 @@ import asyncio
 import json
 import mimetypes
 import re
-import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -18,6 +17,7 @@ from pydantic import BaseModel, Field
 from . import connectors, feed, ideas
 from .agent import Agent, workspace_listing
 from .brain import Brain, DemoBrain, OpenAIBrain
+from .clock import Clock
 from .config import Config
 from .db import DB
 from .events import EventBus
@@ -109,13 +109,13 @@ STARTER_TASKS = {
 }
 
 
-def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI:
+def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clock | None = None) -> FastAPI:
     cfg = cfg or Config()
     brain = brain or make_brain(cfg)  # fail on bad brain config (e.g. missing API key) before touching the DB
-    db = DB(cfg.db_path)
+    db = DB(cfg.db_path, clock)
     connectors.seed(db)
     # A pending approval belongs to a run that died with the previous process: nothing waits on it.
-    db.execute("UPDATE approvals SET status='expired', decided=? WHERE status='pending'", (time.time(),))
+    db.execute("UPDATE approvals SET status='expired', decided=? WHERE status='pending'", (db.clock.now(),))
     bus = EventBus()
     sentinel = Sentinel(db, bus, allow_private_egress=cfg.allow_private_egress)
     agent = Agent(cfg, db, bus, sentinel, brain)
@@ -220,7 +220,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
         if space_id is not None:
             need(db.get("spaces", space_id), "space")
         tid = db.insert("threads", title=_str(data, "title", max_len=80) or "New side chat", kind="side",
-                        space_id=space_id, created=time.time())
+                        space_id=space_id, created=db.clock.now())
         bus.publish("threads")
         return db.get("threads", tid)
 
@@ -349,7 +349,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
             raise HTTPException(400, "secret value is too short")
         db.execute("INSERT INTO secrets (name, value, host, created) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO "
                    "UPDATE SET value=excluded.value, host=excluded.host",
-                   (name, value, host, time.time()))
+                   (name, value, host, db.clock.now()))
         db.log("settings", f"Stored credential “{name}” in secure storage")
         return secrets_list()
 
@@ -418,7 +418,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
         if "status" in changes:
             if changes["status"] not in ("active", "done"):
                 raise HTTPException(400, "bad status")
-            changes["completed"] = time.time() if changes["status"] == "done" else None
+            changes["completed"] = db.clock.now() if changes["status"] == "done" else None
         db.update("goals", gid, **changes)
         bus.publish("goals")
         return db.get("goals", gid)
@@ -444,7 +444,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
     @app.post("/api/goals/{gid}/discuss")
     async def discuss_goal(gid: int):
         g = need(db.get("goals", gid), "goal")
-        tid = db.insert("threads", title=f"Goal: {g['title']}"[:80], kind="side", created=time.time())
+        tid = db.insert("threads", title=f"Goal: {g['title']}"[:80], kind="side", created=db.clock.now())
         bus.publish("threads")
         await agent.send(tid, f"Let's talk about my goal “{g['title']}” (goal #{gid}). Review progress on goal #{gid}.")
         return db.get("threads", tid)
@@ -573,7 +573,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
         # The card body can come from outside content (a background run summary), so the new chat starts
         # marked exactly like the main thread after a proactive post: tainted and untrusted.
         tid = db.insert("threads", title=c["title"][:80] or "Discuss", kind="side", tainted=c["untrusted"],
-                        untrusted=c["untrusted"], created=time.time())
+                        untrusted=c["untrusted"], created=db.clock.now())
         agent.post_message(tid, "agent", "text", f"**{c['title']}**\n\n{c['body']}")
         bus.publish("threads")
         return db.get("threads", tid)
@@ -598,9 +598,9 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None) -> FastAPI
     @app.post("/api/spaces")
     def space_create(data: dict = Body(...)):
         sid = db.insert("spaces", name=_str(data, "name", required=True, min_len=1, max_len=60),
-                        instructions=_str(data, "instructions", max_len=4000) or "", created=time.time())
+                        instructions=_str(data, "instructions", max_len=4000) or "", created=db.clock.now())
         tid = db.insert("threads", title=db.get("spaces", sid)["name"], kind="side", space_id=sid,
-                        created=time.time())
+                        created=db.clock.now())
         bus.publish("threads")
         return {**db.get("spaces", sid), "thread_id": tid}
 

@@ -4,9 +4,10 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-import time
 from pathlib import Path
 from typing import Any
+
+from .clock import Clock, RealClock
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS profile (
@@ -116,7 +117,8 @@ def _decode(row: sqlite3.Row | None) -> dict[str, Any] | None:
 class DB:
     """Thread-safe thin wrapper. All writes are tiny, so one lock is plenty."""
 
-    def __init__(self, path: Path | str):
+    def __init__(self, path: Path | str, clock: Clock | None = None):
+        self.clock = clock or RealClock()
         self.path = str(path)
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
@@ -141,7 +143,7 @@ class DB:
                     pass
             self._conn.execute("INSERT OR IGNORE INTO profile (id) VALUES (1)")
             if not self.one("SELECT id FROM threads WHERE kind='main'"):
-                self.insert("threads", title="Main", kind="main", created=time.time())
+                self.insert("threads", title="Main", kind="main", created=self.clock.now())
 
     # -- primitives ---------------------------------------------------------
     def execute(self, sql: str, params: tuple | list = ()) -> sqlite3.Cursor:
@@ -184,4 +186,4 @@ class DB:
         return self.get("profile", 1)
 
     def log(self, kind: str, summary: str, run_id: str | None = None, **detail: Any) -> int:
-        return self.insert("activity", ts=time.time(), run_id=run_id, kind=kind, summary=summary, detail=detail)
+        return self.insert("activity", ts=self.clock.now(), run_id=run_id, kind=kind, summary=summary, detail=detail)

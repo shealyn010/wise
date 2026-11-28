@@ -8,7 +8,6 @@ from __future__ import annotations
 import html
 import re
 import secrets
-import time
 from datetime import datetime, timedelta
 
 import httpx
@@ -31,7 +30,7 @@ def seed(db: DB) -> None:
     """Populate mock services once."""
     if db.one("SELECT id FROM mail LIMIT 1"):
         return
-    now = time.time()
+    now = db.clock.now()
     samples = [
         ("dentist@brightsmile.example", "Reminder: cleaning appointment Thursday 9:30",
          "Hi! This is a reminder of your dental cleaning on Thursday at 9:30am. Reply C to confirm.", 3),
@@ -51,7 +50,7 @@ def seed(db: DB) -> None:
     for sender, subject, body, hours_ago in samples:
         db.insert("mail", folder="inbox", sender=sender, recipient=ME, subject=subject, body=body,
                   ts=now - hours_ago * 3600, unread=1)
-    today = datetime.now().replace(minute=0, second=0, microsecond=0)
+    today = db.clock.dt().replace(minute=0, second=0, microsecond=0)
     events = [
         ("Weekly planning", 1, 9, 30, ""),
         ("Dentist cleaning", 3, 9, 60, "Bright Smile Dental"),
@@ -81,17 +80,17 @@ def mail_read(db: DB, mail_id: int) -> dict | None:
 
 def mail_send(db: DB, to: str, subject: str, body: str) -> int:
     return db.insert("mail", folder="sent", sender=ME, recipient=to, subject=subject, body=body,
-                     ts=time.time(), unread=0)
+                     ts=db.clock.now(), unread=0)
 
 
 def mail_receive(db: DB, sender: str, subject: str, body: str) -> int:
     return db.insert("mail", folder="inbox", sender=sender, recipient=ME, subject=subject, body=body,
-                     ts=time.time(), unread=1)
+                     ts=db.clock.now(), unread=1)
 
 
 # -- calendar ---------------------------------------------------------------------
 def calendar_list(db: DB, days: int = 14) -> list[dict]:
-    now = datetime.now()
+    now = db.clock.dt()
     lo = (now - timedelta(hours=12)).isoformat(timespec="minutes")
     hi = (now + timedelta(days=int(days))).isoformat(timespec="minutes")
     return db.all("SELECT * FROM calendar WHERE start >= ? AND start <= ? ORDER BY start", (lo, hi))
@@ -117,11 +116,25 @@ def shop_item(item_id: str) -> dict | None:
     return next((p for p in CATALOG if p["id"] == item_id), None)
 
 
-def issue_virtual_card(merchant: str, amount: float) -> dict:
+CARD_VALIDITY = 600  # seconds a single-use card stays valid
+
+
+def issue_virtual_card(merchant: str, amount: float, now: float) -> dict:
     """Single-use card bound to one merchant, one amount and a short validity window."""
     number = "4000" + "".join(str(secrets.randbelow(10)) for _ in range(12))
     return {"last4": number[-4:], "merchant": merchant, "amount": round(amount, 2),
-            "expires": time.time() + 600}
+            "expires": now + CARD_VALIDITY, "used": False}
+
+
+def charge_virtual_card(card: dict, merchant: str, amount: float, now: float) -> None:
+    """What the card network enforces: right merchant, exact amount, unexpired, once."""
+    if card["used"]:
+        raise ValueError("single-use card already used")
+    if now > card["expires"]:
+        raise ValueError("virtual card expired")
+    if card["merchant"] != merchant or abs(card["amount"] - round(amount, 2)) > 0.005:
+        raise ValueError("virtual card is bound to a different merchant or amount")
+    card["used"] = True
 
 
 def shop_buy(db: DB, item_id: str, qty: int = 1) -> dict:
@@ -129,9 +142,10 @@ def shop_buy(db: DB, item_id: str, qty: int = 1) -> dict:
     if not item:
         raise ValueError(f"unknown item {item_id}")
     amount = round(item["price"] * int(qty), 2)
-    card = issue_virtual_card(item["merchant"], amount)
+    card = issue_virtual_card(item["merchant"], amount, db.clock.now())
+    charge_virtual_card(card, item["merchant"], amount, db.clock.now())
     oid = db.insert("orders", merchant=item["merchant"], item=item["name"], qty=int(qty), amount=amount,
-                    card="•••• " + card["last4"], created=time.time())
+                    card="•••• " + card["last4"], created=db.clock.now())
     return {"order_id": oid, "item": item["name"], "qty": int(qty), "amount": amount,
             "merchant": item["merchant"], "card": "single-use •••• " + card["last4"]}
 

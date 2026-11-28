@@ -13,7 +13,6 @@ import ipaddress
 import json
 import re
 import socket
-import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 from urllib.parse import quote, quote_plus, urlparse
@@ -197,7 +196,7 @@ class Sentinel:
         return action.target
 
     def _matching_grant(self, action: Action) -> dict | None:
-        now = time.time()
+        now = self.db.clock.now()
         target = self._grant_target(action)
         for g in self.db.all("SELECT * FROM grants WHERE connector=? AND method=?", (action.connector, action.method)):
             if g["target"] != target:
@@ -218,7 +217,7 @@ class Sentinel:
         self.db.insert(
             "grants", connector=action.connector, method=action.method, target=self._grant_target(action),
             scope=scope, task_id=action.task_id, run_id=action.run_id,
-            expires=time.time() + 3600 if scope == "hour" else None, created=time.time(),
+            expires=self.db.clock.now() + 3600 if scope == "hour" else None, created=self.db.clock.now(),
         )
 
     def revoke(self, grant_id: int) -> None:
@@ -227,7 +226,7 @@ class Sentinel:
     # -- human in the loop ------------------------------------------------------
     def create_approval(self, action: Action, decision: Decision, thread_id: int | None) -> dict:
         aid = self.db.insert(
-            "approvals", created=time.time(), run_id=action.run_id, task_id=action.task_id, thread_id=thread_id,
+            "approvals", created=self.db.clock.now(), run_id=action.run_id, task_id=action.task_id, thread_id=thread_id,
             connector=action.connector, method=action.method, action_class=action.action_class,
             target=action.target, purpose=action.purpose or decision.reason, reason=decision.reason,
             params=action.params,
@@ -260,7 +259,7 @@ class Sentinel:
             raise ValueError(f"scope '{scope}' not offered for this request")
         status = "allowed" if allow else "denied"
         self.db.update("approvals", approval_id, status=status, grant_scope=scope if allow else None,
-                       decided=time.time())
+                       decided=self.db.clock.now())
         if allow:
             self.grant(Action(row["connector"], row["method"], row["action_class"], row["target"],
                               run_id=row["run_id"], task_id=row["task_id"]), scope)
@@ -277,7 +276,7 @@ class Sentinel:
         row = self.db.get("approvals", approval_id)
         if row is None or row["status"] != "pending":
             return
-        self.db.update("approvals", approval_id, status="expired", decided=time.time())
+        self.db.update("approvals", approval_id, status="expired", decided=self.db.clock.now())
         fut = self._waiters.pop(approval_id, None)
         if fut and not fut.done():
             fut.set_result((False, None))
@@ -294,7 +293,7 @@ class Sentinel:
 
     def expire_run(self, run_id: str) -> None:
         for row in self.db.all("SELECT id FROM approvals WHERE run_id=? AND status='pending'", (run_id,)):
-            self.db.update("approvals", row["id"], status="expired", decided=time.time())
+            self.db.update("approvals", row["id"], status="expired", decided=self.db.clock.now())
             fut = self._waiters.pop(row["id"], None)
             if fut and not fut.done():
                 fut.set_result((False, None))

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import re
-import time
 from datetime import datetime
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -247,7 +246,7 @@ async def h_memory_write(ctx, a):
 
 
 async def h_artifact_create(ctx, a):
-    now = time.time()
+    now = ctx.db.clock.now()
     aid = ctx.db.insert("artifacts", title=a["title"], kind=a.get("kind", "html"), content=a["content"],
                         thread_id=ctx.thread_id, created=now, updated=now)
     if ctx.post:
@@ -260,7 +259,7 @@ async def h_artifact_update(ctx, a):
     row = ctx.db.get("artifacts", int(a["id"]))
     if not row:
         return f"No artifact {a['id']}."
-    ctx.db.update("artifacts", row["id"], content=a["content"], updated=time.time())
+    ctx.db.update("artifacts", row["id"], content=a["content"], updated=ctx.db.clock.now())
     ctx.bus.publish("artifact", id=row["id"])
     return f"Artifact #{row['id']} updated."
 
@@ -269,9 +268,9 @@ def create_goal(db: DB, title: str, steps: list[str] | None = None, category: st
                 parent_id: int | None = None, notes: str = "") -> int:
     pos = (db.one("SELECT COALESCE(MAX(position), -1) + 1 AS p FROM goals WHERE parent_id IS ?", (parent_id,)) or {"p": 0})["p"]
     gid = db.insert("goals", parent_id=parent_id, title=title, notes=notes, category=category,
-                    position=pos, created=time.time())
+                    position=pos, created=db.clock.now())
     for i, s in enumerate(steps or []):
-        db.insert("goals", parent_id=gid, title=s, category=category, position=i, created=time.time())
+        db.insert("goals", parent_id=gid, title=s, category=category, position=i, created=db.clock.now())
     return gid
 
 
@@ -292,7 +291,7 @@ async def h_goal_update(ctx, a):
         changes["title"] = a["title"]
     if a.get("status") in ("active", "done"):
         changes["status"] = a["status"]
-        changes["completed"] = time.time() if a["status"] == "done" else None
+        changes["completed"] = ctx.db.clock.now() if a["status"] == "done" else None
     if a.get("notes") is not None:
         changes["notes"] = a["notes"]
     ctx.db.update("goals", row["id"], **changes)
@@ -316,8 +315,8 @@ def create_task(db: DB, title: str, instruction: str, every_minutes: int, goal_i
                 first_run_in: float | None = None) -> int:
     every = max(1, int(every_minutes))
     return db.insert("tasks", goal_id=goal_id, title=title, instruction=instruction, interval_minutes=every,
-                     next_run=time.time() + (every * 60 if first_run_in is None else first_run_in),
-                     created=time.time())
+                     next_run=db.clock.now() + (every * 60 if first_run_in is None else first_run_in),
+                     created=db.clock.now())
 
 
 async def h_task_schedule(ctx, a):
@@ -340,7 +339,7 @@ async def h_task_cancel(ctx, a):
 
 
 async def h_space_create(ctx, a):
-    now = time.time()
+    now = ctx.db.clock.now()
     sid = ctx.db.insert("spaces", name=a["name"].strip(), instructions=(a.get("instructions") or "").strip(),
                         created=now)
     tid = ctx.db.insert("threads", title=a["name"].strip(), kind="side", space_id=sid, created=now)
@@ -359,7 +358,7 @@ def _need_space(a: dict) -> str | None:
 
 async def h_idea_add(ctx, a):
     iid = ctx.db.insert("ideas", title=a["title"], body=a.get("body", ""), prompt=a.get("prompt") or a["title"],
-                        goal_id=a.get("goal_id"), source="agent", created=time.time())
+                        goal_id=a.get("goal_id"), source="agent", created=ctx.db.clock.now())
     ctx.bus.publish("ideas")
     return f"Idea #{iid} added to the Ideas tab."
 

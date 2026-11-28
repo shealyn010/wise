@@ -41,9 +41,9 @@ def cfg(tmp_path):
 
 
 class Stack:
-    def __init__(self, cfg, brain=None, resolver=None):
+    def __init__(self, cfg, brain=None, resolver=None, clock=None):
         self.cfg = cfg
-        self.db = DB(cfg.db_path)
+        self.db = DB(cfg.db_path, clock)
         seed(self.db)
         for c in ("mail", "calendar", "shop"):
             self.db.execute("UPDATE connections SET connected=1 WHERE id=?", (c,))
