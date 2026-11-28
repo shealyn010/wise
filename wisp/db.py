@@ -187,7 +187,13 @@ class DB:
                         "ALTER TABLE messages ADD COLUMN untrusted INTEGER NOT NULL DEFAULT -1",
                         # P3: why the next run happens early (an event), built by Wisp itself: trusted text.
                         "ALTER TABLE goals ADD COLUMN wake_reason TEXT NOT NULL DEFAULT ''",
-                        "ALTER TABLE tasks ADD COLUMN wake_reason TEXT NOT NULL DEFAULT ''"):
+                        "ALTER TABLE tasks ADD COLUMN wake_reason TEXT NOT NULL DEFAULT ''",
+                        # Real mailbox binding: where a message came from (demo seed / imap account).
+                        "ALTER TABLE mail ADD COLUMN source TEXT NOT NULL DEFAULT 'demo'",
+                        "ALTER TABLE mail ADD COLUMN account TEXT NOT NULL DEFAULT ''",
+                        "ALTER TABLE mail ADD COLUMN uid INTEGER",
+                        "ALTER TABLE mail ADD COLUMN message_id TEXT NOT NULL DEFAULT ''",
+                        "CREATE INDEX IF NOT EXISTS ix_mail_account_uid ON mail(account, uid)"):
                 try:  # upgrade databases created by older versions
                     self._conn.execute(ddl)
                 except sqlite3.OperationalError:

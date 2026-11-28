@@ -68,6 +68,8 @@ def seed(db: DB) -> None:
 # -- mail -----------------------------------------------------------------------
 def mail_list(db: DB, folder: str = "inbox", limit: int = 10, unread_only: bool = False) -> list[dict]:
     sql = "SELECT id, sender, subject, ts, unread FROM mail WHERE folder=?"
+    if real_mail_bound(db):  # once a real mailbox is bound, the demo seed stays out of the way
+        sql += " AND source!='demo'"
     if unread_only:
         sql += " AND unread=1"
     return db.all(sql + " ORDER BY ts DESC LIMIT ?", (folder, max(1, min(int(limit), 50))))
@@ -75,7 +77,10 @@ def mail_list(db: DB, folder: str = "inbox", limit: int = 10, unread_only: bool 
 
 def mail_read(db: DB, mail_id: int) -> dict | None:
     # The agent reading a message doesn't mark it read for the user.
-    return db.get("mail", int(mail_id))
+    row = db.get("mail", int(mail_id))
+    if row and row.get("source") == "demo" and real_mail_bound(db):
+        return None
+    return row
 
 
 def mail_send(db: DB, to: str, subject: str, body: str) -> int:
@@ -83,12 +88,16 @@ def mail_send(db: DB, to: str, subject: str, body: str) -> int:
                      ts=db.clock.now(), unread=0)
 
 
-def mail_receive(db: DB, sender: str, subject: str, body: str) -> int:
+def mail_receive(db: DB, sender: str, subject: str, body: str, emit: bool = True) -> int:
     mid = db.insert("mail", folder="inbox", sender=sender, recipient=ME, subject=subject, body=body,
                     ts=db.clock.now(), unread=1)
-    # Durable, so a wake-up isn't lost if the process restarts before the next scheduler tick.
-    db.insert("domain_events", kind="mail.received", ref_id=mid, ts=db.clock.now())
+    if emit:  # durable, so a wake-up isn't lost if the process restarts before the next scheduler tick
+        db.insert("domain_events", kind="mail.received", ref_id=mid, ts=db.clock.now())
     return mid
+
+
+def real_mail_bound(db: DB) -> bool:
+    return db.one("SELECT 1 FROM mail WHERE source='imap' LIMIT 1") is not None
 
 
 def mail_matches(sub: dict, mail: dict) -> bool:
