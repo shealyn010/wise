@@ -514,7 +514,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         return {"ok": True}
 
     @app.delete("/api/goals/{gid}")
-    def delete_goal(gid: int):
+    async def delete_goal(gid: int):  # async: cancelling a running goal must happen on the event loop
         need(db.get("goals", gid), "goal")
         ids, frontier = {gid}, [gid]
         while frontier:
@@ -530,6 +530,8 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         db.execute(f"DELETE FROM goal_log WHERE goal_id IN ({marks})", ids)
         db.execute(f"DELETE FROM goal_runs WHERE goal_id IN ({marks})", ids)
         db.execute(f"DELETE FROM subscriptions WHERE owner_kind='goal' AND owner_id IN ({marks})", ids)
+        task_ids = [r["id"] for r in db.all(f"SELECT id FROM tasks WHERE goal_id IN ({marks})", ids)]
+        sentinel.forget_owner(goal_ids=ids, task_ids=task_ids)
         # A check-in for a goal that no longer exists is pointless: remove linked background tasks too.
         db.execute(f"DELETE FROM tasks WHERE goal_id IN ({marks})", ids)
         bus.publish("tasks")
@@ -577,11 +579,12 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         return db.get("tasks", tid)
 
     @app.delete("/api/tasks/{tid}")
-    def delete_task(tid: int):
+    async def delete_task(tid: int):
         need(db.get("tasks", tid), "task")
         scheduler.cancel(tid)
         db.execute("DELETE FROM tasks WHERE id=?", (tid,))
         db.execute("DELETE FROM subscriptions WHERE owner_kind='task' AND owner_id=?", (tid,))
+        sentinel.forget_owner(task_ids=[tid])
         bus.publish("tasks")
         return {"ok": True}
 

@@ -292,9 +292,13 @@ def create_goal(db: DB, title: str, steps: list[str] | None = None, category: st
     return gid
 
 
+GOAL_TITLE_MAX, GOAL_NOTES_MAX, GOAL_STEPS_MAX = 200, 2000, 30
+
+
 async def h_goal_create(ctx, a):
-    gid = create_goal(ctx.db, a["title"], a.get("steps") or [], a.get("category", "Personal"),
-                      a.get("parent_id"), a.get("notes", ""))
+    steps = [str(x)[:GOAL_TITLE_MAX] for x in (a.get("steps") or [])][:GOAL_STEPS_MAX]
+    gid = create_goal(ctx.db, str(a["title"])[:GOAL_TITLE_MAX], steps, str(a.get("category", "Personal"))[:40],
+                      a.get("parent_id"), str(a.get("notes") or "")[:GOAL_NOTES_MAX])
     ctx.db.log("goal", f"Created goal “{a['title']}” with {len(a.get('steps') or [])} steps", ctx.run_id, goal_id=gid)
     ctx.bus.publish("goals")
     return f"Goal #{gid} created."
@@ -306,12 +310,12 @@ async def h_goal_update(ctx, a):
         return f"No goal {a['id']}."
     changes = {}
     if a.get("title"):
-        changes["title"] = a["title"]
+        changes["title"] = str(a["title"])[:GOAL_TITLE_MAX]
     if a.get("status") in ("active", "done"):
         changes["status"] = a["status"]
         changes["completed"] = ctx.db.clock.now() if a["status"] == "done" else None
     if a.get("notes") is not None:
-        changes["notes"] = a["notes"]
+        changes["notes"] = str(a["notes"])[:GOAL_NOTES_MAX]
     ctx.db.update("goals", row["id"], **changes)
     ctx.bus.publish("goals")
     return f"Goal #{row['id']} updated."
@@ -404,12 +408,15 @@ UNIT_SECONDS = {"m": 60, "h": 3600, "d": 86400, "w": 604800}
 
 
 def parse_when(when: str, now: float) -> float:
-    """'+30m', '+2h', '3d', '1 week' or an ISO date/time -> epoch seconds."""
+    """'+30m', '+2h', '3d', '1 week' or an ISO date/time -> epoch seconds. Raises ValueError if unusable."""
     w = str(when).strip()
     m = WHEN_RE.match(w)
-    if m:
-        return now + float(m.group(1)) * UNIT_SECONDS[m.group(2)[0].lower()]
-    return datetime.fromisoformat(w).timestamp()
+    try:
+        if m:
+            return now + float(m.group(1)) * UNIT_SECONDS[m.group(2)[0].lower()]
+        return datetime.fromisoformat(w).timestamp()
+    except (OSError, OverflowError) as e:  # e.g. dates before 1970 on Windows
+        raise ValueError(f"unusable time {w!r}") from e
 
 
 def goal_log(db: DB, goal_id: int, kind: str, text: str, run_id: str | None = None,
@@ -630,14 +637,17 @@ def build_tools() -> dict[str, Tool]:
              _obj({"title": S, "steps": {"type": "array", "items": S}, "category": S, "notes": S, "parent_id": I},
                   ["title"]), h_goal_create,
              # Steps are what an autopilot run later works on: after outside content, creating them needs an OK.
-             _goal_act("goal_create", lambda a: f"Create the goal “{a.get('title')}”"
-                       + (f" with steps: {'; '.join(map(str, a.get('steps') or []))[:300]}" if a.get("steps") else ""),
+             _goal_act("goal_create", lambda a: f"Create the goal “{str(a.get('title'))[:GOAL_TITLE_MAX]}”"
+                       + (f" with steps: {'; '.join(str(x)[:GOAL_TITLE_MAX] for x in (a.get('steps') or [])[:GOAL_STEPS_MAX])}"
+                          if a.get("steps") else "")
+                       + (f". Notes: {str(a['notes'])[:GOAL_NOTES_MAX]}" if a.get("notes") else ""),
                        target=lambda ctx, a: f"goal:{a['parent_id']}" if a.get("parent_id") else "goal:new")),
         Tool("goal_update", "Rename, annotate or complete/reactivate a goal or step.",
              _obj({"id": I, "title": S, "status": {"type": "string", "enum": ["active", "done"]}, "notes": S},
                   ["id"]), h_goal_update,
-             _goal_act("goal_update", lambda a: f"Change goal #{a.get('id')}: "
-                       + ", ".join(f"{k}={str(a[k])[:80]}" for k in ("title", "status", "notes") if k in a),
+             _goal_act("goal_update", lambda a: f"Change goal #{a.get('id')}: " + "; ".join(
+                       f"{k} → {str(a[k])[:GOAL_NOTES_MAX if k == 'notes' else GOAL_TITLE_MAX]}"
+                       for k in ("title", "status", "notes") if k in a),
                        target=lambda ctx, a: f"goal:{a.get('id')}")),
         Tool("goal_autopilot", "Turn autopilot on or off for a top-level goal: with it on, you work on the goal "
                                "in the background across days, waking yourself up as needed.",

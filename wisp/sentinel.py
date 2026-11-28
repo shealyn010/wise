@@ -166,6 +166,15 @@ class Sentinel:
             if (action.goal_id is not None and action.target.startswith("goal:")
                     and self._goal_root(action.target) != action.goal_id):
                 return Decision("deny", "a goal run may only change its own goal")
+            # Lasting changes after outside content: always the user's call, one at a time. Checked before
+            # grants, so an earlier "always"/"hour"/"goal" grant can't let injected text into memory, tasks or
+            # goal titles/notes/steps. (Goal bookkeeping is labelled instead; artifacts have their own rule.)
+            if action.untrusted_seen and action.method not in GOAL_BOOKKEEPING | {"artifact_create"}:
+                return Decision("ask", "this conversation has read outside content (email or web), so lasting "
+                                       "changes to memory, tasks and goals need your OK", ["once"])
+            if action.goal_id is not None and action.method == "task_schedule":
+                # New recurring work isn't bound by the goal's budget or settings.
+                return Decision("ask", "a background goal run wants to schedule recurring work", ["once"])
         if self._matching_grant(action):
             return Decision("allow", "matches an existing grant")
         if action.action_class == "purchase":
@@ -245,11 +254,29 @@ class Sentinel:
                 return g
             if g["scope"] == "run" and action.run_id and g["run_id"] == action.run_id:
                 return g
-            if g["scope"] == "task" and action.task_id and g["task_id"] == action.task_id:
+            if g["scope"] == "task" and action.task_id and g["task_id"] == action.task_id \
+                    and self._owner_predates("tasks", action.task_id, g):
                 return g
-            if g["scope"] == "goal" and action.goal_id and g["goal_id"] == action.goal_id:
+            if g["scope"] == "goal" and action.goal_id and g["goal_id"] == action.goal_id \
+                    and self._owner_predates("goals", action.goal_id, g):
                 return g
         return None
+
+    def _owner_predates(self, table: str, owner_id: int, grant: dict) -> bool:
+        """A task/goal grant only covers the task/goal it was given for, not a later one that reused its id."""
+        owner = self.db.get(table, owner_id)
+        # No owner row: nothing can run under that id, so there is nothing to protect.
+        return owner is None or owner["created"] <= grant["created"]
+
+    def forget_owner(self, *, goal_ids: list[int] = (), task_ids: list[int] = ()) -> None:
+        """A deleted goal/task takes its grants and pending approvals with it."""
+        for col, ids in (("goal_id", goal_ids), ("task_id", task_ids)):
+            if not ids:
+                continue
+            marks = ",".join("?" * len(ids))
+            self.db.execute(f"DELETE FROM grants WHERE {col} IN ({marks})", list(ids))
+            for row in self.db.all(f"SELECT id FROM approvals WHERE status='pending' AND {col} IN ({marks})", list(ids)):
+                self.expire(row["id"])
 
     def grant(self, action: Action, scope: str) -> None:
         if scope == "once":

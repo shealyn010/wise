@@ -342,7 +342,11 @@ class Agent:
             return f"ERROR: arguments for {name} must be an object"
         self.set_status(STATUS_LABELS.get(name, f"Using {name}"))
         self.db.log("tool", activity_line(name, args), ctx.run_id, tool=name, args=describe_args(args))
-        if tool.validate and (problem := tool.validate(args)):
+        try:
+            problem = tool.validate(args) if tool.validate else None
+        except Exception as e:  # a malformed argument must not take the whole run down
+            problem = f"invalid arguments ({e})"
+        if problem:
             return f"ERROR: {problem}"
         action = tool.action(ctx, args) if tool.action else None
         if action is not None:
@@ -462,12 +466,14 @@ class Agent:
 
     async def background(self, instruction: str, task_id: int | None = None, goal_id: int | None = None,
                          extra_system: str = "", tainted: bool = False, untrusted: bool = False,
-                         run_id: str | None = None) -> tuple[str, RunContext]:
+                         run_id: str | None = None, on_ctx=None) -> tuple[str, RunContext]:
         """A clean-context background run. Nothing from earlier runs is carried except `extra_system`
         (structured state the caller builds), and the taint flags that state carries."""
         run_id = run_id or uuid.uuid4().hex[:12]
         ctx = RunContext(self.db, self.bus, self.sentinel, self.cfg.workspace, run_id, None, task_id=task_id,
                          goal_id=goal_id, tainted=tainted, untrusted_seen=untrusted)
+        if on_ctx:  # lets the caller account for a run that later fails (tokens, labels)
+            on_ctx(ctx)
         system = self.system_prompt(background=True) + (("\n\n" + extra_system) if extra_system else "")
         messages = [{"role": "system", "content": system}, {"role": "user", "content": instruction}]
         self._active += 1

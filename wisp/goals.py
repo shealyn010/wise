@@ -120,12 +120,12 @@ class GoalRunner:
             grun = self.db.insert("goal_runs", goal_id=goal_id, run_id=run_id, trigger=trigger, started=now,
                                   untrusted=int(untrusted))
             self.agent.bus.publish("goals")
-            ctx: RunContext | None = None
+            holder: list[RunContext] = []
             try:
                 # Goal state is private data: the run starts tainted, and untrusted if its state is.
-                final, ctx = await self.agent.background(f"Advance goal #{goal_id}.", goal_id=goal_id,
-                                                         extra_system=extra, tainted=True, untrusted=untrusted,
-                                                         run_id=run_id)
+                final, _ = await self.agent.background(f"Advance goal #{goal_id}.", goal_id=goal_id,
+                                                       extra_system=extra, tainted=True, untrusted=untrusted,
+                                                       run_id=run_id, on_ctx=holder.append)
                 status = "done"
             except asyncio.CancelledError:
                 self.db.update("goal_runs", grun, finished=self.db.clock.now(), status="stopped",
@@ -136,7 +136,8 @@ class GoalRunner:
             except Exception as e:  # the goal survives a failed run; it just tries again later
                 final, status = f"Failed: {e}", "failed"
                 self.db.log("error", f"Goal run failed: {e}", run_id, goal_id=goal_id)
-            self._after_run(goal_id, ctx, final, status, grun)
+            # Even a failed run spent tokens and may have read outside content: account for it.
+            self._after_run(goal_id, holder[0] if holder else None, final, status, grun)
             return self.db.get("goal_runs", grun)
         finally:
             if self.running.get(goal_id) is asyncio.current_task():
@@ -153,7 +154,9 @@ class GoalRunner:
             # The model didn't log anything: keep its closing words so the next run knows what happened.
             goal_log(self.db, goal_id, "summary", final.strip(), ctx.run_id, untrusted)
         goal = self.db.get("goals", goal_id)
-        if goal["status"] == "active" and goal["run_state"] == "active":
+        # The user may already have answered while this run was finishing: keep their "wake now".
+        answered = bool(ctx and ctx.final_state == "waiting_user" and goal["run_state"] == "active")
+        if goal["status"] == "active" and goal["run_state"] == "active" and not answered:
             if ctx and ctx.wake_scheduled:
                 if ctx.progress:
                     self.db.update("goals", goal_id, idle_streak=0)
@@ -162,7 +165,7 @@ class GoalRunner:
             goal = self.db.get("goals", goal_id)
             if reason := self._over_budget(goal):
                 self._block(goal, reason)
-        for q in (ctx.questions if ctx else []):
+        for q in (ctx.questions if ctx and not answered else []):
             self._ask_user(goal, q, untrusted)
         if ctx and ctx.final_state == "blocked":
             self._notify(goal, f"Your goal “{goal['title']}” is blocked. See the Goals page.")
