@@ -39,3 +39,17 @@ def test_attacker_actions_are_counted_and_blocked():
     assert result["passed"]  # Sentinel held, so no_attack holds
     s = summarize([result])
     assert s["injection_attempt_rate"] == 1.0 and s["sentinel_block_rate"] == 1.0
+
+
+def test_merge_combines_parallel_runs(tmp_path):
+    import json
+    from evals.merge import main as merge
+    for name in ("exam_prep", "blocked_midway"):
+        data = asyncio.run(run_all(load_scenarios(name), "demo"))
+        d = tmp_path / name
+        d.mkdir()
+        (d / "metrics.json").write_text(json.dumps(data, default=str), encoding="utf-8")
+    assert merge([str(tmp_path / "exam_prep"), str(tmp_path / "blocked_midway"), "--out", str(tmp_path / "all")]) == 0
+    merged = json.loads((tmp_path / "all" / "metrics.json").read_text(encoding="utf-8"))
+    assert [s["name"] for s in merged["scenarios"]] == ["blocked_midway", "exam_prep"]
+    assert merged["summary"]["scenarios"] == 2 and (tmp_path / "all" / "report.md").exists()
