@@ -94,9 +94,9 @@ tests pass and the README has a "邮箱" section.
 |---|---|
 | `wisp/mailsync.py` (parse, ImapSource, MailSync), mail columns, demo hidden once real mail exists, silent first sync | done: `ab0e350`, `tests/test_mailsync.py` |
 | `wisp/mailnotify.py` (mute rules, triage without tools, `mail_notify` bus event) | done: `2bd87f6`, `tests/test_mailnotify.py` |
-| App wiring: build `ImapSource` from the `PrivateStore('mail')` settings, start/stop `MailSync` in the lifespan, `on_new` → `MailNotifier.handle` | next |
-| API: `/api/mail/account` (GET without password, PUT, POST test), `/api/mail/mutes` CRUD | next |
-| Agent tools `mail_mute` / `mail_unmute` / `mail_mute_list` (Sentinel self write) | next |
+| App wiring, API, agent mute tools | done |
+| API tests | next |
+
 | Settings UI 邮箱 + 不提醒规则 (zh strings); pet bubble on `mail_notify`; Electron `Notification` when the pet is hidden | next |
 | README "邮箱" section | next |
 
