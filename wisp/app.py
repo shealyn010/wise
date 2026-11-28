@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import avatar, connectors, feed, ideas
+from . import avatar, connectors, feed, handoff, ideas
 from .agent import Agent, workspace_listing
 from .brain import Brain, DemoBrain, OpenAIBrain, RoutedBrain
 from .clock import Clock
@@ -237,6 +237,11 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         db.update("profile", 1, **allowed)
         bus.publish("profile")
         return db.profile()
+
+    @app.get("/api/handoffs")
+    def list_handoffs():
+        """What background work handed over and what happened to it (delivered / held / kept quiet, and why)."""
+        return handoff.recent(db)
 
     # ---------------------------------------------------------------- avatar (candidates → active)
     @app.get("/api/avatars")

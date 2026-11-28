@@ -248,7 +248,10 @@ function renderMessage(m) {
       <button data-avatar-use="${id}" ${live ? "disabled" : ""}>${live ? "In use" : "Use this avatar"}</button></div></div>`;
   }
   if (m.kind === "options") return `<div class="options"><span>${esc(m.content)}</span><div class="row">${(m.meta.options || []).map((o) => `<button data-option="${esc(o)}">${esc(o)}</button>`).join("")}</div></div>`;
-  if (m.kind === "proactive") return `<div class="msg proactive"><span class="via">From your background task “${esc(m.meta.task_title || "")}”</span><div class="md">${md(m.content)}</div></div>`;
+  if (m.kind === "proactive") {
+    const via = { lookback: "From looking back at our chat", look: "From my check-in", goal: "From your goal" }[m.meta.origin];
+    return `<div class="msg proactive"><span class="via">${via ? `${via}: “${esc(m.meta.task_title || "")}”` : `From your background task “${esc(m.meta.task_title || "")}”`}</span><div class="md">${md(m.content)}</div></div>`;
+  }
   if (m.kind === "notice") return `<div class="msg notice">${esc(m.content)}</div>`;
   const body = m.role === "agent" ? `<div class="md">${md(m.content)}</div>` : esc(m.content);
   return `<div class="msg ${m.role}">${body}</div><div class="msg-actions"><button class="link" data-del="${m.id}">Delete</button></div>`;

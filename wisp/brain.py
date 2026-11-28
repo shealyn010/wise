@@ -245,6 +245,9 @@ class DemoBrain(Brain):
         self._system = system
         if not tools and system.startswith(SUMMARIZER_PROMPT[:40]):
             return self._summarize(messages[-1]["content"])
+        if not tools and system.startswith("HANDOFF REBUILD"):  # offline: the piece still stands as written
+            piece = re.search(r"Piece:\n(.*?)\n\nChanged facts:", messages[-1]["content"], re.S)
+            return BrainReply(piece.group(1).strip() if piece else "SKIP")
         if not tools and system.startswith(ACCEPT_PROMPT[:40]):
             open_steps = re.findall(r"^\[\d+\] ○ ", messages[-1]["content"], re.M)
             return BrainReply("REJECT: steps are still open" if open_steps else "ACCEPT")

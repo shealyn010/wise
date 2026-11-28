@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import re
 
+from . import handoff
 from .agent import Agent
 from .connectors import mail_matches
 from .db import DB
@@ -195,11 +196,14 @@ class Scheduler:
             if status == "done":
                 self.db.update("tasks", task_id, last_result=result)
             if surfaced:
-                # A background summary carries private data and outside content into Main's history.
-                self.db.update("threads", self.db.main_thread_id, tainted=1, untrusted=1)
-                self.agent.post_message(self.db.main_thread_id, "agent", "proactive", result,
-                                        {"task_id": task_id, "task_title": t["title"]}, untrusted=True)
-                self.db.log("proactive", f"Told you about “{t['title']}”", None, task_id=task_id)
+                # Never posted directly: handed off and re-checked against the current facts first. The user
+                # scheduled this task, so its result is something they're waiting for (not held as mere info).
+                # Labelled as before: private data and outside content.
+                hid = handoff.submit(self.db, "task", task_id, t["title"], result, ctx.refs if ctx else (),
+                                     kind="awaited", untrusted=True, tainted=True)
+                delivered = await self.agent.deliverer.process(hid) == "delivered"
+                if not delivered:
+                    self.db.update("task_runs", run_id, surfaced=0)
             self.agent.bus.publish("tasks")
             return self.db.get("task_runs", run_id)
         finally:

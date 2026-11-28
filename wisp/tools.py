@@ -34,6 +34,7 @@ class RunContext:
     asked_user: bool = False
     has_new_message: Callable[[], bool] | None = None  # set by interactive runs
     notes: list[str] = field(default_factory=list)
+    refs: list[str] = field(default_factory=list)  # facts this run relied on ('mail:5', 'event:2'): hand-off checks
     # Goal Runner (P1): set when this background run is advancing one goal.
     goal_id: int | None = None
     progress: bool = False  # logged progress or finished a step this run
@@ -170,6 +171,7 @@ async def h_mail_read(ctx, a):
     row = C.mail_read(ctx.db, a["id"])
     if not row:
         return f"No message with id {a['id']}."
+    ctx.refs.append(f"mail:{row['id']}")
     body, n = filter_sensitive_email(row["body"])
     subject, n2 = filter_sensitive_email(row["subject"])
     n += n2

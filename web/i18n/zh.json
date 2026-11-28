@@ -375,6 +375,9 @@
       "(\\d+) actions? waiting for your approval",
       "$1 个操作等待你的审批"
     ],
+    ["From looking back at our chat: “(.+)”", "回顾我们的对话：「$1」"],
+    ["From my check-in: “(.+)”", "来自定时巡视：「$1」"],
+    ["From your goal: “(.+)”", "来自你的目标：「$1」"],
     [
       "From your background task “(.+)”",
       "来自你的后台任务「$1」"

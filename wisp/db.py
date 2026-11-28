@@ -132,9 +132,18 @@ CREATE TABLE IF NOT EXISTS avatars (
 CREATE TABLE IF NOT EXISTS spaces (
     id INTEGER PRIMARY KEY, name TEXT NOT NULL, instructions TEXT NOT NULL DEFAULT '', created REAL NOT NULL
 );
+-- Proactive hand-offs: a finished background piece + the facts it relied on (refs: {ref: view when prepared}).
+CREATE TABLE IF NOT EXISTS handoffs (
+    id INTEGER PRIMARY KEY, origin TEXT NOT NULL, origin_id INTEGER, title TEXT NOT NULL DEFAULT '',
+    artifact TEXT NOT NULL, question TEXT NOT NULL DEFAULT '', options TEXT NOT NULL DEFAULT '[]',
+    kind TEXT NOT NULL DEFAULT 'info', refs TEXT NOT NULL DEFAULT '{}', untrusted INTEGER NOT NULL DEFAULT 1,
+    tainted INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'pending', reason TEXT NOT NULL DEFAULT '',
+    created REAL NOT NULL, decided REAL, message_id INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_handoffs_status ON handoffs(status);
 """
 
-JSON_COLUMNS = {"meta", "detail", "params", "options"}
+JSON_COLUMNS = {"meta", "detail", "params", "options", "refs"}
 
 
 def _decode(row: sqlite3.Row | None) -> dict[str, Any] | None:
