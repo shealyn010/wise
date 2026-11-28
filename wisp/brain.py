@@ -102,8 +102,9 @@ class OpenAIBrain(Brain):
         return f"{self.name}:{self.model}"
 
     async def complete(self, messages: list[dict], tools: list[dict]) -> BrainReply:
-        payload = {"model": self.model, "messages": self._outgoing(messages), "tools": tools,
-                   "tool_choice": "auto", "temperature": 0.3}
+        payload = {"model": self.model, "messages": self._outgoing(messages), "temperature": 0.3}
+        if tools:  # strict OpenAI-compatible APIs reject an empty tools array
+            payload.update(tools=tools, tool_choice="auto")
         async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client:
             r = await client.post(f"{self.base_url}/chat/completions", json=payload,
                                   headers={"Authorization": f"Bearer {self.api_key}"})

@@ -110,8 +110,11 @@ class GoalRunner:
             reason = goal["wake_reason"]
             if reason and trigger == "schedule":
                 trigger = "event"
-            # The wake is consumed: the run must schedule the next one (or the back-off will).
-            self.db.update("goals", goal_id, wakes_used=goal["wakes_used"] + 1, next_wake_at=None, wake_reason="")
+            # The wake is consumed: the run must schedule the next one (or the back-off will). Event wakes don't
+            # count against the wake budget (outsiders send the mail; a flood mustn't exhaust it) -- the scheduler
+            # caps them per day instead, and their tokens still count against the token budget.
+            used = goal["wakes_used"] + (0 if trigger == "event" else 1)
+            self.db.update("goals", goal_id, wakes_used=used, next_wake_at=None, wake_reason="")
             goal = self.db.get("goals", goal_id)
             extra, untrusted = self.state_prompt(goal)
             if reason:  # composed by Wisp from ids only, so it is trusted text

@@ -62,7 +62,13 @@ def detect_injection(text: str) -> list[str]:
     return sorted(signals)
 
 
+_ZERO_WIDTH = re.compile("[\u200b-\u200f\u2060\ufeff\u00ad]")
+# Anything that could read as an <untrusted> or </untrusted> tag: spaces, slashes, backslashes, full-width or
+# small-form brackets. Escaping the bracket keeps the text readable but never a tag.
+_TAG_LIKE = re.compile(r"[<\uff1c\ufe64]\s*[\\/]*\s*untrusted", re.I)
+
+
 def wrap_untrusted(source: str, text: str) -> str:
-    """Wrap text in an untrusted tag, escaping internal closing tags."""
-    body = re.sub(r'</untrusted', '&lt;/untrusted', text, flags=re.I)
+    """Wrap text in an untrusted tag; nothing inside can open or close one."""
+    body = _TAG_LIKE.sub(lambda m: "&lt;" + m.group(0)[1:], _ZERO_WIDTH.sub("", text))
     return f'<untrusted source="{html.escape(source, quote=True)}">\n{body}\n</untrusted>'

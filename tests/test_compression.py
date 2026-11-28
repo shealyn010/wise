@@ -189,20 +189,19 @@ async def test_summarizer_has_no_tools_and_lanes_stay_apart(cfg):
     assert "reported speech" in untrusted_call[0]["content"]
 
 
-async def test_legacy_messages_follow_the_thread_label(cfg):
+async def test_legacy_agent_messages_count_as_untrusted(cfg):
+    """Rows from before labels existed (-1): older threads may lack their own label, so assume outside content."""
     s = Stack(cfg, Recorder())
-    side = s.db.insert("threads", title="old", kind="side", tainted=1, untrusted=1, created=0)
     clean = s.db.insert("threads", title="clean", kind="side", created=0)
-    for t in (side, clean):
-        for i in range(25):
-            s.db.insert("messages", thread_id=t, role="user", kind="text", content=f"q{i}", meta={}, created=0)
-            s.db.insert("messages", thread_id=t, role="agent", kind="text", content=f"legacy answer {i}",
-                        meta={}, created=0)  # untrusted defaults to -1 (unknown)
+    for i in range(25):
+        s.db.insert("messages", thread_id=clean, role="user", kind="text", content=f"q{i}", meta={}, created=0)
+        s.db.insert("messages", thread_id=clean, role="agent", kind="text", content=f"legacy answer {i}",
+                    meta={}, created=0)  # untrusted defaults to -1 (unknown)
     last = s.db.one("SELECT MAX(id) m FROM messages")["m"]
-    assert await s.agent.compress(side, last) and await s.agent.compress(clean, last)
-    old, new = s.agent.summary(side), s.agent.summary(clean)
-    assert "legacy answer 0" in old["untrusted_summary"] and "legacy answer 0" not in old["trusted_summary"]
-    assert "legacy answer 0" in new["trusted_summary"] and not new["untrusted_summary"]
+    assert await s.agent.compress(clean, last)
+    summ = s.agent.summary(clean)
+    assert "legacy answer 0" in summ["untrusted_summary"] and "legacy answer 0" not in summ["trusted_summary"]
+    assert "q0" in summ["trusted_summary"]  # the user's own words stay trusted
 
 
 async def test_summarizer_failure_falls_back_to_truncation(cfg):

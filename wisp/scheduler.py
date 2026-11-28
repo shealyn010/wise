@@ -11,6 +11,7 @@ from .goals import GoalRunner
 from .guard import wrap_untrusted
 
 LAST_RESULT_CHARS = 2000
+EVENT_WAKES_PER_DAY = 6  # per goal/task: matching emails can't wake an owner more often than this
 
 def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"\d{1,2}:\d{2}|\d+ (minutes?|hours?) ago", "", s)).strip().lower()
@@ -116,7 +117,7 @@ class Scheduler:
         goal = sub["owner_kind"] == "goal"
         table, col = ("goals", "next_wake_at") if goal else ("tasks", "next_run")
         owner = self.db.get(table, sub["owner_id"])
-        if owner is None:
+        if owner is None or owner["created"] > sub["created"]:  # gone, or a newer owner reusing the id
             self.db.execute("DELETE FROM subscriptions WHERE id=?", (sub["id"],))
             return
         if goal and not (owner["autopilot"] and owner["status"] == "active" and owner["run_state"] == "active"):
@@ -126,12 +127,18 @@ class Scheduler:
         if owner["wake_reason"]:  # an event wake-up is already pending: fold this one in (debounce)
             self.db.update(table, owner["id"], wake_reason=(owner["wake_reason"] + "; " + reason)[:500])
             return
-        last = sub["last_fired"]
+        key = f"wake:{sub['owner_kind']}:{owner['id']}"
+        if self.db.one("SELECT COUNT(*) n FROM activity WHERE kind='event' AND run_id=? AND ts>?",
+                       (key, now - 86400))["n"] >= EVENT_WAKES_PER_DAY:
+            return  # each event wake spends budget: a flood of matching mail must not burn it all
+        # Debounce per owner, not per subscription: several subscriptions can't multiply the rate.
+        last = self.db.one("SELECT MAX(last_fired) m FROM subscriptions WHERE owner_kind=? AND owner_id=?",
+                           (sub["owner_kind"], owner["id"]))["m"]
         due = now if last is None or now - last >= sub["debounce_seconds"] else last + sub["debounce_seconds"]
         current = owner[col]
         self.db.update(table, owner["id"], wake_reason=reason, **{col: due if current is None else min(current, due)})
         self.db.update("subscriptions", sub["id"], last_fired=due)
-        self.db.log("event", f"{reason[:1].upper() + reason[1:]}: waking “{owner['title']}”",
+        self.db.log("event", f"{reason[:1].upper() + reason[1:]}: waking “{owner['title']}”", key,
                     **({"goal_id": owner["id"]} if goal else {"task_id": owner["id"]}))
         self.agent.bus.publish("goals" if goal else "tasks")
 

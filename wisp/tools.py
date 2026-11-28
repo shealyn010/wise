@@ -359,7 +359,11 @@ async def h_task_list(ctx, a):
 
 
 async def h_task_cancel(ctx, a):
-    ctx.db.execute("DELETE FROM tasks WHERE id=?", (int(a["id"]),))
+    tid = int(a["id"])
+    ctx.db.execute("DELETE FROM tasks WHERE id=?", (tid,))
+    # Its subscriptions and grants go too, so a later task that reuses the id inherits nothing.
+    ctx.db.execute("DELETE FROM subscriptions WHERE owner_kind='task' AND owner_id=?", (tid,))
+    ctx.sentinel.forget_owner(task_ids=[tid])
     ctx.bus.publish("tasks")
     return f"Task {a['id']} cancelled."
 

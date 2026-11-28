@@ -68,8 +68,11 @@ class Agent:
 
     # -- messages & status -------------------------------------------------------
     def post_message(self, thread_id: int, role: str, kind: str, content: str, meta: dict | None = None,
-                     untrusted: bool = False) -> dict:
-        """untrusted: written after outside content was read; summaries keep that label."""
+                     untrusted: bool | None = None) -> dict:
+        """untrusted: written after outside content was read; summaries keep that label. When a caller doesn't
+        say, an agent message inherits its thread's label (the safe default); the user's words are trusted."""
+        if untrusted is None:
+            untrusted = role != "user" and bool((self.db.get("threads", thread_id) or {}).get("untrusted"))
         mid = self.db.insert("messages", thread_id=thread_id, role=role, kind=kind, content=content,
                              meta=meta or {}, created=self.db.clock.now(), untrusted=int(bool(untrusted)))
         msg = self.db.get("messages", mid)
@@ -181,9 +184,8 @@ class Agent:
     def _message_untrusted(m: dict, thread: dict) -> bool:
         if m["role"] == "user":
             return False  # the user's own words
-        if m["untrusted"] == -1:  # written before labels existed: go by the thread
-            return bool(thread.get("untrusted"))
-        return bool(m["untrusted"])
+        # Written before labels existed (-1): older threads may lack their own label too, so assume outside content.
+        return m["untrusted"] != 0
 
     async def compress(self, thread_id: int, upto_id: int, force: bool = False) -> bool:
         """Fold older messages into the thread's rolling summary. Two lanes, so labels survive:
@@ -234,8 +236,13 @@ class Agent:
             previous = wrap_untrusted("summary", previous) if previous else ""
         body = (f"Previous summary:\n{previous}\n\n" if previous else "") + f"Messages to fold in:\n{lines}"
         system = SUMMARIZER_PROMPT + (SUMMARIZER_UNTRUSTED_NOTE if untrusted else "")
-        reply = await self.brain.complete([{"role": "system", "content": system},
-                                           {"role": "user", "content": body}], [])  # no tools: nothing can run
+        brain = self.brain.pick("executor")
+        reply = await brain.complete([{"role": "system", "content": system},
+                                      {"role": "user", "content": body}], [])  # no tools: nothing can run
+        usage = reply.usage or {}
+        self.db.insert("brain_usage", ts=self.db.clock.now(), role="summarizer", brain=_label(brain),
+                       prompt_tokens=int(usage.get("prompt_tokens", 0)),
+                       completion_tokens=int(usage.get("completion_tokens", 0)), reason="compress")
         text = (reply.content or "").strip()
         return text[-SUMMARY_CHARS:] if len(text) > SUMMARY_CHARS else text
 
@@ -328,7 +335,8 @@ class Agent:
             raise
         except Exception as e:  # keep the agent alive; surface the problem
             self.db.log("error", f"Run failed: {e}", run_id)
-            self.post_message(thread_id, "agent", "notice", f"Something went wrong: {e}")
+            self.post_message(thread_id, "agent", "notice", f"Something went wrong: {e}",
+                              untrusted=ctx.untrusted_seen or None)
         finally:
             self._active -= 1
             self.set_status("Idle" if self._active == 0 else "Working")
@@ -513,7 +521,9 @@ class Agent:
                 return
             thread = ctx.thread_id or self.db.main_thread_id
             if not allowed:
-                self.post_message(thread, "agent", "notice", f"Okay, I won't: {approval['purpose']}")
+                # The purpose can quote what the model proposed after reading outside content.
+                self.post_message(thread, "agent", "notice", f"Okay, I won't: {approval['purpose']}",
+                                  untrusted=ctx.untrusted_seen or None)
                 return
             # Things may have changed since the card was shown (connector off, policy set to never).
             fresh_ctx = RunContext(self.db, self.bus, self.sentinel, self.cfg.workspace, ctx.run_id, ctx.thread_id,
@@ -521,7 +531,8 @@ class Agent:
             action = tool.action(fresh_ctx, args) if tool.action else None
             if action is not None and self.sentinel.evaluate(action).verdict == "deny":
                 reason = self.sentinel.evaluate(action).reason
-                self.post_message(thread, "agent", "notice", f"Not done after all: {reason}")
+                self.post_message(thread, "agent", "notice", f"Not done after all: {reason}",
+                                  untrusted=ctx.untrusted_seen or None)
                 return
             result = await self._run_handler(fresh_ctx, tool, tool.name, args)
             ok = not result.startswith(("ERROR", "DENIED"))

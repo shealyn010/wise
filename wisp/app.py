@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import mimetypes
 import re
 from contextlib import asynccontextmanager
@@ -105,6 +106,10 @@ def _one_brain(cfg: Config) -> Brain:
 def make_brain(cfg: Config) -> Brain:
     if not (cfg.planner or cfg.executor):
         return _one_brain(cfg)
+    if not (cfg.planner and cfg.executor):
+        logging.getLogger("wisp").warning("Only %s is set; the %s tier uses WISP_BRAIN=%s",
+                                          "WISP_PLANNER" if cfg.planner else "WISP_EXECUTOR",
+                                          "executor" if cfg.planner else "planner", cfg.brain)
     return RoutedBrain(_one_brain(cfg.role_config("planner")), _one_brain(cfg.role_config("executor")))
 
 
@@ -546,6 +551,9 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         db.execute(f"DELETE FROM subscriptions WHERE owner_kind='goal' AND owner_id IN ({marks})", ids)
         task_ids = [r["id"] for r in db.all(f"SELECT id FROM tasks WHERE goal_id IN ({marks})", ids)]
         sentinel.forget_owner(goal_ids=ids, task_ids=task_ids)
+        for t in task_ids:
+            scheduler.cancel(t)
+            db.execute("DELETE FROM subscriptions WHERE owner_kind='task' AND owner_id=?", (t,))
         # A check-in for a goal that no longer exists is pointless: remove linked background tasks too.
         db.execute(f"DELETE FROM tasks WHERE goal_id IN ({marks})", ids)
         bus.publish("tasks")
