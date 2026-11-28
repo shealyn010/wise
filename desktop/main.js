@@ -68,7 +68,7 @@ async function buildMenu() {
   const template = menuTemplate({ language: p.language === 'zh' ? 'zh' : 'en', paused: p.proactivity === 'off',
                                   petVisible: livePet().isVisible(), openAtLogin: loginItem() });
   const run = {
-    open: () => openFull(), goals: () => openFull('#/goals'),
+    open: () => openFull(), goals: () => openFull('#/goals'), soul: () => openFull('#/soul'), memory: () => openFull('#/memory'),
     'toggle-pet': togglePet,
     pause: () => fetch(`${origin()}/api/profile`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Wisp': '1' },
       body: JSON.stringify({ proactivity: p.proactivity === 'off' ? 'normal' : 'off' }) }).catch(() => {}),
@@ -132,13 +132,18 @@ if (primary) app.whenReady().then(async () => {
   tray.on('click', togglePet);
   tray.on('right-click', async () => { if (stopping) return; const menu = await buildMenu(); if (!tray.isDestroyed()) tray.popUpContextMenu(menu); });
   refreshTray();
-  ipcMain.on('pet-drag', (e, delta) => {
-    if (!trusted(e) || !delta || !Number.isFinite(delta.x) || !Number.isFinite(delta.y)) return;
-    const [x, y] = pet.getPosition(); pet.setPosition(x + Math.round(Math.max(-200, Math.min(200, delta.x))), y + Math.round(Math.max(-200, Math.min(200, delta.y))));
-  });
+  // Drag from the real cursor position: window = start window + (cursor - start cursor). Summing per-event
+  // deltas drifted toward the bottom-right on scaled displays (rounding on every move).
+  let dragFrom = null;
   ipcMain.on('pet-menu', async (e, action) => {
     if (!trusted(e)) return;
-    if (action === 'snap') { const b = pet.getBounds(); pet.setPosition(...Object.values(snap(b, screen.getDisplayMatching(b).workArea))); return; }
+    if (action === 'drag-start') { dragFrom = { cursor: screen.getCursorScreenPoint(), win: pet.getPosition() }; return; }
+    if (action === 'drag-move' && dragFrom) {
+      const c = screen.getCursorScreenPoint();
+      pet.setPosition(dragFrom.win[0] + c.x - dragFrom.cursor.x, dragFrom.win[1] + c.y - dragFrom.cursor.y);
+      return;
+    }
+    if (action === 'snap') { dragFrom = null; const b = pet.getBounds(); pet.setPosition(...Object.values(snap(b, screen.getDisplayMatching(b).workArea))); return; }
     if (action === 'chat') { expanded = !expanded; resize(expanded ? 'chat' : 'small'); return; }
     if (action === 'bubble') { if (!expanded) resize('bubble'); return; }
     if (action === 'unbubble') { if (!expanded) resize('small'); return; }

@@ -74,13 +74,26 @@ async function snapshot() {
 function toggle() {
   clearTimeout(bubbleTimer); $('#toast').hidden = true;  // the chat window replaces the bubble size
   $('#chat').hidden = !$('#chat').hidden; window.wispWindow?.menu('chat');
+  // History was loaded while the chat was hidden (scrolling had no effect then): jump to the latest message.
+  if (chatOpen()) requestAnimationFrame(() => requestAnimationFrame(() => { $('#messages').scrollTop = $('#messages').scrollHeight; }));
 }
 $('#toast').onclick = () => { hideBubble(); if (!chatOpen()) toggle(); };
 $('#close').onclick = toggle;
 $('#compose').onsubmit = async e => { e.preventDefault(); const text = $('#text').value.trim(); if (!text) return; try { await api(`/api/threads/${state.main}/messages`, 'POST', { text }); $('#text').value = ''; } catch (e) { error(e); } };
 let drag;
-$('#spirit').onpointerdown = e => { if (e.button !== 0) return; drag = { x: e.screenX, y: e.screenY, moved: false }; e.currentTarget.setPointerCapture(e.pointerId); };
-$('#spirit').onpointermove = e => { if (!drag) return; const x = e.screenX - drag.x, y = e.screenY - drag.y; if (Math.abs(x) + Math.abs(y) > 3 || drag.moved) { drag.moved = true; window.wispWindow?.drag(x, y); drag.x = e.screenX; drag.y = e.screenY; } };
+let dragFrame = 0;
+$('#spirit').onpointerdown = e => {
+  if (e.button !== 0) return;
+  drag = { x: e.screenX, y: e.screenY, moved: false };
+  e.currentTarget.setPointerCapture(e.pointerId);
+  window.wispWindow?.menu('drag-start');  // the main process remembers where cursor and window started
+};
+$('#spirit').onpointermove = e => {
+  if (!drag) return;
+  if (!drag.moved && Math.abs(e.screenX - drag.x) + Math.abs(e.screenY - drag.y) <= 3) return;  // still a click
+  drag.moved = true;
+  if (!dragFrame) dragFrame = requestAnimationFrame(() => { dragFrame = 0; window.wispWindow?.menu('drag-move'); });
+};
 $('#spirit').onpointerup = () => { if (!drag) return; if (!drag.moved) toggle(); else window.wispWindow?.menu('snap'); drag = null; };
 $('#spirit').onpointercancel = () => { drag = null; };
 document.oncontextmenu = e => { e.preventDefault(); window.wispWindow?.menu('menu'); };

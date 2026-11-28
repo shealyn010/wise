@@ -293,7 +293,10 @@
     "…and mentions any of these words (comma separated, or leave empty)": "……并且提到下面任意一个词（用逗号分隔，或留空）",
     "Details": "详情",
     "Allow for 1 hour": "1 小时内允许",
-    "Talk to Wisp · /pro for the stronger model": "和 Wisp 说话 · 开头加 /pro 用更强的模型"
+    "Talk to Wisp · /pro for the stronger model": "和 Wisp 说话 · 开头加 /pro 用更强的模型",
+    "Soul & memory": "灵魂与记忆",
+    "Soul · identity.md": "灵魂 · identity.md",
+    "Memory · user.md": "记忆 · user.md"
   },
   "patterns": [
     [

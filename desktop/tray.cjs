@@ -23,9 +23,9 @@ function iconBitmap(hex = '#7c5cff', size = 32) {
 }
 
 const LABELS = {
-  en: { open: 'Open Wisp', goals: 'Goals', pause: 'Pause proactive messages', show: 'Show pet', hide: 'Hide pet',
+  en: { soul: 'Soul (personality)', memory: 'Memory', open: 'Open Wisp', goals: 'Goals', pause: 'Pause proactive messages', show: 'Show pet', hide: 'Hide pet',
         login: 'Start with Windows', quit: 'Quit Wisp', tip: 'Wisp' },
-  zh: { open: '打开 Wisp', goals: '目标', pause: '暂停主动消息', show: '显示桌宠', hide: '隐藏桌宠',
+  zh: { soul: '灵魂（性格与指令）', memory: '记忆', open: '打开 Wisp', goals: '目标', pause: '暂停主动消息', show: '显示桌宠', hide: '隐藏桌宠',
         login: '开机启动', quit: '退出 Wisp', tip: 'Wisp' },
 };
 
@@ -35,6 +35,8 @@ function menuTemplate({ language = 'en', paused = false, petVisible = true, open
   return [
     { label: t.open, act: 'open' },
     { label: t.goals, act: 'goals' },
+    { label: t.soul, act: 'soul' },
+    { label: t.memory, act: 'memory' },
     { type: 'separator' },
     { label: petVisible ? t.hide : t.show, act: 'toggle-pet' },
     { label: t.pause, type: 'checkbox', checked: paused, act: 'pause' },

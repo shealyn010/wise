@@ -100,6 +100,12 @@ $("#approval-banner").onclick = () => openDrawer("approvals");
 const views = { chat: viewChat, goals: viewGoals, feed: viewFeed, ideas: viewIdeas, library: viewLibrary, connections: viewConnections, settings: viewSettings };
 async function route() {
   const [, name = "chat", arg] = location.hash.replace(/^#/, "").split("/");
+  if (name === "soul" || name === "memory") {  // the desktop menu's Soul / Memory entries
+    S.memFile = name === "soul" ? "identity.md" : "user.md";
+    history.replaceState(null, "", "#/chat");
+    await route();
+    return openDrawer("identity");
+  }
   S.view = views[name] ? name : "chat";
   if (S.profile?.onboarded && !$("#modal").hidden) closeModal();
   $$("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.view === S.view));
@@ -601,7 +607,7 @@ async function renderDrawer() {
     const current = S.memFile || "user.md";
     const f = await GET(`/api/memory/${current}`);
     body.innerHTML = `<p class="faint">These files are ${esc(S.profile.name)}'s memory and personality. Edit them directly; changes apply to the next thing it does.</p>
-      <div class="chips">${files.map((x) => `<button data-mem="${x.name}" class="${x.name === current ? "on" : ""}">${esc(x.name)}</button>`).join("")}</div>
+      <div class="chips">${files.map((x) => `<button data-mem="${x.name}" class="${x.name === current ? "on" : ""}">${esc(MEM_LABELS[x.name] || x.name)}</button>`).join("")}</div>
       <div class="mem"><textarea id="mem-text" aria-label="Memory file ${esc(current)}">${esc(f.content)}</textarea></div>
       <div class="row" style="margin-top:8px"><button class="primary" id="mem-save">Save ${esc(current)}</button></div>`;
     body.onclick = async (e) => {
@@ -611,6 +617,8 @@ async function renderDrawer() {
     };
   }
 }
+
+const MEM_LABELS = { "identity.md": "Soul · identity.md", "user.md": "Memory · user.md" };
 
 // ------------------------------------------------------------------ onboarding
 const LOOKS = [["🌀", "#5b4bff"], ["🦊", "#f07b16"], ["🌿", "#0f9d8a"], ["🐙", "#e0457b"], ["🪐", "#2f7de1"], ["🦉", "#8a4fd8"], ["🍀", "#3f8f2f"]];

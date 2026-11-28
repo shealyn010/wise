@@ -16,13 +16,14 @@ test('tray icon is the spirit in the profile colour', () => {
 
 test('menu follows language and current state', () => {
   const en = menuTemplate({ language: 'en', paused: true, petVisible: true, openAtLogin: false });
-  assert.deepEqual(en.filter(i => i.act).map(i => i.act), ['open', 'goals', 'toggle-pet', 'pause', 'login', 'quit']);
+  assert.deepEqual(en.filter(i => i.act).map(i => i.act), ['open', 'goals', 'soul', 'memory', 'toggle-pet', 'pause', 'login', 'quit']);
   assert.equal(en.find(i => i.act === 'toggle-pet').label, 'Hide pet');
   assert.equal(en.find(i => i.act === 'pause').checked, true);
   assert.equal(en.find(i => i.act === 'login').checked, false);
   const zh = menuTemplate({ language: 'zh', petVisible: false, openAtLogin: true });
   assert.equal(zh.find(i => i.act === 'toggle-pet').label, '显示桌宠');
   assert.equal(zh.find(i => i.act === 'login').label, '开机启动');
+  assert.equal(zh.find(i => i.act === 'memory').label, '记忆');
   assert.equal(zh.find(i => i.act === 'login').checked, true);
   assert.equal(menuTemplate({ language: 'fr' })[0].label, 'Open Wisp');
 });
