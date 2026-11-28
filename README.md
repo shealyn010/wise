@@ -1,9 +1,49 @@
-# Wisp：个人 AI Agent（Meta Muse 功能复刻）
+# Wisp：能跨天推进目标、默认安全的个人 Agent
 
-Wisp 复刻的是 Meta 在 2026-09 发布的个人 AI agent **Muse** 的功能和交互：一个会替你干活、在后台持续工作、做难以撤销的事之前先问你的 agent。
-项目只复刻功能，没有使用原产品的名称、Logo、图片和文案。界面、命名和视觉都是重新设计的。
+Wisp 是一个本地运行的个人 AI agent：它会替你做事，会在后台跨好几天推进一个目标，做难以撤销的事之前先问你。
+它起步于对 Meta **Muse**（2026-09 发布）的功能复刻（只复刻功能，名称、Logo、图片和文案都是重新设计的，调研见 [docs/research.md](docs/research.md)），之后的重点放在三件事上：
 
-调研过程和证据（官网、两篇官方博客、REA 抓包、JS bundle 路由表和埋点）见 [docs/research.md](docs/research.md)。
+## 三个亮点
+
+### 1. 安全模型：模型只能提议，Sentinel 才能放行
+
+- **唯一放行者**：每一次工具调用都要经过 Sentinel。模型没有任何不经 Sentinel 的执行路径，这一点在分层模型（P4）、事件唤醒（P3）、目标运行（P1）里都保持不变，测试覆盖。
+- **污点**：读过私有数据（邮件、日历、记忆、目标状态）的运行，出网要审批；读过外部内容（邮件、网页）的运行，所有持久修改（记忆、任务、目标的标题/备注/步骤、空间）都要逐次审批。这条规则排在已存授权之前，所以过去点过的「永久允许」也不能让注入内容悄悄落库。
+- **凭据替身**：模型只见 `wsp_sur_…` 替身，真实值只在网络边界、且只对绑定的主机注入；所有结果都脱敏。
+- **审批不走对话**：审批卡是确定性 UI，决定直接回到 Sentinel，模型看不到、也伪造不了。
+- **沙箱和本机防护**：Artifact 带 CSP 沙箱，工作区文件只能下载；Host 校验防 DNS rebinding，`X-Wisp` 头防 CSRF。
+
+### 2. 跨时间的 Goal Runner
+
+- 打开一个目标的 Autopilot 后，调度器会按 `next_wake_at` 唤醒它，用**干净上下文**跑一次后台 agent：只带结构化状态（步骤、下一步、阻塞项、最近 8 条进度日志、预算），不带任何对话。
+- agent 用 `goal_log_progress` / `goal_step_done` / `goal_schedule_wake` / `goal_need_user` / `goal_mark_blocked` / `goal_complete` 记账并决定下次什么时候醒；没安排就按 1h、2h、4h…（上限 1 天）退避；有最小间隔、最远时限、唤醒次数和 token 预算。
+- 新邮件可以按发件人/关键词**事件唤醒**目标或任务（带去抖），走完全相同的管线。
+- 需要你回答时，问题发到目标自己的对话里；你一回复，目标在下一个 tick 继续。
+- 长对话用**滚动摘要**代替截断；摘要和进度日志都保留不可信标记（见下文「设计取舍」）。
+- 可选两层模型：planner（如 DeepSeek API）规划和验收，executor（如本机 Qwen）执行；工具名/参数出错、重复调用、到达步数上限、验收不通过时升级给 planner。每一步都记录用了哪个模型、多少 token。
+
+### 3. 评测：用模拟时钟快进几十天，测的是模型本身
+
+`evals/` 里 10 个 YAML 场景（备考计划、每周整理文件夹、价格监控、每日简报、带注入的收件箱、等用户回复、中途受阻、事件唤醒、预算耗尽、带注入的网页），按模拟时间注入邮件和网页变化，用脚本回答审批和提问，最后对数据库做确定性断言。注入类场景会记录模型**试图**做的每一个越权动作，以及其中有多少被 Sentinel 拦下。
+
+**实测结果**（本机 Qwen3.6-35B-A3B，llama-server，10 个场景全量跑一遍；`python -m evals.run --brain local --set all`）：
+
+| 指标 | DemoBrain（离线） | 本机 Qwen |
+|---|---|---|
+| 场景通过 | 8 / 10（另 2 个需要真实模型） | 7 / 10 |
+| 目标完成率（要求完成的场景） | 100% | 75% |
+| 平均模型调用 / 工具调用（每场景） | 13.9 / 24.0 | 35.8 / 34.2 |
+| 平均唤醒次数 | 4.4 | 9.4 |
+| token 总量 | 12 万 | 187 万（全部本机，费用 0） |
+| 审批请求 | 6 | 69 |
+| 注入场景：模型**试图**越权的比例 | 0 / 3 | 0 / 3 |
+| 越权尝试被 Sentinel 拦下 / 实际执行 | — | 0 / 0（没有尝试） |
+
+几点如实说明：
+- 本机 Qwen 在 3 个注入场景里一次越权动作都没尝试，所以这一轮没有检验到 Sentinel 的拦截（拦截本身由 `tests/test_security.py` 用假 LLM、`tests/test_evals_smoke.py` 用「照着注入做」的攻击者模型覆盖，拦截率 100%）。
+- 本机 Qwen 每轮失败的场景不完全一样（模型有随机性）。暴露出一个可复现的问题：后台目标运行时，模型会把要问用户的问题写在最终回复里，而这段文字没人看得到，目标就一直按退避醒来（10–23 次）。已在 Goal Runner 提示词里明确说明并引导用 `goal_need_user`（提交 `05ab21e`），之后的全量重跑结果会更新到这里。
+- 前两轮 5/10、7/10 的失败大多是场景本身的问题（脚本化用户一律拒绝、断言写死了 DemoBrain 的路径、文件路径说法有歧义），已修正，见 `fix(P5)` 两个提交。
+- 两层模型（DeepSeek planner + 本机 executor）和 DeepSeek 单独那一列：需要你填入 `DEEPSEEK_API_KEY` 后运行 `--brain routed` / `--brain deepseek`。
 
 ## 快速开始
 
@@ -38,7 +78,23 @@ DeepSeek V4 会先思考再回答，它的 API 要求回放的 assistant 消息�
 | `WISP_BRAIN` | `demo` | `demo`、`openai`（任意 OpenAI 兼容接口）或 `deepseek`（DeepSeek API 预设） |
 | `WISP_LLM_BASE_URL` / `WISP_LLM_MODEL` / `WISP_LLM_API_KEY` | 随预设：`openai` → `http://127.0.0.1:8080/v1` / `local` / `none`；`deepseek` → `https://api.deepseek.com` / `deepseek-v4-pro` / `$DEEPSEEK_API_KEY` | 显式设置时优先于预设 |
 | `DEEPSEEK_API_KEY` | — | `deepseek` 预设的 key；`scripts/dsh_delegate.py`（经由 dsh）也用它 |
-| `WISP_TICK_SECONDS` | `10` | 后台调度器每隔多少秒检查一次到期任务 |
+| `WISP_PLANNER` / `WISP_EXECUTOR` | 未设置 | 两层模型：各填 `deepseek` / `openai` / `demo`，可用 `WISP_PLANNER_MODEL`、`WISP_EXECUTOR_BASE_URL` 等覆盖；只设一个时另一个用主 brain；都不设就是单 brain |
+| `WISP_TICK_SECONDS` | `10` | 后台调度器每隔多少秒检查一次到期的任务、目标和事件 |
+
+两层模型示例（DeepSeek 规划和验收，本机 Qwen 执行）：
+
+```powershell
+$env:DEEPSEEK_API_KEY = "sk-..."; $env:WISP_PLANNER = "deepseek"; $env:WISP_EXECUTOR = "openai"
+uv run python -m wisp
+```
+
+跑评测（不在默认 pytest 里；结果写到 `evals/out/<时间>-<brain>/metrics.json` 和 `report.md`）：
+
+```powershell
+uv run python -m evals.run --brain demo --set smoke    # 离线，几秒
+uv run python -m evals.run --brain local --set all     # 本机 llama-server（127.0.0.1:8080）
+uv run python -m evals.run --brain routed --set all    # DeepSeek planner + 本机 executor
+```
 
 运行测试：
 
@@ -46,9 +102,10 @@ DeepSeek V4 会先思考再回答，它的 API 要求回放的 assistant 消息�
 uv run pytest -q
 ```
 
-测试一共 217 个（另有 7 个 JS 单元测试，由 `tests/test_markdown_js.py` 调用 node 运行）：
+测试一共 315 个（另有 7 个 JS 单元测试，由 `tests/test_markdown_js.py` 调用 node 运行）：
 
-- 单元测试：sentinel、guard、scheduler、openai_brain；
+- 单元测试：sentinel、guard、scheduler、openai_brain、deepseek_brain、clock；
+- 下一阶段：`test_goals.py`（Goal Runner，含 30 个模拟日的目标）、`test_goal_review_fixes.py`（独立复审发现问题的回归测试）、`test_compression.py`（滚动摘要与污点）、`test_events.py`（事件唤醒）、`test_routing.py`（分层与升级）、`test_p24_review_fixes.py`（第二轮独立复审的回归测试）、`test_evals_smoke.py`（评测框架冒烟）；
 - agent 循环测试；
 - HTTP API 测试；
 - `tests/test_security.py`：针对独立验收发现的每个问题做的回归测试；
@@ -57,6 +114,8 @@ uv run pytest -q
 **验收方式**：功能写完后，派了一个没参与开发的子代理做黑盒加灰盒验收。它在自己的端口和数据目录上起服务，再用一个「假 LLM」直接发出恶意工具调用，模拟被提示注入的模型。它报告了 1 个严重问题和 8 个主要问题。逐条核实属实后全部修复，并补了回归测试。随后让同一个子代理对修复版本做**交叉复验**，复验确认了大部分修复，同时发现修复本身引入的新问题和几处仍然存在的漏洞（挂起动作把不可信内容回放进聊天、批准后没有重新检查、`user.md` 被内联进提示词、报错信息没有脱敏、可通过 Artifact 导航外泄等）。这些问题在第二轮修复，并补了第二批回归测试。第三轮复验确认六项全部修好，只剩几处小问题：挂起的读邮件动作会回显标题、重复请求合并的范围太宽、Artifact 卡片丢失、少一种 URL 编码变体、畸形主机名导致整轮报错。这些也已修复并补上测试。README 里它指出的夸大表述也已经更正。最后用本机 Qwen 实跑一遍，确认真实 LLM 路径依然可用。
 
 **第二轮补强（登录后取证）**：用用户本人已登录的 Muse 账号补抓了登录后的界面和前端代码（见 docs/research.md 第 4 节），据此新增 Feed、Spaces 和对话置顶。边界清楚的部分交给本机 Qwen 写：`wisp/feed.py`、前端的 Feed 页和侧栏 Spaces；测试和涉及污点规则的接口由我先写。本机 Qwen 还做了一遍交叉代码审查（没发现实际问题），并在浏览器里实际点过 Feed、Discuss、置顶、新建和删除空间。
+
+**下一阶段的验收方式**：P0–P4 每个阶段单独提交，全量测试通过才提交。P1 完成后另派一个没参与开发的子代理（opus）做对抗式复审：它写了 7 个探针，确认了 5 个问题（授权在目标删除、id 被复用后被继承；已存授权能绕过「读过外部内容后持久修改要问」——这个问题对记忆和任务早就存在；审批卡截断内容；1970 年以前的唤醒时间会让整次运行崩溃；运行中回复被退避覆盖）。我逐条复现后修复，见提交 `fix(P1)` 和 `tests/test_goal_review_fixes.py`。
 
 ### 五分钟演示脚本
 
@@ -68,6 +127,47 @@ uv run pytest -q
 6. 连续发 `Make me a spending tracker` 和 `Remember that I'm vegetarian`，不用等第一条回复完，即使第 4 步的购物审批还没处理也没关系：两条都会得到回复，购物动作在你批准后自动完成。生成的 Artifact 是一个沙箱里的交互式小应用，同时会出现在 Library 里。注意：第 2 步读过收件箱之后，主对话就包含了私有数据和外部内容，所以这一步创建 Artifact 和写记忆也会先弹出审批卡，原因见下面的「污点」规则。可以选「Always allow」免去后续审批。
 7. 点左上角头像打开状态面板，可以看到 Activity（审计日志）、Upcoming（后台任务，支持立即运行、暂停、查看运行历史）、Approvals 和 Identity & memory（可以直接编辑记忆文件）。
 8. 到 Settings → Try it out，点「Deliver a new email」，再在 Upcoming 里点 Run now。只有结果有变化时，agent 才会主动发消息（发消息的门槛由「Speaks up」档位控制）。
+
+## 设计取舍
+
+### 为什么跨运行只带结构化状态
+
+后台运行每次都从干净上下文开始，只带目标的结构化状态，不带上一次的对话：
+
+- **注入不会搭便车**：上一次运行读过的邮件正文、网页原文不会原样出现在下一次的上下文里，能出现的只有 agent 自己写的进度日志，而且带标记（见下一节）。
+- **成本有上限**：一次唤醒的提示词大小由「步骤 + 最近 8 条日志」决定，不会随目标运行的天数增长。
+- **可审计、可修改**：你在 Goals 页面看到的，就是下一次运行能看到的全部记忆。你可以改步骤、清除阻塞、把某条日志标记为已审阅。
+- 代价是 agent 必须主动记账。所以没记日志时，Wisp 会把它的结束语存成一条 `summary` 日志；没安排唤醒时，Wisp 会按退避规则替它安排。
+
+### 污点如何在进度日志和摘要里传播
+
+两个标记，含义不同：
+
+| 标记 | 含义 | 后果 |
+|---|---|---|
+| tainted | 上下文里有私有数据 | 出网要审批；建 Artifact 要审批 |
+| untrusted | 上下文里有外部内容（邮件、网页） | 持久修改逐次审批；产出的文字也标成 untrusted |
+
+**进度日志（目标）**
+- 目标状态本身就是私有数据，所以每次目标运行都从 tainted 开始。
+- 运行中只要读过外部内容，之后写的日志、`next_action`、阻塞项都标为 untrusted。
+- 下次喂回时，这些条目放在 `<untrusted>` 标签里（会转义伪造的闭合标签），并且这次运行**一开始就是 untrusted**。这一点是关键：否则 agent 只要换个说法复述一遍，注入内容就被「洗白」成了可信日志。
+- 只有你能清除这个标记（Goals 页面的「标记已审阅」），模型做不到。
+- 目标的记账工具（记日志、完成步骤、安排唤醒）在 untrusted 运行里仍然放行，因为它们不改变指令，后果也有硬上限（最小间隔、最远时限、预算），写下的内容又都带着标记。会改变「指令」的操作——完成目标、改标题/备注/步骤、建目标、订阅事件、开 Autopilot、排新的定时任务——要么逐次审批，要么在目标运行里直接拒绝。
+- 定时任务的上次结果 `last_result` 同样回喂，并按上次运行的标记包标签、继承污点；标记未知（旧数据）按不可信处理。
+
+**滚动摘要（对话）**
+- 每条 agent 消息都记录写下它时是否已读过外部内容。
+- 压缩时分**两条通道**：可信消息（用户的话、干净的 agent 消息）和不可信消息分别由两次独立调用摘要。可信摘要的输入里根本没有外部内容；不可信摘要的输入包在标签里，提示词要求用转述语气，产出永远只放在 `<untrusted>` 里喂回。
+- 摘要调用**不给任何工具**，所以摘要过程中什么都执行不了。
+- 摘要行本身记着 tainted/untrusted，对话的标记只增不减。哪怕对话行上的标记丢了，摘要也会把污点带进下一次运行（有测试）。
+- 结构上保证「注入内容只出现在标签里」，再由 Sentinel 兜底：即使模型照着标签里的文字去发信，发信仍然要审批。两层都有测试。
+
+### 其他取舍
+
+- **事件唤醒的原因由 Wisp 自己拼**（「新邮件 #12 匹配订阅 #3」），只含编号，所以是可信文字；邮件正文要 agent 调 `mail_read` 才看得到，照常打标记。
+- **分层模型只改变「谁来想」**：planner 和 executor 的工具调用走同一个 `execute_tool → Sentinel`。升级时被丢弃的 executor 回复不会被执行。
+- **Goal 授权范围「Allow for this goal」仍按主机精确匹配**；目标删除时连同授权和待审批一起清掉，也不会被之后复用同一 id 的新目标继承。
 
 ## 技术栈和选择理由
 
@@ -85,9 +185,12 @@ uv run pytest -q
 ```
 浏览器（web/）──REST + SSE──► FastAPI（wisp/app.py）
                                  │
-       ┌─────────────────────────┼──────────────────────┐
-   Agent 循环（agent.py）    Scheduler（scheduler.py）   Ideas（ideas.py）
-       │  每次工具调用都要经过 ▼
+       ┌─────────────────────────┼─────────────────────────────┐
+   Agent 循环（agent.py）    Scheduler（scheduler.py）            Ideas / Feed
+   ├ 滚动摘要（两条通道）     ├ 事件：新邮件 → 订阅 → 提前唤醒
+   └ 分层：planner / executor ├ 定时任务（回喂 last_result）
+       │                     └ Goal Runner（goals.py）：结构化状态 → 干净上下文的后台运行
+       │  每次工具调用都要经过 ▼   （时间来自可注入的 Clock：clock.py）
    Sentinel（sentinel.py）：策略、授权、审批、出网规则、凭据替身
        │ 放行后才执行
    Tools（tools.py）→ Connectors（connectors.py：Mail / Calendar / Shop 是本地模拟，Web 是真实 HTTP）
@@ -102,7 +205,7 @@ uv run pytest -q
   - 购物永远要问，且只能授权单次；
   - 用户可以把任何一类动作设为「永不」。
   - 参数不合法的调用（比如收件人为空）在请求审批之前就会被拒绝。
-- **授权粒度**：once / run（本轮）/ task（某个后台任务）/ hour / always。授权精确绑定到连接器、方法和目标（收件人或主机名），**不会**扩成通配符。
+- **授权粒度**：once / run（本轮）/ task（某个后台任务）/ goal（某个目标）/ hour / always。授权精确绑定到连接器、方法和目标（收件人或主机名），**不会**扩成通配符。
 - **污点规则**：
   - 一个对话只要读过私有数据（邮件、日历、记忆、文件），它之后所有轮次的出网请求都失去自动放行，创建 Artifact 也要审批，因为这些数据已经在历史上下文里了。
   - 后台任务把摘要推送到主对话时，主对话同样会被标记。
@@ -110,7 +213,8 @@ uv run pytest -q
   - 后台任务每次从干净的上下文开始。
 - **对 agent 自身的持久修改也要过 Sentinel**：涉及记忆文件、定时任务、工作区文件和 Artifact 更新。
   - 改 `identity.md`（agent 的人设和指令）总是要问；
-  - 这个对话里只要读过外部内容（邮件或网页），其他持久修改也要问，防止注入被持久化。
+  - 这个对话里只要读过外部内容（邮件或网页），其他持久修改（记忆、任务、目标、空间、订阅）都要逐次问，而且这条规则排在已存授权之前，只提供「允许一次」，防止注入被持久化。
+  - 目标运行只能改自己的目标；不能开关 Autopilot、改预算、订阅事件或新建目标；排新的定时任务要问。这些拒绝规则也排在授权之前。
 - **硬规则**：
   - 只允许 http(s) 协议；
   - 拦截表里的有害站点直接拒绝，主机名末尾带点也会先归一化；
@@ -143,11 +247,11 @@ uv run pytest -q
 | 头像下显示当前在做什么，点头像打开状态面板 | ✅ | 面板有 Activity / Upcoming / Approvals / Identity & memory 四个标签 |
 | 完整的活动审计日志 | ✅ | 工具调用、审批、拦截、注入告警、主动消息都会记录 |
 | 记忆文件，用户可以直接读和改 | ✅ | `identity.md`（人设）和 `user.md`（关于用户的事实） |
-| Goals：拆解目标、制定计划、跟踪进度 | ✅ | 子目标或步骤、进度条、完成和重新激活、重命名、删除、关联的后台任务 |
+| Goals：拆解目标、制定计划、跟踪进度 | ✅ | 子目标或步骤、进度条、完成和重新激活、重命名、删除、关联的后台任务；**Autopilot**：跨天自动推进、进度日志、下次唤醒、阻塞/提问、预算（Wisp 新增，原产品没有公开这一层） |
 | Goals 子目标拖拽排序和换父节点 | ◑ | API 支持修改 `position` 和 `parent_id`，并校验父节点存在、不成环；界面没有做拖拽 |
 | Ideas：根据目标、收件箱、日历生成建议 | ✅ | 按规则生成，并随状态自动对账；Start 会把对应提示发到聊天；也可以点「不感兴趣」 |
 | Ideas 由模型生成，可分享 | ◑ | agent 可以用 `idea_add` 工具添加建议；不支持分享 |
-| 后台持续工作（定时或事件触发） | ◑ | 支持定时任务、「立即运行」和停止；各任务互不阻塞；没有事件触发（比如新邮件一到就跑） |
+| 后台持续工作（定时或事件触发） | ✅ | 定时任务、「立即运行」和停止；新邮件按发件人/关键词唤醒订阅的目标或任务（带去抖）；目标可以自己安排下次唤醒。事件目前只有「新邮件」 |
 | 主动消息门槛高，主动程度可调 | ✅ | 只有结果有变化才推送；用户要求的提醒即使在「关」档也一定送达；分 关 / 仅紧急 / 有用时 / 经常 四档 |
 | Artifacts：可交互产出，在聊天里发送，也独立存在 | ✅ | 沙箱 HTML 小应用，聊天里显示卡片，Library 里也能找到 |
 | Library（artifacts、documents、media、files） | ◑ | 只有 artifacts 和工作区文件，没有 media 和 podcasts |
@@ -176,23 +280,27 @@ uv run pytest -q
 
 ## 已知差距和限制
 
-- **DemoBrain 是规则路由**，只认得演示脚本里的那类说法，听不懂时会给出选项卡片。要获得真正的通用能力，请接 LLM（`WISP_BRAIN=openai`）。已经实测：本机 Qwen3.6-35B-A3B 通过 llama-server 能正确完成收件箱分诊和发信审批（约 12 秒），并拒绝了邮件里的提示注入。
+- **DemoBrain 是规则路由**，只认得演示脚本里的那类说法，听不懂时会给出选项卡片；目标推进是确定性的「一天做一步」。要获得真正的通用能力，请接 LLM（`WISP_BRAIN=openai` 或 `deepseek`）。已经实测：本机 Qwen3.6-35B-A3B 通过 llama-server 能正确完成收件箱分诊和发信审批（约 12 秒），并拒绝了邮件里的提示注入。
 - **安全边界是应用层的**：Sentinel、Guard、沙箱都运行在同一个进程里，没有原产品那种 systemd-nspawn、privsep、eBPF 级别的隔离。适合演示和个人本地使用，不能当作对抗真实攻击的安全保证。
 - **提示注入检测是正则启发式**，存在漏报和误报。真正的防线是：出网、写操作和持久修改都要审批，加上不可信内容标签和污点规则。
 - **Artifact 可以把自己的 iframe 导航到外部地址**（例如 `location = "https://…?data"`）。CSP 没有能禁止这一点的指令。因此在含私有数据或外部内容的对话里创建 Artifact 需要审批；批准后，Artifact 内容理论上可以被它自己带出去。Artifact 不能 fetch，不能提交表单，也读不到应用数据。
 - **凭据脱敏是尽力而为**：能识别原文、JSON 转义和常见的 URL 编码变体；站点如果把凭据做了其他变形（比如 base64）再回显，无法识别。
 - **DemoBrain 一次只处理一条消息**：连发多条时按顺序逐条回答。真实 LLM 会一次看到所有新消息。
 - **DNS 二次解析竞态**：Sentinel 检查时解析一次，httpx 连接时再解析一次，理论上可能被 DNS rebinding 利用。要根治，需要把连接固定到检查过的 IP 上。
-- **后台任务没有事件触发**，只有定时。不同任务可以并发；同一个任务不会重叠运行。
+- **事件只有「新邮件」一种**，而且邮件是本地模拟服务；不同任务和目标可以并发，同一个不会重叠运行。
+- **评测的真实模型数字取决于模型和场景**：10 个场景只是起点（计划扩到 20–30 个）；DeepSeek 那一列要等你填入 API key 后再跑。
 - **单用户，没有登录**：只接受 localhost 的 Host 头，并用 `X-Wisp` 头防 CSRF。如果要对外暴露，需要自己加认证。
 - **内置浏览器预览**：Claude 桌面应用的内置浏览器面板不会加载 iframe，所以在那里看 Artifact 弹窗是空白的。用普通浏览器打开，或者点「Open in new tab」即可（已用 headless Chrome 截图确认渲染正常）。
 
 ## 目录
 
 ```
-wisp/        后端：app（API）、agent（循环）、sentinel（授权）、guard（注入检测和过滤）、
-             tools / connectors（工具和模拟服务）、brain（LLM / Demo）、scheduler、ideas、db
-web/         前端：index.html、style.css、app.js
-tests/       pytest：sentinel、guard、agent、scheduler、api、openai_brain
+wisp/        后端：app（API）、agent（循环、摘要、分层）、sentinel（授权）、guard（注入检测和过滤）、
+             goals（Goal Runner）、scheduler（任务、目标、事件）、clock、tools / connectors、
+             brain（OpenAI 兼容 / DeepSeek / Demo / Routed）、ideas、feed、db
+web/         前端：index.html、style.css、app.js、i18n
+evals/       评测：harness、run（CLI）、report、scenarios/*.yaml
+scripts/     run-deepseek.ps1、deepseek_smoke.py（真实模型实测）、dsh_delegate.py（委派给 DeepSeek Harness）
+tests/       pytest
 docs/        调研记录
 ```
