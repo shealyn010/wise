@@ -41,3 +41,14 @@ test('desktop backend uses DeepSeek when a key is present, unless WISP_BRAIN say
   assert.equal(backendEnv({}).WISP_BRAIN, 'demo');
   assert.equal(backendEnv({ DEEPSEEK_API_KEY: 'k', WISP_BRAIN: 'openai' }).WISP_BRAIN, 'openai');
 });
+
+test('with a key and no explicit choice: Flash for everyday, Pro as planner', () => {
+  const { backendEnv } = require('../../desktop/security.cjs');
+  const e = backendEnv({ DEEPSEEK_API_KEY: 'k' });
+  assert.equal(e.WISP_EXECUTOR_MODEL, 'deepseek-v4-flash');
+  assert.equal(e.WISP_PLANNER_MODEL, 'deepseek-v4-pro');
+  assert.equal(e.WISP_PLANNER, 'deepseek'); assert.equal(e.WISP_EXECUTOR, 'deepseek');
+  const pinned = backendEnv({ DEEPSEEK_API_KEY: 'k', WISP_BRAIN: 'deepseek' });
+  assert.equal(pinned.WISP_EXECUTOR, undefined);  // an explicit single brain stays single
+  assert.equal(backendEnv({ DEEPSEEK_API_KEY: 'k', WISP_EXECUTOR_MODEL: 'x' }).WISP_EXECUTOR_MODEL, 'x');
+});

@@ -204,3 +204,38 @@ async def test_single_brain_records_usage_without_escalation(cfg):
     rows = usage(s)
     assert rows and all(r["role"] == "single" and r["escalated"] == 0 and r["brain"] == "demo" for r in rows)
     assert all(r["prompt_tokens"] > 0 for r in rows)
+
+
+# ---------------------------------------------------------------------------------- "/pro"
+def test_split_pro():
+    from wisp.agent import split_pro
+    assert split_pro("/pro plan my week") == ("plan my week", True)
+    assert split_pro("  /PRO   plan") == ("plan", True)
+    assert split_pro("／pro 帮我规划") == ("帮我规划", True)
+    assert split_pro("/project status") == ("/project status", False)
+    assert split_pro("hello /pro") == ("hello /pro", False)
+    assert split_pro("/pro") == ("/pro", True)
+
+
+async def test_pro_prefix_runs_the_whole_request_on_the_planner(cfg):
+    executor = Tier("executor", [BrainReply("flash answer")])
+    planner = Tier("planner", [calls(("goal_list", {})), BrainReply("pro answer")])
+    s = Stack(cfg, RoutedBrain(planner, executor))
+    await s.agent.send(s.main, "/pro think hard about my goals")
+    await s.idle()
+    assert s.agent_texts()[-1] == "pro answer"
+    assert planner.seen[0][-1] == {"role": "user", "content": "think hard about my goals"}  # prefix stripped
+    rows = usage(s)
+    assert [r["role"] for r in rows] == ["planner", "planner"] and rows[0]["reason"] == "user asked for /pro"
+    assert rows[0]["escalated"] == 0  # the user's choice, not a failure
+    await s.agent.send(s.main, "and now something simple")
+    await s.idle()
+    assert s.agent_texts()[-1] == "flash answer" and usage(s)[-1]["role"] == "executor"
+
+
+async def test_pro_prefix_without_tiers_is_harmless(cfg):
+    brain = ScriptedBrain([BrainReply("ok")])
+    s = Stack(cfg, brain)
+    await s.agent.send(s.main, "/pro hello")
+    await s.idle()
+    assert brain.seen[0][-1]["content"] == "hello"

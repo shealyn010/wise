@@ -29,9 +29,18 @@ function grow(bounds, width, height) {
 }
 // The desktop app is the product: with a DeepSeek key present it talks to DeepSeek; an explicit WISP_BRAIN
 // (or no key) keeps the user's choice / the offline demo brain. The key itself is only passed through.
+// With a key and no explicit choice: everyday messages go to the cheap, fast Flash model; Pro (the planner) steps in
+// when Flash fumbles, for goal planning/acceptance, or when the user starts a message with /pro.
 function backendEnv(env) {
   const out = { ...env };
-  if (!out.WISP_BRAIN) out.WISP_BRAIN = out.DEEPSEEK_API_KEY ? 'deepseek' : 'demo';
+  const explicit = out.WISP_BRAIN || out.WISP_PLANNER || out.WISP_EXECUTOR;
+  if (!explicit && out.DEEPSEEK_API_KEY) {
+    Object.assign(out, { WISP_BRAIN: 'deepseek', WISP_PLANNER: 'deepseek', WISP_EXECUTOR: 'deepseek' });
+    out.WISP_PLANNER_MODEL ||= 'deepseek-v4-pro';
+    out.WISP_EXECUTOR_MODEL ||= 'deepseek-v4-flash';
+  } else if (!out.WISP_BRAIN) {
+    out.WISP_BRAIN = out.DEEPSEEK_API_KEY ? 'deepseek' : 'demo';
+  }
   return out;
 }
 module.exports = { origin, setOrigin, local, external, snap, frameAllowed, grow, backendEnv };

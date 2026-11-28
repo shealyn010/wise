@@ -45,6 +45,7 @@ class RunContext:
     escalate: str | None = None
     call_sigs: set = field(default_factory=set)
     cap_escalated: bool = False
+    force_planner: bool = False  # the user asked for the stronger model for this request ("/pro ...")
 
     @property
     def files_dir(self) -> Path:

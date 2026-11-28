@@ -33,13 +33,30 @@ function resize(mode) {
   const p = snap(b, screen.getDisplayMatching(b).workArea);
   pet.setBounds({ x: p.x, y: p.y, width: w, height: h });
 }
-function trusted(e) { return pet && e.sender === pet.webContents && e.senderFrame === pet.webContents.mainFrame && local(e.senderFrame.url); }
+function trusted(e) { return pet && !pet.isDestroyed() && e.sender === pet.webContents && e.senderFrame === pet.webContents.mainFrame && local(e.senderFrame.url); }
 async function profile() {
   return fetch(`${origin()}/api/state`).then(r => r.json()).then(s => s.profile).catch(() => ({}));
 }
 // Keep the pet above everything, including other always-on-top windows.
 function pinOnTop() { if (pet && !pet.isDestroyed()) { pet.setAlwaysOnTop(true, 'screen-saver'); pet.moveTop(); } }
-function showPet() { pet.showInactive(); pinOnTop(); }
+function createPet() {
+  expanded = false;
+  pet = new BrowserWindow({ width: 160, height: 160, transparent: true, frame: false, alwaysOnTop: true,
+    skipTaskbar: true, resizable: false, hasShadow: false, focusable: true, show: false,
+    webPreferences: { ...prefs, preload: path.join(__dirname, 'preload.js') } });
+  guard(pet);
+  pet.loadURL(`${origin()}/pet.html`);
+  pet.once('ready-to-show', showPet);
+  pet.on('show', pinOnTop);
+  pet.on('blur', pinOnTop);  // another topmost window took focus: stay above it
+  // Closing the pet (e.g. Alt+F4) only hides it: Wisp stays resident in the tray until you quit.
+  pet.on('close', e => { if (!stopping) { e.preventDefault(); pet.hide(); } });
+  return pet;
+}
+// The pet window, alive: recreated if it was ever destroyed (never touch a destroyed window).
+function livePet() { return pet && !pet.isDestroyed() ? pet : createPet(); }
+function showPet() { const w = livePet(); w.showInactive(); pinOnTop(); }
+function togglePet() { if (stopping) return; const w = livePet(); if (w.isVisible()) w.hide(); else showPet(); }
 function loginItem(on) {
   // Dev build: start this Electron with the desktop folder as the app (a packaged build needs no args).
   const opts = app.isPackaged ? {} : { path: process.execPath, args: [app.getAppPath()] };
@@ -49,10 +66,10 @@ function loginItem(on) {
 async function buildMenu() {
   const p = await profile();
   const template = menuTemplate({ language: p.language === 'zh' ? 'zh' : 'en', paused: p.proactivity === 'off',
-                                  petVisible: pet.isVisible(), openAtLogin: loginItem() });
+                                  petVisible: livePet().isVisible(), openAtLogin: loginItem() });
   const run = {
     open: () => openFull(), goals: () => openFull('#/goals'),
-    'toggle-pet': () => (pet.isVisible() ? pet.hide() : showPet()),
+    'toggle-pet': togglePet,
     pause: () => fetch(`${origin()}/api/profile`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Wisp': '1' },
       body: JSON.stringify({ proactivity: p.proactivity === 'off' ? 'normal' : 'off' }) }).catch(() => {}),
     login: () => loginItem(!loginItem()),
@@ -62,6 +79,7 @@ async function buildMenu() {
 }
 async function refreshTray() {
   const p = await profile();
+  if (!tray || tray.isDestroyed()) return;
   tray.setImage(nativeImage.createFromBitmap(iconBitmap(p.color), { width: 32, height: 32 }).resize({ width: 16, height: 16 }));
   tray.setToolTip((LABELS[p.language] || LABELS.en).tip);
 }
@@ -104,22 +122,15 @@ async function stopBackend() {
 const primary = app.requestSingleInstanceLock();
 if (!primary) app.quit();
 // Starting Wisp again just brings the resident pet back.
-app.on('second-instance', () => { if (pet && !pet.isDestroyed()) showPet(); });
+app.on('second-instance', () => { if (!stopping && pet) showPet(); });  // pet exists only once the backend is up
 if (primary) app.whenReady().then(async () => {
   await ready();
-  pet = new BrowserWindow({ width: 160, height: 160, transparent: true, frame: false, alwaysOnTop: true,
-    skipTaskbar: true, resizable: false, hasShadow: false, focusable: true, show: false,
-    webPreferences: { ...prefs, preload: path.join(__dirname, 'preload.js') } });
-  guard(pet);
-  pet.loadURL(`${origin()}/pet.html`);
-  pet.once('ready-to-show', showPet);
-  pet.on('show', pinOnTop);
-  pet.on('blur', pinOnTop);  // another topmost window took focus: stay above it
+  createPet();
   // The pet lives in the system tray, not on the taskbar.
   tray = new Tray(nativeImage.createFromBitmap(iconBitmap(), { width: 32, height: 32 }).resize({ width: 16, height: 16 }));
   tray.setToolTip('Wisp');
-  tray.on('click', () => (pet.isVisible() ? pet.hide() : showPet()));
-  tray.on('right-click', async () => tray.popUpContextMenu(await buildMenu()));
+  tray.on('click', togglePet);
+  tray.on('right-click', async () => { if (stopping) return; const menu = await buildMenu(); if (!tray.isDestroyed()) tray.popUpContextMenu(menu); });
   refreshTray();
   ipcMain.on('pet-drag', (e, delta) => {
     if (!trusted(e) || !delta || !Number.isFinite(delta.x) || !Number.isFinite(delta.y)) return;
@@ -132,12 +143,14 @@ if (primary) app.whenReady().then(async () => {
     if (action === 'bubble') { if (!expanded) resize('bubble'); return; }
     if (action === 'unbubble') { if (!expanded) resize('small'); return; }
     if (action !== 'menu') return;
-    (await buildMenu()).popup({ window: pet });
+    const menu = await buildMenu();
+    if (trusted(e)) menu.popup({ window: pet });
   });
 }).catch(e => { dialog.showErrorBox('Wisp could not start', e.message); app.quit(); });
 app.on('window-all-closed', () => { /* resident in the tray; quit from the tray or pet menu */ });
 app.on('before-quit', e => {
   if (stopping) return;
   e.preventDefault(); stopping = true;
+  if (tray && !tray.isDestroyed()) tray.destroy();  // no clicks on a half-closed app
   stopBackend().finally(() => app.quit());
 });

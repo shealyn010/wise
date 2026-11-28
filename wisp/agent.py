@@ -173,6 +173,8 @@ class Agent:
                 content = f"(shared artifact #{m['meta'].get('artifact_id')}: {content})"
             elif m["kind"] == "options":
                 content = f"{content} Options: {', '.join(m['meta'].get('options', []))}"
+            if m["role"] == "user":
+                content = split_pro(content)[0]
             out.append({"role": "user" if m["role"] == "user" else "assistant", "content": content})
         return out
 
@@ -286,7 +288,8 @@ class Agent:
                 if getattr(self.brain, "one_at_a_time", False):
                     fresh = [] if awaiting_answer else fresh[:1]
                 for m in fresh:
-                    scratch.append({"role": "user", "content": m["content"]})
+                    text, ctx.force_planner = split_pro(m["content"])
+                    scratch.append({"role": "user", "content": text})
                     seen = m["id"]
                     awaiting_answer = True
                     steps = 0
@@ -356,9 +359,9 @@ class Agent:
         if not self.routed:
             reply = await self._think(messages, goal_run, ctx=ctx)
         else:
-            role = "planner" if reason or (goal_run and first) else "executor"
-            reply = await self._think(messages, goal_run, ctx=ctx, role=role,
-                                      reason=reason or ("plan" if role == "planner" else ""), escalated=bool(reason))
+            role = "planner" if reason or ctx.force_planner or (goal_run and first) else "executor"
+            why = reason or ("user asked for /pro" if ctx.force_planner else "plan" if role == "planner" else "")
+            reply = await self._think(messages, goal_run, ctx=ctx, role=role, reason=why, escalated=bool(reason))
             if role == "executor" and (bad := self._unusable(ctx, reply)):
                 reply = await self._think(messages, goal_run, ctx=ctx, role="planner", reason=bad, escalated=True)
         for c in reply.tool_calls:
@@ -596,6 +599,18 @@ class Agent:
         finally:
             self._active -= 1
             self.set_status("Idle" if self._active == 0 else "Working")
+
+
+PRO_PREFIXES = ("/pro", "／pro")
+
+
+def split_pro(text: str) -> tuple[str, bool]:
+    """'/pro question' -> ('question', True): the user wants the stronger (planner) model for this request."""
+    stripped = text.lstrip()
+    for p in PRO_PREFIXES:
+        if stripped.lower().startswith(p) and (len(stripped) == len(p) or stripped[len(p)].isspace()):
+            return stripped[len(p):].strip() or text, True
+    return text, False
 
 
 def _label(brain) -> str:
