@@ -87,3 +87,19 @@ touching `wisp/sentinel.py`, `agent.py`, `scheduler.py`, `app.py` needs tests.
 You bind QQ/163/Gmail with an app password in Settings. A new email produces a pet bubble (or a Windows notification
 when the pet is hidden) within about 60 s. Muted senders stay silent. "以后某某的邮件不用提醒我" in chat adds a rule. All
 tests pass and the README has a "邮箱" section.
+
+## Progress (2026-11-28)
+
+| Piece | Status |
+|---|---|
+| `wisp/mailsync.py` (parse, ImapSource, MailSync), mail columns, demo hidden once real mail exists, silent first sync | done: `ab0e350`, `tests/test_mailsync.py` |
+| `wisp/mailnotify.py` (mute rules, triage without tools, `mail_notify` bus event) | done: `2bd87f6`, `tests/test_mailnotify.py` |
+| App wiring: build `ImapSource` from the `PrivateStore('mail')` settings, start/stop `MailSync` in the lifespan, `on_new` → `MailNotifier.handle` | next |
+| API: `/api/mail/account` (GET without password, PUT, POST test), `/api/mail/mutes` CRUD | next |
+| Agent tools `mail_mute` / `mail_unmute` / `mail_mute_list` (Sentinel self write) | next |
+| Settings UI 邮箱 + 不提醒规则 (zh strings); pet bubble on `mail_notify`; Electron `Notification` when the pet is hidden | next |
+| README "邮箱" section | next |
+
+Hints for the next step: mirror `wisp/channels/service.py` (Channels: settings/start/stop/routes) as a
+`wisp/mailservice.py`, and wire it in `create_app` next to `channels`. The notifier `settings()` reads `notify`,
+`triage` and `mutes` from the store and `language` from `db.profile()`.
