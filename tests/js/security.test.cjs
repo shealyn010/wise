@@ -34,3 +34,10 @@ test('resizing keeps the spirit (bottom-right corner) in place', () => {
   assert.deepEqual(grow({ x: 1000, y: 700, width: 160, height: 160 }, 300, 250), { x: 860, y: 610, width: 300, height: 250 });
   assert.deepEqual(grow({ x: 860, y: 610, width: 300, height: 250 }, 160, 160), { x: 1000, y: 700, width: 160, height: 160 });
 });
+
+test('desktop backend uses DeepSeek when a key is present, unless WISP_BRAIN says otherwise', () => {
+  const { backendEnv } = require('../../desktop/security.cjs');
+  assert.equal(backendEnv({ DEEPSEEK_API_KEY: 'k' }).WISP_BRAIN, 'deepseek');
+  assert.equal(backendEnv({}).WISP_BRAIN, 'demo');
+  assert.equal(backendEnv({ DEEPSEEK_API_KEY: 'k', WISP_BRAIN: 'openai' }).WISP_BRAIN, 'openai');
+});

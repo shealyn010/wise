@@ -27,4 +27,11 @@ function frameAllowed(url) {
 function grow(bounds, width, height) {
   return { x: bounds.x + bounds.width - width, y: bounds.y + bounds.height - height, width, height };
 }
-module.exports = { origin, setOrigin, local, external, snap, frameAllowed, grow };
+// The desktop app is the product: with a DeepSeek key present it talks to DeepSeek; an explicit WISP_BRAIN
+// (or no key) keeps the user's choice / the offline demo brain. The key itself is only passed through.
+function backendEnv(env) {
+  const out = { ...env };
+  if (!out.WISP_BRAIN) out.WISP_BRAIN = out.DEEPSEEK_API_KEY ? 'deepseek' : 'demo';
+  return out;
+}
+module.exports = { origin, setOrigin, local, external, snap, frameAllowed, grow, backendEnv };

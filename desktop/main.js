@@ -2,6 +2,7 @@ const { app, BrowserWindow, Menu, ipcMain, screen, shell, dialog } = require('el
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 const net = require('node:net');
+const { backendEnv } = require('./security.cjs');
 const { origin, setOrigin, local, external, snap, frameAllowed, grow } = require('./security.cjs');
 const root = path.resolve(__dirname, '..');
 let backend, pet, full, expanded = false, paused = false, stopping = false;
@@ -49,7 +50,7 @@ async function ready() {
   if (await new Promise(resolve => { const c = net.connect(port, '127.0.0.1', () => { c.destroy(); resolve(true); }); c.on('error', () => resolve(false)); }))
     throw new Error(`Port ${port} is already in use. Unset WISP_DESKTOP_PORT or pick another port.`);
   backend = spawn(path.join(root, '.venv', 'Scripts', 'python.exe'), ['-m', 'wisp', '--port', String(port)], {
-    cwd: root, windowsHide: true, stdio: 'ignore'
+    cwd: root, windowsHide: true, stdio: 'ignore', env: backendEnv(process.env)
   });
   let failed = false;
   backend.on('error', () => { failed = true; });
