@@ -155,3 +155,10 @@ per part; don't weaken any security rule in README.
 Credentials come from the user only: never fill in or invent an app password. Don't install packages (stdlib
 imaplib only). Report at the end: commits, test counts, and anything you couldn't verify. A real-mailbox test needs
 the user's own login.
+
+## Implementation follow-up (2026-11-28)
+
+- Part A implemented: persistent read-only IMAP connection, manual IDLE/DONE, 25-minute maximum IDLE,
+  10-minute safety sync, polling fallback, reconnect backoff and worker interruption on stop. Settings expose
+  `mode: idle|poll`. Offline protocol/lifecycle tests are in `tests/test_imap_idle.py`; API unit tests block IMAP
+  networking. Real-provider login, arrival latency and desktop notification delivery await the user's own login.

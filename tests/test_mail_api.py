@@ -1,10 +1,19 @@
 """Mailbox binding API and the agent's mute tools."""
 from fastapi.testclient import TestClient
+import pytest
 
 from conftest import ScriptedBrain, Stack, calls
 from wisp.app import create_app
 from wisp.brain import BrainReply
 from wisp.mailservice import MailService
+from wisp.mailsync import ImapSource
+
+
+@pytest.fixture(autouse=True)
+def offline_imap(monkeypatch):
+    def no_network(self):
+        raise OSError("IMAP network disabled in API unit tests")
+    monkeypatch.setattr(ImapSource, "_connect", no_network)
 
 
 def client(cfg):

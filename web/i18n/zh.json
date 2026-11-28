@@ -507,6 +507,14 @@
       " 提到 "
     ],
     [
+      "Bound · Real-time push \\(IDLE\\)( · checking for new mail)?",
+      "已绑定 · 实时推送（IDLE）$1"
+    ],
+    [
+      "Bound · Check every (\\d+) seconds( · checking for new mail)?",
+      "已绑定 · 每 $1 秒检查$2"
+    ],
+    [
       "Bound( · checking for new mail)?",
       "已绑定$1"
     ],

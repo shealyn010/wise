@@ -32,7 +32,7 @@ export async function mailSettings(container) {
     const a = await api("/api/mail/account");
     form.elements.preset.value = a.preset; form.elements.email.value = a.email; form.elements.host.value = a.host || "";
     form.elements.port.value = a.port || 993; form.elements.poll.value = a.poll_seconds; form.elements.notify.checked = a.notify; form.elements.triage.checked = a.triage;
-    status.textContent = a.configured ? `Bound${a.running ? " · checking for new mail" : ""}` : "Not bound";
+    status.textContent = a.configured ? `Bound · ${a.mode === "idle" ? "Real-time push (IDLE)" : `Check every ${a.poll_seconds} seconds`}${a.running ? " · checking for new mail" : ""}` : "Not bound";
     showCustom();
     const list = section.querySelector("#mute-list"); list.replaceChildren();
     for (const r of await api("/api/mail/mutes")) {

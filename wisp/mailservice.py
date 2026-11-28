@@ -41,6 +41,7 @@ class MailService:
                 "port": a.get("port", 993), "configured": bool(a.get("email") and a.get("password")),
                 "poll_seconds": a.get("poll_seconds", 60), "notify": a.get("notify", True),
                 "triage": a.get("triage", True), "running": self.sync is not None,
+                "mode": self.sync.mode if self.sync else "poll",
                 "last_uid": self.store.data.get("sync", {}).get("last_uid")}
 
     def source(self) -> ImapSource | None:

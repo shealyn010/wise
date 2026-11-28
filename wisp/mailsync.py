@@ -9,6 +9,10 @@ import email.header
 import email.utils
 import imaplib
 import re
+import select
+import socket
+import threading
+import time
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -19,6 +23,35 @@ PRESETS = {
 }
 BODY_CHARS = 20000
 FIRST_SYNC = 20  # messages imported (silently) when an account is first bound
+SAFETY_SYNC = 10 * 60
+
+
+def idle_exists(line: bytes) -> bool:
+    """Only an untagged EXISTS response signals mailbox arrivals."""
+    return re.fullmatch(rb"\* [0-9]+ EXISTS\r?\n?", line, re.I) is not None
+
+
+class _ImapReader:
+    """No read-ahead for IDLE/select, but exact-sized reads for IMAP body literals."""
+    def __init__(self, raw):
+        self.raw = raw
+
+    def read(self, size):
+        chunks = []
+        remaining = size
+        while remaining:
+            chunk = self.raw.read(remaining)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        return b"".join(chunks)
+
+    def readline(self, size):
+        return self.raw.readline(size)
+
+    def close(self):
+        self.raw.close()
 
 
 @dataclass
@@ -87,21 +120,59 @@ class ImapSource:
 
     def __init__(self, host: str, port: int, user: str, password: str, timeout: float = 30):
         self.host, self.port, self.user, self.password, self.timeout = host, port, user, password, timeout
+        self._conn = None
+        self._closed = threading.Event()
+        self.supports_idle = False
+
+    def disconnect(self) -> None:
+        conn, self._conn = self._conn, None
+        self.supports_idle = False
+        if conn:
+            # Interrupt a blocking worker before closing its file. No concurrent IMAP commands.
+            try:
+                conn.sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            conn.shutdown()
+
+    def close(self) -> None:
+        self._closed.set()
+        self.disconnect()
 
     def _connect(self) -> imaplib.IMAP4_SSL:
+        if self._closed.is_set():
+            raise OSError("mail source closed")
+        if self._conn is not None:
+            return self._conn
         conn = imaplib.IMAP4_SSL(self.host, self.port, timeout=self.timeout)
-        conn.login(self.user, self.password)
-        # Some providers (163) want an ID before SELECT; harmless elsewhere.
+        # An unbuffered file lets select() see every pending line, including SSL pending data.
+        conn.file.close()
+        conn.file = _ImapReader(conn.sock.makefile("rb", buffering=0))
+        self._conn = conn
         try:
-            conn.xatom("ID", '("name" "Wisp" "version" "0.1")')
-        except imaplib.IMAP4.error:
-            pass
-        conn.select("INBOX", readonly=True)
-        return conn
+            conn.login(self.user, self.password)
+            # Some providers (163) want an ID before SELECT; harmless elsewhere.
+            try:
+                conn.xatom("ID", '("name" "Wisp" "version" "0.1")')
+            except imaplib.IMAP4.error:
+                pass
+            status, _ = conn.select("INBOX", readonly=True)
+            if status != "OK":
+                raise imaplib.IMAP4.error("cannot select inbox")
+            status, caps = conn.capability()  # capabilities may change after login
+            self.supports_idle = status == "OK" and b"IDLE" in b" ".join(caps).upper().split()
+            if self._closed.is_set():
+                raise OSError("mail source closed")
+            return conn
+        except BaseException:
+            self.disconnect()
+            raise
 
     def test(self) -> None:
-        conn = self._connect()
-        conn.logout()
+        try:
+            self._connect()
+        finally:
+            self.close()
 
     def uidvalidity(self) -> int:
         conn = self._connect()
@@ -109,8 +180,9 @@ class ImapSource:
             status, data = conn.status("INBOX", "(UIDVALIDITY)")
             m = re.search(rb"UIDVALIDITY (\d+)", data[0] or b"")
             return int(m.group(1)) if m else 0
-        finally:
-            conn.logout()
+        except BaseException:
+            self.disconnect()
+            raise
 
     def fetch_since(self, last_uid: int, limit: int) -> list[RawMail]:
         conn = self._connect()
@@ -124,8 +196,63 @@ class ImapSource:
                 if raw:
                     out.append(RawMail(uid, raw))
             return out
-        finally:
-            conn.logout()
+        except BaseException:
+            self.disconnect()
+            raise
+
+    def idle_wait(self, timeout: float = 25 * 60) -> bool:
+        conn = self._connect()
+        if not self.supports_idle:
+            return False
+        tag = conn._new_tag()
+        signalled = False
+
+        def read_line():
+            line = conn.readline()
+            if not line or line.upper().startswith(b"* BYE"):
+                raise imaplib.IMAP4.abort("IDLE disconnected")
+            return line
+
+        def completed(line):
+            if not line.startswith(tag + b" "):
+                return False
+            if line.split()[1].upper() != b"OK":
+                raise imaplib.IMAP4.error("IDLE rejected")
+            return True
+
+        try:
+            conn.sock.settimeout(self.timeout)
+            conn.send(tag + b" IDLE\r\n")
+            while True:
+                line = read_line()
+                signalled |= idle_exists(line)
+                if line.startswith(b"+"):
+                    break
+                if completed(line):
+                    raise imaplib.IMAP4.error("IDLE missing continuation")
+            deadline = time.monotonic() + min(max(0, timeout), 25 * 60)
+            while not signalled:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                if not conn.sock.pending() and not select.select([conn.sock], [], [], remaining)[0]:
+                    break
+                line = read_line()
+                if completed(line):
+                    raise imaplib.IMAP4.abort("IDLE ended unexpectedly")
+                signalled |= idle_exists(line)
+            conn.send(b"DONE\r\n")
+            while True:
+                line = read_line()
+                signalled |= idle_exists(line)
+                if completed(line):
+                    break
+            conn.tagged_commands.pop(tag, None)
+            conn.sock.settimeout(self.timeout)
+            return signalled
+        except BaseException:
+            self.disconnect()  # never reuse a socket/file after a timeout or incomplete IDLE
+            raise
 
 
 class MailSync:
@@ -138,10 +265,10 @@ class MailSync:
 
     async def sync_once(self) -> list[int]:
         state = self.store.data.setdefault("sync", {})
-        validity = await asyncio.to_thread(self.source.uidvalidity)
+        validity = await self._call(self.source.uidvalidity)
         first = "last_uid" not in state or state.get("uidvalidity") != validity
         last_uid = 0 if first else int(state["last_uid"])
-        raws = await asyncio.to_thread(self.source.fetch_since, last_uid, FIRST_SYNC if first else 200)
+        raws = await self._call(self.source.fetch_since, last_uid, FIRST_SYNC if first else 200)
         new_ids = []
         for raw in raws:
             if self.db.one("SELECT id FROM mail WHERE account=? AND uid=?", (self.account, raw.uid)):
@@ -158,18 +285,48 @@ class MailSync:
                 await self.on_new(self.db.get("mail", mid))
         return new_ids
 
+    async def _call(self, method, *args):
+        worker = asyncio.create_task(asyncio.to_thread(method, *args))
+        try:
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            if hasattr(self.source, "close"):
+                self.source.close()
+            await asyncio.gather(worker, return_exceptions=True)
+            raise
+
+    @property
+    def mode(self) -> str:
+        return "idle" if callable(getattr(self.source, "idle_wait", None)) and getattr(self.source, "supports_idle", True) else "poll"
+
     async def run(self) -> None:
         delay = self.interval
+        synced = False
+        next_safety = 0
         while True:
             try:
-                await self.sync_once()
+                if not synced:
+                    await self.sync_once()
+                    synced = True
+                    next_safety = time.monotonic() + SAFETY_SYNC
+                if self.mode == "idle":
+                    arrived = await self._call(self.source.idle_wait, max(0, next_safety - time.monotonic()))
+                    if arrived or time.monotonic() >= next_safety:
+                        await self.sync_once()
+                        next_safety = time.monotonic() + SAFETY_SYNC
+                else:
+                    await asyncio.sleep(self.interval)
+                    await self.sync_once()
                 delay = self.interval
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # never log credentials: only the error type
                 self.db.log("channel_error", f"Mail sync failed ({type(e).__name__}); retrying")
+                if hasattr(self.source, "disconnect"):
+                    self.source.disconnect()
+                synced = False
                 delay = min(delay * 2, 900)
-            await asyncio.sleep(delay)
+                await asyncio.sleep(delay)
 
     def start(self) -> None:
         self.task = asyncio.create_task(self.run())
@@ -179,3 +336,5 @@ class MailSync:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
             self.task = None
+        if hasattr(self.source, "close"):
+            self.source.close()
