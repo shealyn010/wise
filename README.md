@@ -317,7 +317,7 @@ uv run pytest -q
 - **DemoBrain 是规则路由**，只认得演示脚本里的那类说法，听不懂时会给出选项卡片；目标推进是确定性的「一天做一步」。要获得真正的通用能力，请接 LLM（`WISP_BRAIN=openai` 或 `deepseek`）。已经实测：本机 Qwen3.6-35B-A3B 通过 llama-server 能正确完成收件箱分诊和发信审批（约 12 秒），并拒绝了邮件里的提示注入。
 - **安全边界是应用层的**：Sentinel、Guard、沙箱都运行在同一个进程里，没有原产品那种 systemd-nspawn、privsep、eBPF 级别的隔离。适合演示和个人本地使用，不能当作对抗真实攻击的安全保证。
 - **提示注入检测是正则启发式**，存在漏报和误报。真正的防线是：出网、写操作和持久修改都要审批，加上不可信内容标签和污点规则。
-- **Artifact 可以把自己的 iframe 导航到外部地址**（例如 `location = "https://…?data"`）。CSP 没有能禁止这一点的指令。因此在含私有数据或外部内容的对话里创建 Artifact 需要审批；批准后，Artifact 内容理论上可以被它自己带出去。Artifact 不能 fetch，不能提交表单，也读不到应用数据。
+- **Artifact 可以把自己的 iframe 导航到外部地址**（例如 `location = "https://…?data"`）。CSP 没有能禁止这一点的指令。因此在含私有数据或外部内容的对话里创建 Artifact 需要审批；批准后，Artifact 内容理论上可以被它自己带出去。Artifact 不能 fetch，不能提交表单，也读不到应用数据。在桌面端（Electron）里这个缺口已经补上：任何框架（包括 Artifact 的 iframe）跳到 Wisp 自己的源以外都会被拒绝（`will-frame-navigate`）。
 - **凭据脱敏是尽力而为**：能识别原文、JSON 转义和常见的 URL 编码变体；站点如果把凭据做了其他变形（比如 base64）再回显，无法识别。
 - **DemoBrain 一次只处理一条消息**：连发多条时按顺序逐条回答。真实 LLM 会一次看到所有新消息。
 - **DNS 二次解析竞态**：Sentinel 检查时解析一次，httpx 连接时再解析一次，理论上可能被 DNS rebinding 利用。要根治，需要把连接固定到检查过的 IP 上。

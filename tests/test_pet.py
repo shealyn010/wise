@@ -29,3 +29,10 @@ def test_pet_js():
     result = subprocess.run(['node', '--test', 'tests/js/pet.test.mjs'], cwd=Path(__file__).resolve().parents[1],
                             capture_output=True, text=True, encoding='utf-8', timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.skipif(not shutil.which('node'), reason='node not installed')
+def test_desktop_security_js():
+    result = subprocess.run(['node', '--test', 'tests/js/security.test.cjs'], cwd=Path(__file__).resolve().parents[1],
+                            capture_output=True, text=True, encoding='utf-8', timeout=60)
+    assert result.returncode == 0, result.stdout + result.stderr

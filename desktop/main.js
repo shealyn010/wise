@@ -1,7 +1,7 @@
 const { app, BrowserWindow, Menu, ipcMain, screen, shell, dialog } = require('electron');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
-const { ORIGIN, local, external, snap } = require('./security.cjs');
+const { ORIGIN, local, external, snap, frameAllowed } = require('./security.cjs');
 const root = path.resolve(__dirname, '..');
 let backend, pet, full, expanded = false, paused = false, stopping = false;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -9,6 +9,8 @@ const prefs = { contextIsolation: true, nodeIntegration: false, sandbox: true };
 function guard(win) {
   win.webContents.on('will-navigate', (e, url) => { if (!local(url)) e.preventDefault(); });
   win.webContents.on('will-redirect', (e, url) => { if (!local(url)) e.preventDefault(); });
+  // Covers subframes too: an artifact iframe can't navigate itself to an outside URL to leak data.
+  win.webContents.on('will-frame-navigate', (details) => { if (!frameAllowed(details.url)) details.preventDefault(); });
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (external(url)) shell.openExternal(url);
     return { action: 'deny' };
