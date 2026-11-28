@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { local, external, frameAllowed } = require('../../desktop/security.cjs');
+const { local, external, frameAllowed, setOrigin, origin } = require('../../desktop/security.cjs');
 
 test('frames may only navigate within the Wisp origin', () => {
   assert.ok(frameAllowed('http://127.0.0.1:8765/a/3'));
@@ -17,4 +17,20 @@ test('external links open only for http(s)', () => {
   assert.ok(!external('file:///C:/Windows'));
   assert.ok(!external('javascript:alert(1)'));
   assert.ok(local('http://127.0.0.1:8765/#/goals'));
+});
+
+test('the origin follows the port the desktop app picked', () => {
+  setOrigin(49123);
+  assert.equal(origin(), 'http://127.0.0.1:49123');
+  assert.ok(local('http://127.0.0.1:49123/pet.html'));
+  assert.ok(!local('http://127.0.0.1:8765/pet.html'));
+  assert.ok(frameAllowed('http://127.0.0.1:49123/a/1') && !frameAllowed('http://127.0.0.1:8765/a/1'));
+  assert.throws(() => setOrigin(80));
+  setOrigin(8765);
+});
+
+test('resizing keeps the spirit (bottom-right corner) in place', () => {
+  const { grow } = require('../../desktop/security.cjs');
+  assert.deepEqual(grow({ x: 1000, y: 700, width: 160, height: 160 }, 300, 250), { x: 860, y: 610, width: 300, height: 250 });
+  assert.deepEqual(grow({ x: 860, y: 610, width: 300, height: 250 }, 160, 160), { x: 1000, y: 700, width: 160, height: 160 });
 });

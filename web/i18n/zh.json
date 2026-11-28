@@ -116,7 +116,6 @@
     "Mark done": "标记完成",
     "Meet your agent": "认识你的代理",
     "Memory saved": "记忆已保存",
-    "Message": "消息",
     "Name": "名称",
     "Needs your OK": "需要你的批准",
     "Network": "网络",
@@ -291,7 +290,9 @@
     "Wake on email…": "收到邮件时唤醒…",
     "📬 Wakes on email": "📬 收到邮件时唤醒",
     "Wake this goal when an email arrives from (part of the address, or leave empty)": "当来自哪个地址的邮件到达时唤醒这个目标（填地址的一部分，或留空）",
-    "…and mentions any of these words (comma separated, or leave empty)": "……并且提到下面任意一个词（用逗号分隔，或留空）"
+    "…and mentions any of these words (comma separated, or leave empty)": "……并且提到下面任意一个词（用逗号分隔，或留空）",
+    "Details": "详情",
+    "Allow for 1 hour": "1 小时内允许"
   },
   "patterns": [
     [

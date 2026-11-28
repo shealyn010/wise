@@ -1,4 +1,10 @@
-const ORIGIN = 'http://127.0.0.1:8765';
+let ORIGIN = 'http://127.0.0.1:8765';
+// The desktop app picks its own free port at startup (8765 may belong to another program).
+function setOrigin(port) {
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('bad port');
+  ORIGIN = `http://127.0.0.1:${port}`;
+}
+function origin() { return ORIGIN; }
 function local(url) {
   try { return new URL(url).origin === ORIGIN; } catch { return false; }
 }
@@ -17,4 +23,8 @@ function snap(bounds, area) {
 function frameAllowed(url) {
   return local(url) || url === 'about:blank' || url === 'about:srcdoc';
 }
-module.exports = { ORIGIN, local, external, snap, frameAllowed };
+// Resize keeping the bottom-right corner (where the spirit sits) in place.
+function grow(bounds, width, height) {
+  return { x: bounds.x + bounds.width - width, y: bounds.y + bounds.height - height, width, height };
+}
+module.exports = { origin, setOrigin, local, external, snap, frameAllowed, grow };
