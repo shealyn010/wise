@@ -145,6 +145,20 @@ def test_without_idle_capability(monkeypatch):
     assert not src.supports_idle and not conn.sent
 
 
+def test_stop_during_connection_does_not_proceed_to_login(monkeypatch):
+    conn = Connection()
+    src = ImapSource("imap.example.com", 993, "", "")
+
+    def connecting(*args, **kwargs):
+        src.close()  # stop/unbind arrived while the constructor was doing TLS
+        return conn
+
+    monkeypatch.setattr(mailsync.imaplib, "IMAP4_SSL", connecting)
+    with pytest.raises(OSError, match="closed"):
+        src.uidvalidity()
+    assert conn.calls == [] and conn.closed and src._conn is None
+
+
 @pytest.mark.parametrize("lines", [
     [b"A1 NO rejected\r\n"], [b"+ idling\r\n", b"* BYE disconnected\r\n"],
     [b"+ idling\r\n", b"* 2 EXISTS\r\n", b"A1 BAD done\r\n"],

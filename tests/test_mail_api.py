@@ -31,6 +31,17 @@ def test_account_password_is_write_only(cfg):
         stored = (cfg.data_dir / "channels" / "mail.json").read_text(encoding="utf-8")
         assert "abcdEFGHijkl" in stored  # private store outside the agent workspace, not the secrets table
         assert not app.state.db.one("SELECT name FROM secrets")
+        # The same write-only guarantee holds for the collection and per-account update paths.
+        first_id = r["id"]
+        second = c.post("/api/mail/accounts", json={"email": "other@qq.com"}).json()
+        assert second["id"] != first_id and "password" not in second
+        assert "abcdEFGHijkl" not in c.get("/api/mail/accounts").text
+        updated = c.put(f"/api/mail/accounts/{first_id}", json={"notify": False}).json()
+        assert updated["configured"] and "password" not in updated
+        assert app.state.mail.account["password"] == "abcdEFGHijkl"
+        # Changing servers requires the user to enter their own credential again.
+        changed = c.put(f"/api/mail/accounts/{first_id}", json={"preset": "custom", "host": "imap.example.com"}).json()
+        assert not changed["configured"] and "password" not in app.state.mail.account
 
 
 def test_account_validation(cfg):

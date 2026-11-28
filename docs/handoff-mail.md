@@ -162,3 +162,8 @@ the user's own login.
   10-minute safety sync, polling fallback, reconnect backoff and worker interruption on stop. Settings expose
   `mode: idle|poll`. Offline protocol/lifecycle tests are in `tests/test_imap_idle.py`; API unit tests block IMAP
   networking. Real-provider login, arrival latency and desktop notification delivery await the user's own login.
+- Part B implemented: `accounts[]` and `sync[id]`, automatic single-account migration, one sync/notifier per
+  account, global mute rules and account-specific notify/triage. Collection CRUD/test routes coexist with the
+  singular first-account routes. Settings list/edit/test/unbind multiple mailboxes; notices include label/address;
+  `mail_list(account=address)` filters all stored mail. Unbinding stops only that account and retains imported mail.
+  Saved credentials are cleared when changing login/server. Multi-account tests use fake sources and no login.

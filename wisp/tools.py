@@ -156,10 +156,12 @@ def _need_minutes(a: dict) -> str | None:
 
 # -- handlers -------------------------------------------------------------------------
 async def h_mail_list(ctx, a):
-    rows = C.mail_list(ctx.db, a.get("folder", "inbox"), a.get("limit", 10), bool(a.get("unread_only")))
+    rows = C.mail_list(ctx.db, a.get("folder", "inbox"), a.get("limit", 10), bool(a.get("unread_only")),
+                       a.get("account"))
     if not rows:
         return "No messages."
-    return "\n".join(f"[{r['id']}] {'(unread) ' if r['unread'] else ''}{r['sender']} — "
+    return "\n".join(f"[{r['id']}] {'[' + r['account'] + '] ' if r['account'] else ''}"
+                     f"{'(unread) ' if r['unread'] else ''}{r['sender']} — "
                      f"{filter_sensitive_email(r['subject'])[0]}" for r in rows)
 
 
@@ -620,7 +622,7 @@ def build_tools() -> dict[str, Tool]:
     tools = [
         Tool("mail_list", "List emails (newest first).",
              _obj({"folder": {"type": "string", "enum": ["inbox", "sent"]}, "limit": I,
-                   "unread_only": {"type": "boolean"}}),
+                   "unread_only": {"type": "boolean"}, "account": S}),
              h_mail_list, _act("mail", "list", "read"), reads_user_data=True, untrusted=True),
         Tool("mail_read", "Read one email by id. One-time codes and reset links are filtered out.",
              _obj({"id": I}, ["id"]), h_mail_read, _act("mail", "read", "read"), reads_user_data=True, untrusted=True),

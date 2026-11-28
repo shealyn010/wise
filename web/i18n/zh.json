@@ -1,5 +1,17 @@
 {
   "strings": {
+    "Mailboxes": "邮箱列表",
+    "Add mailbox": "添加邮箱",
+    "Edit mailbox": "编辑邮箱",
+    "Cancel edit": "取消编辑",
+    "Label (optional)": "标签（可选）",
+    "Polling fallback (seconds)": "轮询间隔（不支持推送时，秒）",
+    "Real-time push (IDLE)": "实时推送（IDLE）",
+    "Stopped": "未运行",
+    "App password required": "请填写授权码",
+    "Mailbox saved.": "邮箱已保存。",
+    "Running": "运行中",
+    "Unbind this mailbox? Mail already synced stays.": "解绑这个邮箱？已同步的邮件会保留。",
     "QQ bot": "QQ 机器人",
     "Opt-in: mapped conversations leave this machine via QQ. Requires official WebSocket and C2C permissions. Approve only in the desktop app.": "启用后，关联对话会经 QQ 离开本机。需要官方 WebSocket 和单聊权限；审批仅在桌面端处理。",
     "QQ AppID": "QQ 应用 ID",
@@ -326,6 +338,7 @@
     "Bind your real inbox (read-only: nothing is marked read or deleted). New mail is stored locally and can notify you on the desktop. Use an app password (QQ/163: 授权码; Gmail: app password). Outlook personal accounts aren't supported yet.": "绑定你的真实邮箱（只读：不会标记已读，也不会删除）。新邮件保存在本机，并可以在桌面提醒你。请使用授权码（QQ/163）或应用专用密码（Gmail）。暂不支持 Outlook 个人账号。"
   },
   "patterns": [
+    ["Check every (\\d+) seconds", "每 $1 秒检查"],
     [
       "(\\d+) actions? waiting for your approval",
       "$1 个操作等待你的审批"

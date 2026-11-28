@@ -66,13 +66,18 @@ def seed(db: DB) -> None:
 
 
 # -- mail -----------------------------------------------------------------------
-def mail_list(db: DB, folder: str = "inbox", limit: int = 10, unread_only: bool = False) -> list[dict]:
-    sql = "SELECT id, sender, subject, ts, unread FROM mail WHERE folder=?"
+def mail_list(db: DB, folder: str = "inbox", limit: int = 10, unread_only: bool = False,
+              account: str | None = None) -> list[dict]:
+    sql = "SELECT id, sender, subject, ts, unread, account FROM mail WHERE folder=?"
+    params = [folder]
     if real_mail_bound(db):  # once a real mailbox is bound, the demo seed stays out of the way
         sql += " AND source!='demo'"
     if unread_only:
         sql += " AND unread=1"
-    return db.all(sql + " ORDER BY ts DESC LIMIT ?", (folder, max(1, min(int(limit), 50))))
+    if account is not None:
+        sql += " AND account=?"
+        params.append(account)
+    return db.all(sql + " ORDER BY ts DESC LIMIT ?", (*params, max(1, min(int(limit), 50))))
 
 
 def mail_read(db: DB, mail_id: int) -> dict | None:
@@ -97,6 +102,9 @@ def mail_receive(db: DB, sender: str, subject: str, body: str, emit: bool = True
 
 
 def real_mail_bound(db: DB) -> bool:
+    service = getattr(db, "mail_service", None)
+    if service and any(a.get("email") and a.get("password") for a in service.accounts):
+        return True
     return db.one("SELECT 1 FROM mail WHERE source='imap' LIMIT 1") is not None
 
 

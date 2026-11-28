@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import uuid
 
 from fastapi import Body, HTTPException
 
@@ -18,118 +19,214 @@ class MailService:
     def __init__(self, cfg, agent):
         self.agent, self.db = agent, agent.db
         self.store = PrivateStore(cfg.data_dir, "mail")
-        self.sync: MailSync | None = None
-        self.log_handle = None
-        self.notifier = MailNotifier(agent, self.notify_settings)
+        self.syncs: dict[str, MailSync] = {}
+        self.log_handles = {}
+        self.lock = asyncio.Lock()
+        if "account" in self.store.data:
+            legacy = self.store.data.pop("account")
+            if "accounts" not in self.store.data:
+                accounts = [{**legacy, "id": uuid.uuid4().hex, "label": legacy.get("label", "")}] if legacy else []
+                self.store.data["accounts"] = accounts
+                state = self.store.data.get("sync", {})
+                self.store.data["sync"] = {accounts[0]["id"]: state} if accounts and state else {}
+            self.store.save()
 
     # -- settings ---------------------------------------------------------------------------
     @property
     def account(self) -> dict:
-        return self.store.data.setdefault("account", {})
+        return self.accounts[0] if self.accounts else {}
+
+    @property
+    def accounts(self) -> list[dict]:
+        return self.store.data.setdefault("accounts", [])
+
+    @property
+    def sync(self) -> MailSync | None:
+        return self.syncs.get(self.account.get("id"))
+
+    def find(self, aid: str) -> dict:
+        account = next((a for a in self.accounts if a["id"] == aid), None)
+        if account is None:
+            raise HTTPException(404, "mailbox not found")
+        return account
 
     def mutes(self) -> list[dict]:
         return self.store.data.setdefault("mutes", [])
 
-    def notify_settings(self) -> dict:
-        a = self.account
+    def notify_settings(self, aid: str | None = None) -> dict:
+        a = self.find(aid) if aid is not None else self.account
         return {"notify": a.get("notify", True), "triage": a.get("triage", True), "mutes": self.mutes(),
+                "label": a.get("label", ""),
                 "language": self.db.profile().get("language", "en")}
 
-    def public(self) -> dict:
-        a = self.account
-        return {"preset": a.get("preset", "qq"), "email": a.get("email", ""), "host": a.get("host", ""),
+    def public(self, account: dict | None = None) -> dict:
+        a = self.account if account is None else account
+        sync = self.syncs.get(a.get("id"))
+        return {"id": a.get("id"), "label": a.get("label", ""),
+                "preset": a.get("preset", "qq"), "email": a.get("email", ""), "host": a.get("host", ""),
                 "port": a.get("port", 993), "configured": bool(a.get("email") and a.get("password")),
                 "poll_seconds": a.get("poll_seconds", 60), "notify": a.get("notify", True),
-                "triage": a.get("triage", True), "running": self.sync is not None,
-                "mode": self.sync.mode if self.sync else "poll",
-                "last_uid": self.store.data.get("sync", {}).get("last_uid")}
+                "triage": a.get("triage", True),
+                "running": bool(sync and sync.task and not sync.task.done()),
+                "mode": sync.mode if sync else "poll",
+                "last_uid": self.store.data.get("sync", {}).get(a.get("id"), {}).get("last_uid")}
 
-    def source(self) -> ImapSource | None:
-        a = self.account
+    def source(self, account: dict | None = None) -> ImapSource | None:
+        a = self.account if account is None else account
         if not (a.get("email") and a.get("password")):
             return None
         host, port = PRESETS.get(a.get("preset"), (a.get("host"), a.get("port", 993)))
         return ImapSource(host, int(port), a["email"], a["password"])
 
     # -- lifecycle --------------------------------------------------------------------------
-    async def start(self) -> None:
-        src = self.source()
-        if src is None:
-            return
-        self.log_handle = protect_logs([self.account.get("password")])
-        self.sync = MailSync(self.db, self.store, src, self.account["email"], self.notifier.handle,
-                             self.account.get("poll_seconds", 60))
-        self.sync.start()
+    async def start(self, aid: str | None = None) -> None:
+        for a in ([self.find(aid)] if aid is not None else self.accounts):
+            if a["id"] in self.syncs:
+                continue
+            src = self.source(a)
+            if src is None:
+                continue
+            self.log_handles[a["id"]] = protect_logs([a.get("password")])
+            notifier = MailNotifier(self.agent, lambda key=a["id"]: self.notify_settings(key))
+            sync = MailSync(self.db, self.store, src, a["email"], notifier.handle,
+                            a.get("poll_seconds", 60), account_id=a["id"])
+            self.syncs[a["id"]] = sync
+            sync.start()
 
-    async def stop(self) -> None:
-        if self.sync:
-            await self.sync.stop()
-            self.sync = None
-        if self.log_handle:
-            unprotect_logs(self.log_handle)
-            self.log_handle = None
+    async def stop(self, aid: str | None = None) -> None:
+        keys = [aid] if aid is not None else list(self.syncs)
+        for key in keys:
+            sync = self.syncs.pop(key, None)
+            if sync:
+                await sync.stop()
+            handle = self.log_handles.pop(key, None)
+            if handle:
+                unprotect_logs(handle)
+
+    def validate(self, data: dict, previous: dict) -> dict:
+        a = dict(previous)
+        preset = data.get("preset", a.get("preset", "qq"))
+        if not isinstance(preset, str) or preset not in (*PRESETS, "custom"):
+            raise HTTPException(400, "unknown provider")
+        mail = str(data.get("email", a.get("email", ""))).strip()
+        if not EMAIL.fullmatch(mail):
+            raise HTTPException(400, "invalid email address")
+        if any(other["email"].casefold() == mail.casefold() and other["id"] != a.get("id") for other in self.accounts):
+            raise HTTPException(409, "mailbox already bound")
+        if preset == "custom":
+            host, port = str(data.get("host", a.get("host", ""))).strip(), data.get("port", a.get("port", 993))
+            if not HOST.fullmatch(host) or type(port) is not int or not 1 <= port <= 65535:
+                raise HTTPException(400, "custom provider needs a host and port")
+        else:
+            host, port = PRESETS[preset]
+        # Saved credentials must not silently move to a different login/server.
+        old_endpoint = (previous.get("email"), *PRESETS.get(previous.get("preset"),
+                        (previous.get("host"), previous.get("port", 993))))
+        if old_endpoint != (mail, host, port):
+            a.pop("password", None)
+        pw = data.get("password")
+        if pw is not None:
+            if not isinstance(pw, str) or len(pw) > 256 or any(c.isspace() for c in pw):
+                raise HTTPException(400, "invalid app password")
+            a["password"] = pw
+        poll = data.get("poll_seconds", a.get("poll_seconds", 60))
+        if type(poll) is not int or not 30 <= poll <= 3600:
+            raise HTTPException(400, "poll_seconds must be 30..3600")
+        label = data.get("label", a.get("label", ""))
+        if not isinstance(label, str) or len(label) > 100 or any(ord(c) < 32 for c in label):
+            raise HTTPException(400, "label must be at most 100 characters without control characters")
+        for flag in ("notify", "triage"):
+            if flag in data:
+                if not isinstance(data[flag], bool):
+                    raise HTTPException(400, f"{flag} must be true/false")
+                a[flag] = data[flag]
+        a.update(id=a.get("id") or uuid.uuid4().hex, preset=preset, email=mail, host=host, port=port,
+                 poll_seconds=poll, label=label.strip())
+        return a
+
+    async def save_account(self, data: dict, aid: str | None = None) -> dict:
+        async with self.lock:
+            old = self.find(aid) if aid is not None else {}
+            a = self.validate(data, old)
+            if aid is not None:
+                await self.stop(aid)
+                old_server = PRESETS.get(old.get("preset"), (old.get("host"), old.get("port", 993)))
+                if a["email"] != old.get("email") or old_server != (a["host"], a["port"]):
+                    self.store.data.setdefault("sync", {}).pop(aid, None)
+                self.accounts[self.accounts.index(old)] = a
+            else:
+                self.accounts.append(a)
+            self.store.save()
+            self.db.log("settings", "Updated a bound mailbox")
+            await self.start(a["id"])
+            return self.public(a)
+
+    async def delete_account(self, aid: str) -> dict:
+        async with self.lock:
+            a = self.find(aid)
+            await self.stop(aid)
+            self.accounts.remove(a)
+            self.store.data.setdefault("sync", {}).pop(aid, None)
+            self.store.save()
+            return {"ok": True}
+
+    async def test_account(self, a: dict) -> dict:
+        src = self.source(a)
+        if src is None:
+            raise HTTPException(409, "enter the email address and app password first")
+        handle = protect_logs([a.get("password")])
+        try:
+            await asyncio.to_thread(src.test)
+        except Exception as e:  # never echo server text: it can contain the login
+            raise HTTPException(400, f"login failed ({type(e).__name__}); check the app password and IMAP setting")
+        finally:
+            unprotect_logs(handle)
+        return {"ok": True}
 
     # -- API --------------------------------------------------------------------------------
     def routes(self, app) -> None:
+        @app.get("/api/mail/accounts")
+        async def get_accounts():
+            return [self.public(a) for a in self.accounts]
+
+        @app.post("/api/mail/accounts")
+        async def add_account(data: dict = Body(...)):
+            return await self.save_account(data)
+
+        @app.put("/api/mail/accounts/{aid}")
+        async def update_account(aid: str, data: dict = Body(...)):
+            return await self.save_account(data, aid)
+
+        @app.delete("/api/mail/accounts/{aid}")
+        async def remove_account(aid: str):
+            return await self.delete_account(aid)
+
+        @app.post("/api/mail/accounts/{aid}/test")
+        async def test_mailbox(aid: str):
+            return await self.test_account(self.find(aid))
+
+        # Compatibility: the singular endpoint always targets the first mailbox.
         @app.get("/api/mail/account")
         async def get_account():
             return self.public()
 
         @app.put("/api/mail/account")
         async def put_account(data: dict = Body(...)):
-            a = dict(self.account)
-            preset = data.get("preset", a.get("preset", "qq"))
-            if preset not in (*PRESETS, "custom"):
-                raise HTTPException(400, "unknown provider")
-            mail = str(data.get("email", a.get("email", ""))).strip()
-            if mail and not EMAIL.match(mail):
-                raise HTTPException(400, "invalid email address")
-            if preset == "custom":
-                host, port = str(data.get("host", a.get("host", ""))).strip(), data.get("port", a.get("port", 993))
-                if not HOST.match(host) or not isinstance(port, int) or not 1 <= port <= 65535:
-                    raise HTTPException(400, "custom provider needs a host and port")
-                a.update(host=host, port=port)
-            pw = data.get("password")
-            if pw is not None:
-                if not isinstance(pw, str) or len(pw) > 256 or any(c.isspace() for c in pw):
-                    raise HTTPException(400, "invalid app password")
-                a["password"] = pw
-            poll = data.get("poll_seconds", a.get("poll_seconds", 60))
-            if not isinstance(poll, int) or not 30 <= poll <= 3600:
-                raise HTTPException(400, "poll_seconds must be 30..3600")
-            for flag in ("notify", "triage"):
-                if flag in data:
-                    if not isinstance(data[flag], bool):
-                        raise HTTPException(400, f"{flag} must be true/false")
-                    a[flag] = data[flag]
-            if a.get("email") != mail:
-                self.store.data.pop("sync", None)  # another mailbox: start over
-            a.update(preset=preset, email=mail, poll_seconds=poll)
-            await self.stop()
-            self.store.data["account"] = a
-            self.store.save()
-            self.db.log("settings", "Updated the bound mailbox" if mail else "Removed the bound mailbox")
-            await self.start()
-            return self.public()
+            if data.get("email") == "":
+                if self.account:
+                    await self.delete_account(self.account["id"])
+                return self.public()
+            return await self.save_account(data, self.account.get("id"))
 
         @app.delete("/api/mail/account")
         async def delete_account():
-            await self.stop()
-            self.store.data.pop("account", None)
-            self.store.data.pop("sync", None)
-            self.store.save()
+            if self.account:
+                await self.delete_account(self.account["id"])
             return self.public()
 
         @app.post("/api/mail/account/test")
         async def test_account():
-            src = self.source()
-            if src is None:
-                raise HTTPException(409, "enter the email address and app password first")
-            try:
-                await asyncio.to_thread(src.test)
-            except Exception as e:  # never echo server text: it can contain the login
-                raise HTTPException(400, f"login failed ({type(e).__name__}); check the app password and IMAP setting")
-            return {"ok": True}
+            return await self.test_account(self.account)
 
         @app.get("/api/mail/mutes")
         async def list_mutes():

@@ -86,6 +86,7 @@ class MailNotifier:
             if verdict and not verdict["notify"]:
                 return {"notified": False, "why": "triage: not worth a notification"}
         event = {"mail_id": mail["id"], "sender": mail["sender"], "subject": mail["subject"],
+                 "account": mail.get("account", ""), "label": s.get("label", ""),
                  "summary": (verdict or {}).get("summary", ""), "importance": (verdict or {}).get("importance", "normal")}
         self.agent.bus.publish("mail_notify", **event)
         return {"notified": True, **event}

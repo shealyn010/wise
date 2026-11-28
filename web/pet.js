@@ -113,9 +113,11 @@ async function boot() {
     const event = JSON.parse(e.data); state = reduce(state, event);
     if (event.type === 'mail_notify') {
       // From an email: plain text only (showBubble uses textContent), clearly marked as mail.
-      showBubble(`📬 ${event.sender.replace(/\s*<.*>$/, '')}: ${event.summary || event.subject}`);
+      const mailbox = event.label || event.account;
+      const notice = `📬 ${mailbox ? `[${mailbox}] ` : ''}${event.sender.replace(/\s*<.*>$/, '')}: ${event.summary || event.subject}`;
+      showBubble(notice);
       lastMail = event.mail_id;
-      if (document.hidden) window.wispWindow?.notify(`📬 ${event.sender.replace(/\s*<.*>$/, '')}: ${event.summary || event.subject}`);
+      if (document.hidden) window.wispWindow?.notify(notice);
     }
     if (event.type === 'message') { message(event.message); if (event.message.role === 'agent' && state.bubble) showBubble(state.bubble); }
     if (event.type === 'profile') await snapshot(); render();

@@ -150,6 +150,8 @@ class ImapSource:
         conn.file = _ImapReader(conn.sock.makefile("rb", buffering=0))
         self._conn = conn
         try:
+            if self._closed.is_set():
+                raise OSError("mail source closed")
             conn.login(self.user, self.password)
             # Some providers (163) want an ID before SELECT; harmless elsewhere.
             try:
@@ -258,26 +260,29 @@ class ImapSource:
 class MailSync:
     """Polls the bound mailbox and stores new mail; `on_new(mail_row)` is called for each (not on first sync)."""
 
-    def __init__(self, db, store, source: MailSource, account: str, on_new=None, interval: float = 60):
+    def __init__(self, db, store, source: MailSource, account: str, on_new=None, interval: float = 60,
+                 account_id: str | None = None):
         self.db, self.store, self.source, self.account = db, store, source, account
         self.on_new, self.interval = on_new, max(30.0, float(interval))
         self.task: asyncio.Task | None = None
+        self.account_id = account_id
 
     async def sync_once(self) -> list[int]:
-        state = self.store.data.setdefault("sync", {})
+        states = self.store.data.setdefault("sync", {})
+        state = states.setdefault(self.account_id, {}) if self.account_id is not None else states
         validity = await self._call(self.source.uidvalidity)
         first = "last_uid" not in state or state.get("uidvalidity") != validity
         last_uid = 0 if first else int(state["last_uid"])
         raws = await self._call(self.source.fetch_since, last_uid, FIRST_SYNC if first else 200)
         new_ids = []
         for raw in raws:
+            last_uid = max(last_uid, raw.uid)
             if self.db.one("SELECT id FROM mail WHERE account=? AND uid=?", (self.account, raw.uid)):
                 continue
             p = parse_message(raw.data)
             mid = C.mail_receive(self.db, p.sender, p.subject, p.body, emit=not first)  # old mail wakes nothing
             self.db.update("mail", mid, source="imap", account=self.account, uid=raw.uid, message_id=p.message_id)
             new_ids.append(mid)
-            last_uid = max(last_uid, raw.uid)
         state.update(uidvalidity=validity, last_uid=last_uid)
         self.store.save()
         if not first and self.on_new:
