@@ -146,9 +146,13 @@ Claude stopped two runs partway through, at the user's request. Run them again:
 - `uv run pytest -q` all green. One commit per phase. README updated: a section for the desktop pet, one for each
   bot with setup steps, and a security note per entry point.
 
-## 安装 Electron 后如何运行（P7 实施记录）
+## Step 3 机器人实施记录
+
+P9 实施记录：实现 QQ 官方 WebSocket C2C 适配器（当前官方 api.bot.qq.com），含 Access Token 刷新、HELLO/IDENTIFY/RESUME、心跳确认、重连、去重、白名单和纯文本回传；假网关测试。不填写真实 AppID/AppSecret，不替用户决定账号权限或公网 Webhook 部署。用户须确认 WebSocket/C2C 权限；QQ 审批统一回退桌面端。配置见 README。
 
 P8 实施记录：Telegram 通过现有 httpx 长轮询接入，Settings 支持 token、白名单、Main/side 和五分钟一次性配对。凭据仅写 data/channels，不进入 secrets 或提示词；私聊、签名按钮与禁用链接预览由 MockTransport 验证。没有填写真实 Bot token，真实账号接入和用户试用留给用户。详见 README 的 Telegram 配置说明。
+
+## 安装 Electron 后如何运行（P7 实施记录）
 
 本次无人值守运行没有下载或安装任何 Electron/npm/pip 包；自动测试使用已有 Python 和 Node。
 

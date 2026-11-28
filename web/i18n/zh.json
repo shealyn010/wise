@@ -1,5 +1,17 @@
 {
   "strings": {
+    "QQ bot": "QQ 机器人",
+    "Opt-in: mapped conversations leave this machine via QQ. Requires official WebSocket and C2C permissions. Approve only in the desktop app.": "启用后，关联对话会经 QQ 离开本机。需要官方 WebSocket 和单聊权限；审批仅在桌面端处理。",
+    "QQ AppID": "QQ 应用 ID",
+    "QQ AppSecret": "QQ 应用密钥",
+    "Allowed OpenIDs": "允许的用户 OpenID",
+    "Leave blank to keep current secret": "留空保留当前密钥",
+    "Comma-separated QQ user OpenIDs": "QQ 用户 OpenID，以逗号分隔",
+    "Separate QQ thread": "独立 QQ 对话",
+    "Main (shares Main conversation with QQ)": "主对话（与 QQ 共享主对话内容）",
+    "QQ sandbox": "QQ 沙箱环境",
+    "Save QQ": "保存 QQ 设置",
+    "Remove saved QQ secret": "删除已保存的 QQ 密钥",
     "Telegram bot": "Telegram 机器人",
     "Opt-in: mapped conversations and approval details leave this machine via Telegram. Private chats only. Tokens stay outside agent memory.": "启用后，关联对话和审批详情会经 Telegram 离开本机。仅支持私聊；token 不进入 agent 记忆。",
     "Bot token": "机器人 token",

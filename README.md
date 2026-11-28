@@ -47,6 +47,16 @@ Wisp 是一个本地运行的个人 AI agent：它会替你做事，会在后台
 
 ## 快速开始
 
+### QQ 机器人（P9）
+
+使用 QQ 官方开放平台 AppID / AppSecret，在 Settings → QQ bot 填写并设置允许的 **user_openid**（不是 QQ 号）。默认独立对话，Main 模式需要用户主动选择。环境变量为 `WISP_QQ_APP_ID`、`WISP_QQ_SECRET`、`WISP_QQ_ALLOWED`（逗号分隔 OpenID）、`WISP_QQ_THREAD`（`side` / `main`）和 `WISP_QQ_SANDBOX=true`（可选）。环境变量优先；默认空白名单拒绝全部用户。
+
+接入前由用户在平台核实账号具有 **WebSocket 网关和 C2C_MESSAGE_CREATE 权限**，配置平台需要的出口 IP 白名单、沙箱成员及上线状态。当前适配器使用官方 `api.bot.qq.com` Access Token、`/gateway` 和 C2C 发送接口，不使用 OneBot、不开放入站端口；仅支持纯文本单聊。仅有 Webhook 权限的账号本次不接入，需用户确认部署方式后再扩展。实现依据：[鉴权](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/access-token.html)、[网关](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/event-emit/websocket.html)、[单聊发送](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_users_user_openid_messages.post.html)。
+
+**安全边界**：启用即同意关联对话、主动消息离开本机进入 QQ；工具仍经过 Agent → Sentinel。发送 `msg_type=0`，不使用 Markdown、图片和 URL 卡片；QQ 文本接口未提供关闭预览参数，因此输出中的 http(s)/www 链接会断开 URL 语法。由于账号按钮权限尚未核实，所有 QQ 审批均提示「请在桌面端审批」，文字 `approve`、`yes` 或交互事件绝不批准。主动发送仍受平台权限和限额限制，失败写固定错误提示，不记录原始响应或凭据。群聊、转发卡片、引用和附件暂不处理。
+
+AppSecret、白名单和映射存于 `WISP_DATA_DIR/channels/qq.json`，与 Telegram 一样不进入 agent workspace 或 secrets 表；Access Token 只驻留内存并自动刷新。数据目录应仅当前用户可读。已用假网关和 MockTransport 测试，没有填入真实凭据；真实接入、权限选择和人工试用留给用户。
+
 ### Telegram 机器人（P8）
 
 先从 BotFather 获得自己的 token，在 Settings → Telegram bot 输入 token 和允许的 Telegram 用户 ID，默认创建独立对话。也可保存 token 后生成一次性配对码，在 5 分钟内私聊机器人发送 `/pair <配对码>`。配对码最多尝试 10 次，成功即失效。Main 模式会把 Main 对话内容转发到已关联私聊，应明确选择后再用。
