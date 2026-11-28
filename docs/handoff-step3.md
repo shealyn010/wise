@@ -146,7 +146,16 @@ Claude stopped two runs partway through, at the user's request. Run them again:
 - `uv run pytest -q` all green. One commit per phase. README updated: a section for the desktop pet, one for each
   bot with setup steps, and a security note per entry point.
 
-## Step 3 机器人实施记录
+## Step 3 实施记录
+
+| 阶段 | 提交 | 提交前全量测试 |
+|---|---|---|
+| P7 | `80a860b` | 317 passed（另 5 个宠物 Node 测试） |
+| P8 | `1e830e6` | 344 passed |
+| P9 | `759f415` | 369 passed |
+| P10 | 本阶段提交（评测记录与最终安全回归） | 370 passed |
+
+P10：PowerShell 使用原命令参数启动 llama-server 后，模型加载阶段出现 `ggml-cuda.cu:113: CUDA error`，进程退出且未就绪。按用户约束跳过 local 和 routed，没有绕过沙箱；finally 确认进程结束，随后检查无残留。Machine key 只读入进程环境、不输出，未调用 API。离线 Demo 全量重跑为 8/10，115,667 tokens，费用 0；两个失败已读 goal_log，均为 YAML 原本注明的 Demo 能力限制。完整证据、指标及复跑方法见 [evals-step3.md](evals-step3.md)，README 已区分历史数据、离线重跑和未运行项。
 
 P9 实施记录：实现 QQ 官方 WebSocket C2C 适配器（当前官方 api.bot.qq.com），含 Access Token 刷新、HELLO/IDENTIFY/RESUME、心跳确认、重连、去重、白名单和纯文本回传；假网关测试。不填写真实 AppID/AppSecret，不替用户决定账号权限或公网 Webhook 部署。用户须确认 WebSocket/C2C 权限；QQ 审批统一回退桌面端。配置见 README。
 

@@ -137,6 +137,16 @@ async def test_deny_callback(tg):
     assert tg.db.get('approvals', row['id'])['status'] == 'denied'
 
 
+async def test_deleted_approval_id_reuse_does_not_authorize_new_action(tg):
+    row, old_callback = approval(tg)
+    tg.db.execute('DELETE FROM approvals WHERE id=?', (row['id'],))
+    action = Action('mail', 'send', 'write', target='different@example.com', run_id='replacement', params={'body': 'different'})
+    replacement = tg.sentinel.create_approval(action, tg.sentinel.evaluate(action), row['thread_id'])
+    assert replacement['id'] == row['id']
+    assert not tg.callback(old_callback)
+    assert tg.db.get('approvals', replacement['id'])['status'] == 'pending'
+
+
 async def test_typed_approve_never_decides(tg, stack):
     row, _ = approval(tg)
     await tg.handle(incoming('approve'))

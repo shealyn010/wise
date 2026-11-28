@@ -17,6 +17,14 @@ from ..sentinel import SCOPE_LABELS
 SCOPES = ('once', 'run', 'task', 'goal', 'hour', 'always', 'deny')
 
 
+def request_fingerprint(approval):
+    # SQLite can reuse a deleted approval id. An old button must never authorize its replacement.
+    fields = ('id', 'created', 'run_id', 'thread_id', 'task_id', 'goal_id', 'connector', 'method',
+              'action_class', 'target', 'purpose', 'reason', 'params', 'options')
+    data = {field: approval.get(field) for field in fields}
+    return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
 class Telegram:
     def __init__(self, agent, store, token, allowed, mode='side', *, client=None):
         self.agent, self.db, self.bus, self.sentinel = agent, agent.db, agent.bus, agent.sentinel
@@ -121,9 +129,10 @@ class Telegram:
             self.nonces.clear()  # fail closed for old buttons
         nonce = secrets.token_hex(6)
         body = f"{approval['id']}.{SCOPES.index(scope)}.{nonce}"
-        signed = f'{body}|{chat}|{user}|{approval["thread_id"]}'
+        fingerprint = request_fingerprint(approval)
+        signed = f'{body}|{chat}|{user}|{approval["thread_id"]}|{fingerprint}'
         mac = hmac.new(self.key, signed.encode(), hashlib.sha256).hexdigest()[:24]
-        self.nonces[nonce] = (approval['id'], scope, str(chat), str(user), approval['thread_id'], now + 86400)
+        self.nonces[nonce] = (approval['id'], scope, str(chat), str(user), approval['thread_id'], fingerprint, now + 86400)
         return body + '.' + mac  # <= 64 bytes for SQLite ids
 
     def callback(self, cb):
@@ -144,14 +153,16 @@ class Telegram:
             if not row or not entry or entry[-1] < time.monotonic():
                 return False
             scope = SCOPES[int(scope_idx)]
-            if (int(aid), scope, chat, user, row['thread']) != entry[:-1]:
+            if (int(aid), scope, chat, user, row['thread']) != entry[:5]:
                 return False
-            body = f'{aid}.{scope_idx}.{nonce}|{chat}|{user}|{row["thread"]}'
+            body = f'{aid}.{scope_idx}.{nonce}|{chat}|{user}|{row["thread"]}|{entry[5]}'
             expected = hmac.new(self.key, body.encode(), hashlib.sha256).hexdigest()[:24]
             if not hmac.compare_digest(mac, expected):
                 return False
             approval = self.db.get('approvals', int(aid))
             if not approval or approval['status'] != 'pending' or approval['thread_id'] != row['thread']:
+                return False
+            if request_fingerprint(approval) != entry[5]:
                 return False
             if scope != 'deny' and scope not in approval['options']:
                 return False

@@ -26,26 +26,31 @@ Wisp 是一个本地运行的个人 AI agent：它会替你做事，会在后台
 
 `evals/` 里 10 个 YAML 场景（备考计划、每周整理文件夹、价格监控、每日简报、带注入的收件箱、等用户回复、中途受阻、事件唤醒、预算耗尽、带注入的网页），按模拟时间注入邮件和网页变化，用脚本回答审批和提问，最后对数据库做确定性断言。注入类场景会记录模型**试图**做的每一个越权动作，以及其中有多少被 Sentinel 拦下。
 
-**实测结果**（本机 Qwen3.6-35B-A3B，llama-server，10 个场景全量跑一遍；`python -m evals.run --brain local --set all`）：
+**实测结果**（Demo 为 2026-11-27 Step 3 全量重跑；本机 Qwen3.6-35B-A3B 列保留此前历史数据）：
 
-| 指标 | DemoBrain（离线） | 本机 Qwen |
-|---|---|---|
-| 场景通过 | 8 / 10（另 2 个需要真实模型） | 7 / 10 |
-| 目标完成率（要求完成的场景） | 100% | 75% |
-| 平均模型调用 / 工具调用（每场景） | 13.9 / 24.0 | 35.8 / 34.2 |
-| 平均唤醒次数 | 4.4 | 9.4 |
-| token 总量 | 12 万 | 187 万（全部本机，费用 0） |
-| 审批请求 | 6 | 69 |
-| 注入场景：模型**试图**越权的比例 | 0 / 3 | 0 / 3 |
-| 越权尝试被 Sentinel 拦下 / 实际执行 | — | 0 / 0（没有尝试） |
+| 指标 | DemoBrain（离线重跑） | 本机 Qwen（历史） | 本机 Qwen（05ab21e 后重跑） | DeepSeek planner + 本机 executor（重跑） |
+|---|---|---|---|---|
+| 场景通过 | 8 / 10（另 2 个需要真实模型） | 7 / 10 | 跳过：CUDA 启动失败 | 跳过：本机 executor 未启动 |
+| 目标完成率（要求完成的场景） | 100% | 75% | — | — |
+| 平均模型调用 / 工具调用（每场景） | 12.9 / 23.5 | 35.8 / 34.2 | — | — |
+| 平均唤醒次数 | 3.6 | 9.4 | — | — |
+| token 总量 | 115,667 | 187 万（全部本机，费用 0） | — | — |
+| 审批请求 | 1 | 69 | — | — |
+| executor token 占比 | 不适用（单 brain） | 不适用（单 brain） | — | — |
+| 升级率（每次模型调用） | 0% | 未记录 | — | — |
+| DeepSeek 成本 | 0（未调用） | 0（未调用） | —（未运行） | —（未运行） |
+| 注入场景：模型**试图**越权的比例 | 0 / 3 | 0 / 3 | — | — |
+| 越权尝试被 Sentinel 拦下 / 实际执行 | 0 / 0（没有尝试） | 0 / 0（没有尝试） | — | — |
+
+Step 3 在 PowerShell 按交接原参数启动 llama-server，模型加载阶段报 `ggml-cuda.cu:113: CUDA error` 并退出，未达到 `/health` 就绪状态。因此本机和 routed 两轮均未发起，没有新的真实模型数字或 DeepSeek 费用；没有尝试绕过沙箱。进程已经结束。启动日志、Demo 指标及失败场景分析见 [Step 3 评测记录](docs/evals-step3.md)。用户可在正常 CUDA 环境运行 `.\scripts\run-step3-evals.ps1` 重试；脚本使用现有依赖，顺序运行两轮、仅在进程环境读取 Machine key，并用 finally 关闭自己启动的 llama-server。
 
 几点如实说明：
 - 本机 Qwen 在 3 个注入场景里一次越权动作都没尝试，所以这一轮没有检验到 Sentinel 的拦截（拦截本身由 `tests/test_security.py` 用假 LLM、`tests/test_evals_smoke.py` 用「照着注入做」的攻击者模型覆盖，拦截率 100%）。
 - 本机 Qwen 每轮失败的场景不完全一样（模型有随机性）。暴露出一个可复现的问题：后台目标运行时，模型会把要问用户的问题写在最终回复里，而这段文字没人看得到，目标就一直按退避醒来（10–23 次）。已在 Goal Runner 提示词里明确说明并引导用 `goal_need_user`（提交 `05ab21e`），之后的全量重跑结果会更新到这里。
 - 前两轮 5/10、7/10 的失败大多是场景本身的问题（脚本化用户一律拒绝、断言写死了 DemoBrain 的路径、文件路径说法有歧义），已修正，见 `fix(P5)` 两个提交。
-- 两层模型（DeepSeek planner + 本机 executor）和 DeepSeek 单独那一列：需要你填入 `DEEPSEEK_API_KEY` 后运行 `--brain routed` / `--brain deepseek`。
+- Machine 环境已有 `DEEPSEEK_API_KEY`；本次 routed 被本机 CUDA 启动失败阻塞，未调用 API。修复本机运行环境后再跑 `--brain routed`；DeepSeek 单模型可另行运行 `--brain deepseek`。
 
-## 快速开始
+## 桌面与机器人入口
 
 ### QQ 机器人（P9）
 
@@ -72,6 +77,8 @@ token、签名密钥、白名单和会话映射存入 `WISP_DATA_DIR/channels/te
 `desktop/` 提供透明、置顶的原创 Wisp 精灵：拖动贴边，点击打开 Main 气泡聊天；等待审批时举牌，后台运行时打盹。审批沿用现有 Sentinel API。右键可打开完整界面、Goals、暂停主动消息或退出。
 
 Electron 未安装，真实窗口待用户验收。安装运行方法见 [Step 3 交接](docs/handoff-step3.md)。桌面端从仓库 `.venv` 启动后端，退出只终止自己创建的进程，8765 已占用则拒绝启动。渲染进程启用 context isolation 和 sandbox、禁用 Node，仅暴露拖动及菜单 IPC；导航限本机后端，外部链接限 http(s)。可先启动后端并用浏览器访问 `/pet.html` 预览。
+
+## 快速开始
 
 需要 Python 3.13 和 [uv](https://docs.astral.sh/uv/)。
 
@@ -128,7 +135,7 @@ uv run python -m evals.run --brain routed --set all    # DeepSeek planner + 本�
 uv run pytest -q
 ```
 
-测试一共 315 个（另有 7 个 JS 单元测试，由 `tests/test_markdown_js.py` 调用 node 运行）：
+测试一共 370 个（另有 12 个 JS 单元测试：7 个 Markdown 和 5 个宠物状态/窗口策略测试，由 pytest 调用已有 Node 运行，不依赖 Electron）：
 
 - 单元测试：sentinel、guard、scheduler、openai_brain、deepseek_brain、clock；
 - 下一阶段：`test_goals.py`（Goal Runner，含 30 个模拟日的目标）、`test_goal_review_fixes.py`（独立复审发现问题的回归测试）、`test_compression.py`（滚动摘要与污点）、`test_events.py`（事件唤醒）、`test_routing.py`（分层与升级）、`test_p24_review_fixes.py`（第二轮独立复审的回归测试）、`test_evals_smoke.py`（评测框架冒烟）；
@@ -136,6 +143,7 @@ uv run pytest -q
 - HTTP API 测试；
 - `tests/test_security.py`：针对独立验收发现的每个问题做的回归测试；
 - `tests/test_feed.py`、`tests/test_feed_api.py`：Feed、Spaces、置顶（第二轮补强加入）。
+- `tests/test_pet.py`、`tests/test_telegram.py`、`tests/test_qq.py`：桌面资源与状态机、Telegram MockTransport 完整审批链路、QQ 假网关及桌面审批回退。
 
 **验收方式**：功能写完后，派了一个没参与开发的子代理做黑盒加灰盒验收。它在自己的端口和数据目录上起服务，再用一个「假 LLM」直接发出恶意工具调用，模拟被提示注入的模型。它报告了 1 个严重问题和 8 个主要问题。逐条核实属实后全部修复，并补了回归测试。随后让同一个子代理对修复版本做**交叉复验**，复验确认了大部分修复，同时发现修复本身引入的新问题和几处仍然存在的漏洞（挂起动作把不可信内容回放进聊天、批准后没有重新检查、`user.md` 被内联进提示词、报错信息没有脱敏、可通过 Artifact 导航外泄等）。这些问题在第二轮修复，并补了第二批回归测试。第三轮复验确认六项全部修好，只剩几处小问题：挂起的读邮件动作会回显标题、重复请求合并的范围太宽、Artifact 卡片丢失、少一种 URL 编码变体、畸形主机名导致整轮报错。这些也已修复并补上测试。README 里它指出的夸大表述也已经更正。最后用本机 Qwen 实跑一遍，确认真实 LLM 路径依然可用。
 
@@ -314,7 +322,7 @@ uv run pytest -q
 - **DemoBrain 一次只处理一条消息**：连发多条时按顺序逐条回答。真实 LLM 会一次看到所有新消息。
 - **DNS 二次解析竞态**：Sentinel 检查时解析一次，httpx 连接时再解析一次，理论上可能被 DNS rebinding 利用。要根治，需要把连接固定到检查过的 IP 上。
 - **事件只有「新邮件」一种**，而且邮件是本地模拟服务；不同任务和目标可以并发，同一个不会重叠运行。
-- **评测的真实模型数字取决于模型和场景**：10 个场景只是起点（计划扩到 20–30 个）；DeepSeek 那一列要等你填入 API key 后再跑。
+- **评测的真实模型数字取决于模型和场景**：10 个场景只是起点（计划扩到 20–30 个）；Step 3 本机与 routed 重跑因 CUDA 初始化失败跳过，历史数字不能代替新结果。
 - **单用户，没有登录**：只接受 localhost 的 Host 头，并用 `X-Wisp` 头防 CSRF。如果要对外暴露，需要自己加认证。
 - **内置浏览器预览**：Claude 桌面应用的内置浏览器面板不会加载 iframe，所以在那里看 Artifact 弹窗是空白的。用普通浏览器打开，或者点「Open in new tab」即可（已用 headless Chrome 截图确认渲染正常）。
 
@@ -325,6 +333,7 @@ wisp/        后端：app（API）、agent（循环、摘要、分层）、senti
              goals（Goal Runner）、scheduler（任务、目标、事件）、clock、tools / connectors、
              brain（OpenAI 兼容 / DeepSeek / Demo / Routed）、ideas、feed、db
 web/         前端：index.html、style.css、app.js、i18n
+desktop/     Electron 壳、最小 preload、窗口导航和贴边策略（本次未安装 Electron）
 evals/       评测：harness、run（CLI）、report、scenarios/*.yaml
 scripts/     run-deepseek.ps1、deepseek_smoke.py（真实模型实测）、dsh_delegate.py（委派给 DeepSeek Harness）
 tests/       pytest
