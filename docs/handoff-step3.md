@@ -111,6 +111,33 @@ The user's words: "页面太丑了，想做成桌面宠物那种感觉" (the pag
   the desktop app" with no approve-by-text path.
 - Tests with a faked gateway.
 
+## P10: finish the eval runs and put the numbers in the README
+
+Claude stopped two runs partway through, at the user's request. Run them again:
+
+1. Start the local model **from PowerShell**. From a sandboxed bash it crashes with
+   `CUDA error: shared object initialization failed`.
+   ```powershell
+   Start-Process -FilePath "D:\models\llama.cpp\b12399\bin\llama-server.exe" -WindowStyle Hidden -ArgumentList '-m "D:\models\qwen3.6-35b-a3b-apex-mtp\Qwen3.6-35B-A3B-APEX-MTP-I-Compact.gguf" --host 127.0.0.1 --port 8080 --no-mmproj --fit on --fit-target 1024 -c 32768 -np 1 -fa on -ctk q8_0 -ctv q8_0 --threads 8 --reasoning-budget 8192 --jinja --load-mode none --spec-type draft-mtp --spec-draft-n-max 2 -b 2048 -ub 2048'
+   ```
+   It is ready when `http://127.0.0.1:8080/health` returns `{"status":"ok"}` (about 12 s).
+2. Run the evals, one at a time:
+   - `uv run python -m evals.run --brain local --set all` takes about 40 min.
+   - `uv run python -m evals.run --brain routed --set all` uses DeepSeek as planner and the local model as
+     executor. It needs `DEEPSEEK_API_KEY`, which is in the **Machine** environment, so a shell started before it
+     was set won't see it. It spends a few hundred thousand DeepSeek tokens.
+3. **Stop llama-server when you're done** (`Stop-Process -Name llama-server`). It has no idle shutdown, and it
+   holds about 11 GB of GPU memory.
+4. Read each failing scenario's `goal_log` in `evals/out/<run>/metrics.json` before blaming the model.
+   - Earlier failures were mostly scenario mistakes; see the `fix(P5)` commits.
+   - A real failure mode Claude found: the model asks its question in its final reply, which nobody sees, instead
+     of calling `goal_need_user`. Commit `05ab21e` tightened the runner prompt; check whether it helped.
+5. Update the 实测结果 table in README.md:
+   - add the local run after `05ab21e` and the routed run, including executor share, escalation rate and DeepSeek
+     cost;
+   - keep the honest notes;
+   - commit.
+
 ## Done looks like
 
 - **P7:** the pet runs on Windows and shows live state; chat and approvals from the pet work against the demo
