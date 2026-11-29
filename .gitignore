@@ -8,3 +8,6 @@ data/
 .dsh-jobs/
 evals/out/
 desktop/node_modules/
+
+desktop/dist/
+desktop/wise.ico
