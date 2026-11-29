@@ -215,7 +215,9 @@ class DB:
                         "ALTER TABLE mail ADD COLUMN message_id TEXT NOT NULL DEFAULT ''",
                         "CREATE INDEX IF NOT EXISTS ix_mail_account_uid ON mail(account, uid)",
                         "ALTER TABLE profile ADD COLUMN avatar_id INTEGER",
-                        "ALTER TABLE profile ADD COLUMN proactive TEXT NOT NULL DEFAULT '{}'"):
+                        "ALTER TABLE profile ADD COLUMN proactive TEXT NOT NULL DEFAULT '{}'",
+                        # 0 once the user cleared the sample mail/events: never seed them again.
+                        "ALTER TABLE profile ADD COLUMN demo_data INTEGER NOT NULL DEFAULT 1"):
                 try:  # upgrade databases created by older versions
                     self._conn.execute(ddl)
                 except sqlite3.OperationalError:
@@ -225,6 +227,15 @@ class DB:
                 # chats from before the upgrade count as looked back, so it doesn't spend tokens on old history.
                 self._conn.execute("UPDATE threads SET lookback_msg = (SELECT COALESCE(MAX(id), 0) FROM messages "
                                    "WHERE messages.thread_id = threads.id)")
+            except sqlite3.OperationalError:
+                pass
+            try:  # calendar.source: 'demo' for the seeded sample events. Runs once, when the column is added:
+                self._conn.execute("ALTER TABLE calendar ADD COLUMN source TEXT NOT NULL DEFAULT 'user'")
+                # older databases: only rows that exactly match the original sample events count as demo.
+                self._conn.execute(
+                    "UPDATE calendar SET source='demo' WHERE (title='Weekly planning' AND location='') "
+                    "OR (title='Dentist cleaning' AND location='Bright Smile Dental') "
+                    "OR (title='Lunch with Sam' AND location='Cafe Lune') OR (title='Group long run' AND location='Boathouse')")
             except sqlite3.OperationalError:
                 pass
             self._conn.execute("INSERT OR IGNORE INTO profile (id) VALUES (1)")

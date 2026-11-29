@@ -237,6 +237,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         changed_language = "language" in allowed and allowed["language"] != db.profile().get("language")
         db.update("profile", 1, **allowed)
         if changed_language:
+            connectors.relocalize_demo(db)  # untouched sample mail/events follow the language
             ideas.generate(db)  # untouched suggestions are rewritten in the new language
             bus.publish("ideas")
         bus.publish("profile")
@@ -930,10 +931,26 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
     # ---------------------------------------------------------------- dev helpers (demo)
     @app.post("/api/dev/incoming-mail")
     def incoming_mail(data: dict = Body(default={})):
+        zh = db.profile().get("language") == "zh"
         mid = connectors.mail_receive(db, _str(data, "sender", max_len=200) or "friend@example.com",
-                                      _str(data, "subject", max_len=300) or "Are we still on for Friday?",
-                                      _str(data, "body", max_len=20000) or "Let me know if Friday dinner still works!")
+                                      _str(data, "subject", max_len=300) or ("周五还约吗？" if zh else "Are we still on for Friday?"),
+                                      _str(data, "body", max_len=20000) or ("周五的晚饭还照常吗？告诉我一声！" if zh else
+                                                                            "Let me know if Friday dinner still works!"))
         return db.get("mail", mid)
+
+    @app.get("/api/demo")
+    def demo_state():
+        return connectors.demo_counts(db)
+
+    @app.post("/api/demo/clear")
+    def clear_demo():
+        counts = connectors.clear_demo(db)
+        ideas.generate(db)  # suggestions built on demo mail/events go away
+        feed.generate(db)
+        db.log("settings", f"Cleared demo data ({counts['mail']} emails, {counts['calendar']} events)")
+        for topic in ("ideas", "feed", "todos"):
+            bus.publish(topic)
+        return counts
 
     # ---------------------------------------------------------------- live events
     @app.get("/api/events")

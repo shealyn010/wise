@@ -1,5 +1,6 @@
 // Wisp web client — vanilla ES module, no build step.
 import { setLang } from "./i18n.js";
+import { t as tr } from "./i18n.js";  // for text that isn't in the page (confirm dialogs)
 import { md } from "./markdown.js";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -574,7 +575,8 @@ async function viewSettings() {
         <span></span><div><button class="primary">Store securely</button></div></form>
       <div class="list" style="margin-top:10px">${secrets.map((s) => `<div class="item"><span><span class="t">${esc(s.name)}</span><br><span class="faint">${s.host ? `Only sent to ${esc(s.host)}` : "Any site"}; agent sees ${esc(s.surrogate)}</span></span><button class="danger" data-delsecret="${esc(s.name)}">Delete</button></div>`).join("")}</div></section>
     <section class="section"><h2>Try it out</h2><p>Simulate the world changing so you can watch background tasks react.</p>
-      <div class="row"><button class="ghost" id="sim-mail">Deliver a new email</button><button class="ghost" id="theme">Switch light or dark</button><button class="ghost" id="lang" data-no-i18n>中文 / English</button></div></section>
+      <div class="row"><button class="ghost" id="sim-mail">Deliver a new email</button><button class="ghost" id="theme">Switch light or dark</button><button class="ghost" id="lang" data-no-i18n>中文 / English</button><button class="danger" id="clear-demo">Clear demo data</button></div>
+      <p class="faint">Demo data is the sample inbox and calendar the app starts with. Clearing it deletes only those samples, for good; your real mailbox, goals and to-dos stay.</p></section>
   </div>`;
   const { proactiveSettings } = await import('./proactive-settings.js');
   await proactiveSettings($("#view .page .section"));
@@ -606,6 +608,14 @@ async function viewSettings() {
     if (b.dataset.revoke) { await api("DELETE", `/api/grants/${b.dataset.revoke}`); viewSettings(); }
     if (b.dataset.delsecret) { await api("DELETE", `/api/secrets/${encodeURIComponent(b.dataset.delsecret)}`); viewSettings(); }
     if (b.id === "sim-mail") { await POST("/api/dev/incoming-mail", {}); toast("A new email arrived in the demo inbox"); }
+    if (b.id === "clear-demo") {
+      const n = await api("GET", "/api/demo");
+      if (!n.mail && !n.calendar) { toast("No demo data left"); return; }
+      if (!confirm(tr(`Delete ${n.mail} demo emails and ${n.calendar} demo events? This can't be undone.`))) return;
+      const done = await POST("/api/demo/clear", {});
+      toast(`Deleted ${done.mail} demo emails and ${done.calendar} demo events`);
+      return;
+    }
     if (b.id === "lang") { applyProfile(await api("PUT", "/api/profile", { language: S.profile.language === "zh" ? "en" : "zh" })); return; }
     if (b.id === "theme") {
       const dark = document.documentElement.dataset.theme === "dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);

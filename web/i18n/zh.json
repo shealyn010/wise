@@ -483,9 +483,24 @@
     "Configured · Running": "已配置 · 运行中",
     "Configured · Stopped": "已配置 · 未运行",
     "Not configured · Running": "未配置 · 运行中",
-    "Not configured · Stopped": "未配置 · 未运行"
+    "Not configured · Stopped": "未配置 · 未运行",
+    "Clear demo data": "清除演示数据",
+    "Demo data is the sample inbox and calendar the app starts with. Clearing it deletes only those samples, for good; your real mailbox, goals and to-dos stay.": "演示数据是程序自带的示例邮件和日程。清除只会永久删除这些示例，你的真实邮箱、目标和待办都不受影响。",
+    "No demo data left": "已经没有演示数据了"
   },
   "patterns": [
+    [
+      "Delete (\\d+) demo emails and (\\d+) demo events\\? This can't be undone\\.",
+      "删除 $1 封演示邮件和 $2 个演示日程？删除后无法恢复。"
+    ],
+    [
+      "Deleted (\\d+) demo emails and (\\d+) demo events",
+      "已删除 $1 封演示邮件和 $2 个演示日程"
+    ],
+    [
+      "Cleared demo data \\((\\d+) emails, (\\d+) events\\)",
+      "清除了演示数据（$1 封邮件，$2 个日程）"
+    ],
     [
       "Talk to (.+) · /pro for the stronger model",
       "和 $1 说话 · 开头加 /pro 用更强的模型"
