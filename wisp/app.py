@@ -376,6 +376,9 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         need(db.get("threads", tid), "thread")
         rows = db.all("SELECT * FROM messages WHERE thread_id=? AND id<? ORDER BY id DESC LIMIT ?",
                       (tid, before or 2**62, limit))
+        for m in rows:  # an approval card shows its current state, even if it was decided elsewhere (pet, bot)
+            if m["kind"] == "approval" and (m.get("meta") or {}).get("approval_id"):
+                m["approval"] = db.get("approvals", m["meta"]["approval_id"])
         return list(reversed(rows))
 
     @app.post("/api/threads/{tid}/messages")

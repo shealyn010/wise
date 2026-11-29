@@ -110,7 +110,15 @@ async function refreshState() {
   S.state = await GET("/api/state");
   applyProfile(S.state.profile);
   setStatus(S.state.status, S.state.busy);
+  const pendingNow = new Set(S.state.pending_approvals.map((a) => a.id));
+  // Anything this page still shows as pending but the server no longer lists was decided elsewhere
+  // (the pet, a notification, a bot, another window, or while the live connection was down): re-read it.
+  const stale = Object.values(S.approvals).filter((a) => a.status === "pending" && !pendingNow.has(a.id));
   for (const a of S.state.pending_approvals) S.approvals[a.id] = a;
+  if (stale.length) {
+    const all = await GET("/api/approvals");
+    for (const a of all) if (stale.some((s) => s.id === a.id)) updateTickets(a);
+  }
   renderThreads();
   renderBanner();
   const c = S.state.counts.ideas;
@@ -179,6 +187,7 @@ async function viewChat() {
       </form>
     </div></section>`;
   const msgs = await GET(`/api/threads/${t.id}/messages`);
+  for (const m of msgs) if (m.approval) S.approvals[m.approval.id] = m.approval;  // current state from the server
   const stream = $("#stream");
   stream.innerHTML = "";
   if (!msgs.length) stream.innerHTML = emptyChat();
@@ -243,7 +252,9 @@ function appendMessage(m, scroll = true) {
   if (scroll) stream.scrollTop = stream.scrollHeight;
 }
 function renderMessage(m) {
-  if (m.kind === "approval") return ticketHTML(S.approvals[m.meta.approval_id] || { id: m.meta.approval_id, purpose: m.content, status: "pending", options: ["once"] }, m.meta.background);
+  // Loaded history carries the server's current state (m.approval); only a card that just arrived live, and so
+  // was just created, falls back to "pending".
+  if (m.kind === "approval") return ticketHTML(S.approvals[m.meta.approval_id] || m.approval || { id: m.meta.approval_id, purpose: m.content, status: "pending", options: ["once"] }, m.meta.background);
   if (m.kind === "artifact") return `<button class="art-card" data-artifact="${m.meta.artifact_id}"><span class="glyph">◧</span><span><b>${esc(m.content)}</b><br><span class="faint">Open artifact</span></span></button>`;
   if (m.kind === "avatar") {
     const id = Number(m.meta.avatar_id), live = Number(S.profile.avatar_id) === id;
@@ -748,6 +759,9 @@ function onboarding() {
 // ------------------------------------------------------------------ live events
 function connectEvents() {
   const es = new EventSource("/api/events");
+  // Events missed while disconnected (sleep, backend restart) or while the window was hidden: re-sync.
+  es.onopen = () => refreshState().catch(() => {});
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshState().catch(() => {}); });
   es.onmessage = async (ev) => {
     const e = JSON.parse(ev.data);
     switch (e.type) {

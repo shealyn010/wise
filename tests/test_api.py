@@ -226,3 +226,23 @@ def test_pending_approvals_expire_on_restart(cfg):
     with TestClient(create_app(cfg), headers={"X-Wisp": "1"}) as c2:
         assert c2.get("/api/approvals", params={"status": "pending"}).json() == []
         assert c2.get("/api/approvals", params={"status": "expired"}).json()
+
+
+def test_messages_carry_the_current_approval_state(cfg):
+    """An approval decided elsewhere (pet, bot) must not show as pending when a chat is opened later."""
+    from wisp.app import create_app
+    from fastapi.testclient import TestClient
+    cfg.scheduler_enabled = False
+    app = create_app(cfg)
+    with TestClient(app, headers={"X-Wisp": "1"}) as c:
+        db = app.state.db
+        tid = db.main_thread_id
+        aid = db.insert("approvals", created=0, connector="mail", method="send", action_class="write",
+                        purpose="Send an email", status="pending", thread_id=tid)
+        db.insert("messages", thread_id=tid, role="agent", kind="approval", content="Send an email",
+                  meta={"approval_id": aid}, created=1)
+        card = [m for m in c.get(f"/api/threads/{tid}/messages").json() if m["kind"] == "approval"][-1]
+        assert card["approval"]["status"] == "pending"
+        db.update("approvals", aid, status="allowed")  # decided in another window
+        card = [m for m in c.get(f"/api/threads/{tid}/messages").json() if m["kind"] == "approval"][-1]
+        assert card["approval"]["status"] == "allowed"

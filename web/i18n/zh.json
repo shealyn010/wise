@@ -486,7 +486,9 @@
     "Not configured · Stopped": "未配置 · 未运行",
     "Clear demo data": "清除演示数据",
     "Demo data is the sample inbox and calendar the app starts with. Clearing it deletes only those samples, for good; your real mailbox, goals and to-dos stay.": "演示数据是程序自带的示例邮件和日程。清除只会永久删除这些示例，你的真实邮箱、目标和待办都不受影响。",
-    "No demo data left": "已经没有演示数据了"
+    "No demo data left": "已经没有演示数据了",
+    "allowed": "已允许",
+    "cancelled": "已取消"
   },
   "patterns": [
     [
