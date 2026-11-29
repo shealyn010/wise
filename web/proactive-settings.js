@@ -1,5 +1,6 @@
 // Proactive settings: look-back, check-in times, push window, preferences; and what recent hand-offs did.
 // Dynamic text (titles, reasons, preferences) always goes through textContent / value.
+import { t } from './i18n.js';
 const STATUS = { delivered: "Sent", held: "Waiting to ride along", waiting: "Waiting for the push window",
                  pending: "Checking", discarded: "Kept quiet" };
 
@@ -48,7 +49,7 @@ export async function proactiveSettings(after) {
   for (const h of rows.slice(0, 10)) {
     const li = document.createElement("li"), title = document.createElement("span"), what = document.createElement("span");
     title.dataset.noI18n = ""; title.textContent = h.title || "(untitled)";
-    what.className = "faint"; what.textContent = ` · ${STATUS[h.status] || h.status}`;
+    what.className = "faint"; what.textContent = ` · ${t(STATUS[h.status] || h.status)}`;
     li.append(title, what);
     if (h.reason && h.status !== "delivered") {
       const why = document.createElement("div"); why.className = "faint"; why.textContent = h.reason; li.append(why);

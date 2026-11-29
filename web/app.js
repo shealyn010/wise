@@ -33,6 +33,8 @@ function ago(ts) {
   if (s < 86400) return `${Math.floor(s / 3600)}h`;
   return `${Math.floor(s / 86400)}d`;
 }
+// "just now" / "5m ago" as one phrase, so it reads (and translates) correctly; was "now ago".
+const agoText = (ts) => { const a = ago(ts); return a === "now" ? "just now" : `${a} ago`; };
 function until(ts) {
   const s = ts - Date.now() / 1000;
   if (s <= 60) return "any moment";
@@ -213,7 +215,7 @@ async function runSearch(q) {
   if (!q.trim()) return viewChat();
   const hits = await GET(`/api/search?q=${encodeURIComponent(q)}`);
   $("#stream").innerHTML = hits.length ? hits.map((h) => `<a class="item" href="#/chat/${h.thread_id}" style="text-decoration:none;color:inherit">
-    <span><span class="faint">${esc(h.thread_title === "Main" ? "Main conversation" : h.thread_title)}, ${ago(h.created)} ago</span><br>${esc(h.content.slice(0, 160))}</span></a>`).join("")
+    <span><span class="faint">${esc(h.thread_title === "Main" ? "Main conversation" : h.thread_title)}, ${agoText(h.created)}</span><br>${esc(h.content.slice(0, 160))}</span></a>`).join("")
     : `<div class="empty">No messages match “${esc(q)}”.</div>`;
 }
 let lastRole = null;
@@ -250,9 +252,9 @@ function renderMessage(m) {
   if (m.kind === "options") return `<div class="options"><span>${esc(m.content)}</span><div class="row">${(m.meta.options || []).map((o) => `<button data-option="${esc(o)}">${esc(o)}</button>`).join("")}</div></div>`;
   if (m.kind === "proactive") {
     const via = { lookback: "From looking back at our chat", look: "From my check-in", goal: "From your goal" }[m.meta.origin];
-    return `<div class="msg proactive"><span class="via">${via ? `${via}: “${esc(m.meta.task_title || "")}”` : `From your background task “${esc(m.meta.task_title || "")}”`}</span><div class="md">${md(m.content)}</div></div>`;
+    return `<div class="msg proactive"><span class="via" data-i18n>${via ? `${via}: “${esc(m.meta.task_title || "")}”` : `From your background task “${esc(m.meta.task_title || "")}”`}</span><div class="md">${md(m.content)}</div></div>`;
   }
-  if (m.kind === "notice") return `<div class="msg notice">${esc(m.content)}</div>`;
+  if (m.kind === "notice") return `<div class="msg notice" data-i18n>${esc(m.content)}</div>`;  // fixed text written by Wisp
   const body = m.role === "agent" ? `<div class="md">${md(m.content)}</div>` : esc(m.content);
   return `<div class="msg ${m.role}">${body}</div><div class="msg-actions"><button class="link" data-del="${m.id}">Delete</button></div>`;
 }
@@ -458,7 +460,7 @@ async function viewFeed() {
   $("#view").innerHTML = `<div class="page">
     <div class="page-head"><div><h1>Feed</h1><p>What your agent found for you. Edit the prompt to change what shows up here.</p></div></div>
     <section class="feed-prompt"><label for="feed-prompt">Your feed prompt</label><textarea id="feed-prompt" maxlength="500" rows="2">${esc(f.prompt)}</textarea><div class="row"><button class="ghost" id="feed-save">Save prompt</button><button class="primary" id="feed-gen">Generate</button></div></section>
-    ${f.cards.length ? `<div class="feed">` + f.cards.map((c) => `<article class="feed-card" data-card="${c.id}"><h3>${esc(c.title)}</h3><span class="muted">${ago(c.created)}</span><p>${esc(c.body)}</p>${feedLink(c.link)}<p class="why" hidden>${esc(c.why)}</p><div class="row"><button data-act="react" data-on="${c.reaction}" class="${c.reaction ? "on" : ""}" aria-label="Like">${c.reaction ? "♥" : "♡"}</button><button data-act="discuss">Discuss</button>${c.kind === "idea" ? `<button class="primary" data-act="start">Let's do it</button>` : ""}<button class="link" data-act="why">Why am I seeing this?</button><button class="link" data-act="dismiss">Hide</button></div></article>`).join("") + `</div>` : `<div class="empty">Nothing in your feed yet. Background tasks and ideas show up here.</div>`}
+    ${f.cards.length ? `<div class="feed">` + f.cards.map((c) => `<article class="feed-card" data-card="${c.id}"><h3>${esc(c.title)}</h3><span class="muted">${agoText(c.created)}</span><p>${esc(c.body)}</p>${feedLink(c.link)}<p class="why" hidden>${esc(c.why)}</p><div class="row"><button data-act="react" data-on="${c.reaction}" class="${c.reaction ? "on" : ""}" aria-label="Like">${c.reaction ? "♥" : "♡"}</button><button data-act="discuss">Discuss</button>${c.kind === "idea" ? `<button class="primary" data-act="start">Let's do it</button>` : ""}<button class="link" data-act="why">Why am I seeing this?</button><button class="link" data-act="dismiss">Hide</button></div></article>`).join("") + `</div>` : `<div class="empty">Nothing in your feed yet. Background tasks and ideas show up here.</div>`}
   </div>`;
   $("#feed-save").onclick = async () => { await api("PUT", "/api/feed/prompt", { prompt: $("#feed-prompt").value }); toast("Feed prompt saved"); viewFeed(); };
   $("#feed-gen").onclick = async () => { await POST("/api/feed/generate"); toast("Feed refreshed"); viewFeed(); };
@@ -501,7 +503,7 @@ async function viewLibrary() {
   $("#view").innerHTML = `<div class="page">
     <div class="page-head"><div><h1>Library</h1><p>Everything ${esc(S.profile.name)} has made for you. Artifacts are live mini-apps; files live in its workspace.</p></div></div>
     <section class="section"><h2>Artifacts</h2>
-    ${arts.length ? `<div class="list">${arts.map((a) => `<div class="item"><span><span class="t">${esc(a.title)}</span><br><span class="faint">Updated ${ago(a.updated)} ago</span></span>
+    ${arts.length ? `<div class="list">${arts.map((a) => `<div class="item"><span><span class="t">${esc(a.title)}</span><br><span class="faint">Updated ${agoText(a.updated)}</span></span>
       <span class="row"><button class="ghost" data-open="${a.id}">Open</button><button class="link" data-delart="${a.id}" style="color:var(--deny)">Delete</button></span></div>`).join("")}</div>`
       : `<div class="empty">No artifacts yet. Ask for a tracker, a planner or a checklist.</div>`}</section>
     <section class="section"><h2>Files</h2>
@@ -630,7 +632,7 @@ async function renderDrawer() {
   const body = $("#drawer-body");
   if (S.drawerTab === "activity") {
     const acts = await GET("/api/activity?limit=120");
-    body.innerHTML = acts.length ? acts.map((a) => `<div class="act k-${a.kind}"><time>${ago(a.ts)} ago</time><span>${esc(a.summary)}</span></div>`).join("")
+    body.innerHTML = acts.length ? acts.map((a) => `<div class="act k-${a.kind}"><time>${agoText(a.ts)}</time><span>${esc(a.summary)}</span></div>`).join("")
       : `<div class="empty">Nothing yet. Everything ${esc(S.profile.name)} does will be logged here.</div>`;
   } else if (S.drawerTab === "upcoming") {
     const tasks = await GET("/api/tasks");
@@ -638,7 +640,7 @@ async function renderDrawer() {
       <div class="row" style="justify-content:space-between"><b>${esc(t.title)}</b><span class="faint">${every(t.interval_minutes)}</span></div>
       <div class="faint">${t.enabled ? `Next run ${until(t.next_run)}` : "Paused"}</div>
       <div class="row" style="margin-top:6px">${t.running ? `<button class="ghost" data-t="stop">Stop</button>` : `<button class="ghost" data-t="run">Run now</button>`}<button class="link" data-t="toggle">${t.enabled ? "Pause" : "Resume"}</button><button class="link" data-t="delete" style="color:var(--deny)">Delete</button></div>
-      ${t.runs.length ? `<details class="runs"><summary>Recent runs</summary>${t.runs.map((r) => `<p>${ago(r.started)} ago${r.surfaced ? ", told you" : ", kept quiet"}: ${esc(r.summary.slice(0, 200))}</p>`).join("")}</details>` : ""}
+      ${t.runs.length ? `<details class="runs"><summary>Recent runs</summary>${t.runs.map((r) => `<p>${agoText(r.started)}${r.surfaced ? ", told you" : ", kept quiet"}: ${esc(r.summary.slice(0, 200))}</p>`).join("")}</details>` : ""}
     </div>`).join("") : `<div class="empty">No background tasks. Ask something like “Monitor my inbox every hour”.</div>`;
     body.onclick = async (e) => {
       const b = e.target.closest("[data-t]");
@@ -659,7 +661,7 @@ async function renderDrawer() {
     all.forEach((a) => (S.approvals[a.id] = a));
     const pending = all.filter((a) => a.status === "pending"), past = all.filter((a) => a.status !== "pending");
     body.innerHTML = `<h3 style="margin-bottom:8px">Waiting for you</h3>${pending.length ? pending.map((a) => ticketHTML(a, !a.thread_id || a.task_id)).join("<div class=gap></div>") : `<p class="faint">Nothing waiting.</p>`}
-      <h3 style="margin:22px 0 8px">History</h3>${past.length ? past.map((a) => `<div class="act"><time>${ago(a.created)} ago</time><span>${esc(a.purpose)} <span class="badge ${a.status}">${a.status}</span></span></div>`).join("") : `<p class="faint">No decisions yet.</p>`}`;
+      <h3 style="margin:22px 0 8px">History</h3>${past.length ? past.map((a) => `<div class="act"><time>${agoText(a.created)}</time><span>${esc(a.purpose)} <span class="badge ${a.status}">${a.status}</span></span></div>`).join("") : `<p class="faint">No decisions yet.</p>`}`;
     body.onclick = (e) => { const b = e.target.closest("[data-decide]"); if (b) decideFromTicket(b); };
   } else {
     const files = await GET("/api/memory");

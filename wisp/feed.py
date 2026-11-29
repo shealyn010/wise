@@ -2,6 +2,7 @@
 import re
 
 from .db import DB
+from .lang import is_zh
 
 URL_RE = re.compile(r"https?://[^\s<>\"'`)\]]+")
 
@@ -41,10 +42,11 @@ def generate(db: DB) -> list[int]:
         if db.one("SELECT id FROM feed WHERE source_key=?", (source_key,)):
             continue
         task = db.one("SELECT title FROM tasks WHERE id=?", (run["task_id"],))
-        title = task["title"] if task else "Background task"
+        zh = is_zh(db)
+        title = task["title"] if task else ("后台任务" if zh else "Background task")
         body = summary[:400]
-        why = f"From your background task “{title}”"
-        prompt = f"Tell me more about the latest result of my task “{title}”"
+        why = f"来自你的后台任务「{title}」" if zh else f"From your background task “{title}”"
+        prompt = f"详细说说我的任务「{title}」最新的结果" if zh else f"Tell me more about the latest result of my task “{title}”"
         created = run["finished"] or run["started"]
         new_ids.append(db.insert("feed", kind="update", title=title, body=body, why=why, prompt=prompt,
                                  source_key=source_key, untrusted=1, created=created,
@@ -57,7 +59,10 @@ def generate(db: DB) -> list[int]:
         if db.one("SELECT id FROM feed WHERE source_key=?", (source_key,)):
             continue
         goal = db.one("SELECT title FROM goals WHERE id=?", (idea["goal_id"],)) if idea["goal_id"] else None
-        why = f"For your goal “{goal['title']}”" if goal else "Suggested from your goals, inbox and calendar"
+        if is_zh(db):
+            why = f"来自你的目标「{goal['title']}」" if goal else "根据你的目标、收件箱和日历推荐"
+        else:
+            why = f"For your goal “{goal['title']}”" if goal else "Suggested from your goals, inbox and calendar"
         new_ids.append(db.insert("feed", kind="idea", title=idea["title"], body=idea["body"], prompt=idea["prompt"],
                                  source_key=source_key, untrusted=0, why=why, created=db.clock.now(),
                                  link="#/goals" if goal else ""))

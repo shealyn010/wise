@@ -66,12 +66,15 @@ function message(m) {
   if (m.thread_id !== state.main || m.kind === 'approval') return;
   const el = document.createElement('div'); el.className = `message ${m.role === 'user' ? 'user' : 'agent'}`;
   // Agent text uses the app's safe Markdown (everything escaped first, small tag whitelist); user text stays plain.
-  if (m.role === 'user') el.textContent = m.content; else el.innerHTML = md(m.content);
+  // Notices are fixed text written by Wisp itself, so they're translated (plain text).
+  if (m.kind === 'notice') { el.classList.add('notice'); el.textContent = t(m.content); }
+  else if (m.role === 'user') el.textContent = m.content; else el.innerHTML = md(m.content);
   $('#messages').append(el); $('#messages').scrollTop = $('#messages').scrollHeight;
 }
 async function snapshot() {
   const data = await api('/api/state'); state = reduce(state, { ...data, type: 'snapshot' });
   $('#name').textContent = data.profile.name;
+  $('#text').placeholder = `Talk to ${data.profile.name} · /pro for the stronger model`;  // translated by i18n.js
   // A chosen avatar replaces the built-in creature; the float/think animations and the "!" sign still apply.
   const face = $('.face-img'), id = Number(data.profile.avatar_id) || 0;
   if (id) face.setAttribute('href', `/api/avatars/${id}/image`); else face.removeAttribute('href');

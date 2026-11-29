@@ -74,3 +74,34 @@ def test_static_files_revalidate(cfg):
     with TestClient(create_app(cfg)) as c:
         assert c.get("/static/i18n.js").headers["cache-control"] == "no-cache"
         assert c.get("/").headers["cache-control"] == "no-cache"
+
+
+def _tr(text, depth=0):
+    """Same algorithm as web/i18n.js: exact entry, else first pattern; captures are translated recursively."""
+    key = text.strip()
+    if key in ZH["strings"]:
+        return ZH["strings"][key]
+    if depth < 3:
+        for pat, rep in ZH["patterns"]:
+            m = re.fullmatch(pat, key)
+            if m:
+                return re.sub(r"\$(\d)", lambda g: _tr(m.group(int(g.group(1))) or "", depth + 1), rep)
+    return text
+
+
+def test_fixed_server_text_is_translated():
+    for en in ["Stopped. Pending actions were cancelled.",
+               "Your goal “跑步” paused: Its wake-up budget (30) is used up. Raise it on the Goals page to continue.",
+               "Okay, I won't: Add a to-do: “交报告” (due 2026-12-01)",
+               "this conversation has read outside content (email or web), so lasting changes to memory, tasks and goals need your OK",
+               "Change your avatar to #3", "you already replied to that email", "Tracking: Check-in: Run (every week)",
+               "What Juniper is tracking for you, and the plan to get there. Tick steps off here or talk them through in chat.",
+               "Talk to Juniper · /pro for the stronger model", "Updated 5m ago", "to-do not found"]:
+        out = _tr(en)
+        assert CJK.search(out) and not re.search(r"\b(the|your|you|is|to|for|and)\b", out), (en, out)
+
+
+def test_notices_are_opted_in_but_chat_text_is_not():
+    js = (WEB / "i18n.js").read_text(encoding="utf-8")
+    app = (WEB / "app.js").read_text(encoding="utf-8")
+    assert "[data-i18n]" in js and 'class="msg notice" data-i18n' in app and 'class="via" data-i18n' in app

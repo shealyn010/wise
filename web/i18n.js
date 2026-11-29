@@ -1,19 +1,27 @@
 // UI translation layer. The app renders English; in Chinese mode this rewrites interface text in place.
-// Only exact interface strings (and a few patterns) are translated. Chat messages, user input and chat titles
-// are never touched, so nothing the user or the agent wrote is changed.
+// Only exact interface strings (and patterns) are translated. Chat messages, user input and chat titles are never
+// touched, so nothing the user or the agent wrote is changed. Inside a chat message, only elements marked
+// data-i18n are interface text (fixed notices written by Wisp itself, the "From your background task" line).
 const SKIP = ".msg, textarea, script, style, [data-no-i18n]";
 const ATTRS = ["placeholder", "aria-label", "title"];
 const state = { lang: "en", dict: {}, rules: [], observer: null };
 
-function tr(text) {
+function skipped(el) {
+  const s = el.closest(SKIP);
+  if (!s) return false;
+  const ok = el.closest("[data-i18n]");
+  return !(ok && s.contains(ok) && !ok.closest("textarea, script, style, [data-no-i18n]"));
+}
+
+function tr(text, depth = 0) {
   const key = text.trim();
   if (!key) return text;
   let out = state.dict[key];
-  if (out === undefined) {
+  if (out === undefined && depth < 3) {
     for (const [re, rep] of state.rules) {
       const g = key.match(re);
-      if (g) {  // fill $1..$9 with the captured text, itself translated when the dictionary knows it; $$ is "$"
-        out = rep.replace(/\$(\$|\d)/g, (_, x) => (x === "$" ? "$" : (state.dict[g[x]] ?? g[x] ?? "")));
+      if (g) {  // fill $1..$9 with the captured text, itself translated (dictionary or pattern); $$ is "$"
+        out = rep.replace(/\$(\$|\d)/g, (_, x) => (x === "$" ? "$" : (g[x] === undefined ? "" : tr(g[x], depth + 1))));
         break;
       }
     }
@@ -25,7 +33,7 @@ function translateNode(root) {
   if (state.lang !== "zh" || !root) return;
   if (root.nodeType === Node.TEXT_NODE) {
     const p = root.parentElement;
-    if (p && !p.closest(SKIP)) {
+    if (p && !skipped(p)) {
       const v = tr(root.nodeValue);
       if (v !== root.nodeValue) root.nodeValue = v;
     }
@@ -40,7 +48,7 @@ function translateNode(root) {
   }
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    if (n.parentElement && !n.parentElement.closest(SKIP)) {
+    if (n.parentElement && !skipped(n.parentElement)) {
       const v = tr(n.nodeValue);
       if (v !== n.nodeValue) n.nodeValue = v;
     }

@@ -18,6 +18,7 @@ from .brain import (ACCEPT_PROMPT, SUMMARIZER_PROMPT, SUMMARIZER_UNTRUSTED_NOTE,
                     ToolCall)
 from .config import Config
 from .db import DB
+from .lang import say
 from .events import EventBus
 from .guard import detect_injection, wrap_untrusted
 from .sentinel import Sentinel
@@ -569,13 +570,14 @@ class Agent:
             ok = not result.startswith(("ERROR", "DENIED"))
             if tool.untrusted and ok:
                 # Never replay outside content into the chat as if the agent had said it.
-                summary = f"{STATUS_LABELS.get(tool.name, tool.name)} finished. Ask me what it returned."
+                summary = say(self.db, f"{STATUS_LABELS.get(tool.name, tool.name)} finished. Ask me what it returned.",
+                              "已经做完了，想知道结果可以问我。")
                 self._mark_untrusted(ctx)
             else:
                 summary = result.replace("ERROR: ", "").replace("DENIED: ", "")
-            self.post_message(thread, "agent", "text",
-                              ("Approved and done — " if ok else "That didn't work — ") + summary,
-                              untrusted=ctx.untrusted_seen)
+            lead = say(self.db, "Approved and done — ", "已批准并完成：") if ok else \
+                say(self.db, "That didn't work — ", "没有成功：")
+            self.post_message(thread, "agent", "text", lead + summary, untrusted=ctx.untrusted_seen)
             self.db.log("parked_done", f"Finished approved action: {approval['purpose']}", ctx.run_id)
 
         task = asyncio.create_task(finish())

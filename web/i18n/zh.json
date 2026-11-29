@@ -82,7 +82,7 @@
     "Save QQ": "保存 QQ 设置",
     "Remove saved QQ secret": "删除已保存的 QQ 密钥",
     "Telegram bot": "Telegram 机器人",
-    "Opt-in: mapped conversations and approval details leave this machine via Telegram. Private chats only. Tokens stay outside agent memory.": "启用后，关联对话和审批详情会经 Telegram 离开本机。仅支持私聊；token 不进入 agent 记忆。",
+    "Opt-in: mapped conversations and approval details leave this machine via Telegram. Private chats only. Tokens stay outside agent memory.": "启用后，关联对话和审批详情会经 Telegram 离开本机。仅支持私聊；token 不会进入助手的记忆。",
     "Bot token": "机器人 token",
     "Allowed user IDs": "允许的用户 ID",
     "Conversation": "对话",
@@ -392,22 +392,456 @@
     "Not bound": "未绑定",
     "Login works.": "登录成功。",
     "Testing…": "正在测试…",
-    "Bind your real inbox (read-only: nothing is marked read or deleted). New mail is stored locally and can notify you on the desktop. Use an app password (QQ/163: 授权码; Gmail: app password). Outlook personal accounts aren't supported yet.": "绑定你的真实邮箱（只读：不会标记已读，也不会删除）。新邮件保存在本机，并可以在桌面提醒你。请使用授权码（QQ/163）或应用专用密码（Gmail）。暂不支持 Outlook 个人账号。"
+    "Bind your real inbox (read-only: nothing is marked read or deleted). New mail is stored locally and can notify you on the desktop. Use an app password (QQ/163: 授权码; Gmail: app password). Outlook personal accounts aren't supported yet.": "绑定你的真实邮箱（只读：不会标记已读，也不会删除）。新邮件保存在本机，并可以在桌面提醒你。请使用授权码（QQ/163）或应用专用密码（Gmail）。暂不支持 Outlook 个人账号。",
+    "Stopped.": "已停止。",
+    "Stopped. Pending actions were cancelled.": "已停止，待批准的操作已取消。",
+    "Thanks! I'll pick this goal back up on the next run.": "谢谢！下次运行时我会接着推进这个目标。",
+    "a background goal run wants to schedule recurring work": "后台推进目标时想安排一个定期任务",
+    "a goal run can't change goal settings such as autopilot or budget": "推进目标的后台运行不能修改自动推进、预算等目标设置",
+    "a goal run may only change its own goal": "推进目标的后台运行只能修改它自己的目标",
+    "allowed by policy": "按你的权限设置允许",
+    "goal bookkeeping": "目标进度记录",
+    "goal bookkeeping only works inside a run for that goal": "目标进度记录只能在推进该目标的运行中进行",
+    "matches an existing grant": "符合已有的长期授权",
+    "this changes how your agent looks everywhere": "这会改变助手在所有地方显示的头像",
+    "this conversation has read outside content (email or web), so lasting changes to memory, tasks and goals need your OK": "这段对话读过外部内容（邮件或网页），所以对记忆、任务和目标的长期修改需要你确认",
+    "Ask the user about this goal": "就这个目标问你一个问题",
+    "Mark this goal blocked": "把这个目标标为卡住",
+    "the conversation continued": "对话还在继续",
+    "you already checked off that to-do": "你已经勾掉了这条待办",
+    "you turned proactive messages off": "你关掉了主动推送",
+    "due must be a date like 2026-12-01": "截止日期格式应为 2026-12-01",
+    "custom provider needs a host and port": "自定义邮箱需要填写 IMAP 地址和端口",
+    "enter the email address and app password first": "请先填写邮箱地址和授权码",
+    "label must be at most 100 characters without control characters": "标签最多 100 个字符，且不能包含控制字符",
+    "unknown provider": "不支持的邮箱服务商",
+    "approval not found": "找不到这条审批",
+    "autopilot applies to top-level goals": "自动推进只适用于顶层目标",
+    "bad name": "名称无效",
+    "bad status": "状态无效",
+    "color must be a hex colour like #5b4bff": "颜色格式应为 #5b4bff 这样的十六进制值",
+    "connected must be true or false": "连接状态必须是开或关",
+    "content must be a string (max 200k chars)": "内容必须是文本（最多 20 万字符）",
+    "decision must be allow or deny": "决定必须是允许或拒绝",
+    "empty message": "消息不能为空",
+    "file not found": "找不到文件",
+    "keywords must be up to 10 strings": "关键词最多 10 个",
+    "language must be 'en' or 'zh'": "语言只能是英文或中文",
+    "name may use letters, digits, dot, dash and underscore": "名称只能包含字母、数字、点、短横线和下划线",
+    "name required": "请填写名称",
+    "only active top-level goals can be woken": "只有进行中的顶层目标可以唤醒",
+    "only idea cards can be started": "只有点子卡片可以开始",
+    "only top-level goals can subscribe": "只有顶层目标可以订阅",
+    "secret value is too short": "密钥太短",
+    "steps must be a list of up to 30 non-empty strings": "步骤最多 30 条，且不能为空",
+    "that would make a goal its own ancestor": "这样会让目标成为它自己的上级",
+    "the main thread can't be archived": "主对话不能归档",
+    "this task is already running": "这个任务已经在运行",
+    "unknown connector/action class": "未知的连接或操作类型",
+    "unknown or fixed connector": "未知或不可修改的连接",
+    "you can only set run_state back to active": "只能把运行状态改回进行中",
+    "to-do": "待办",
+    "approval": "审批",
+    "avatar": "头像",
+    "goal": "目标",
+    "task": "任务",
+    "thread": "对话",
+    "mailbox": "邮箱",
+    "rule": "规则",
+    "item": "项目",
+    "space": "空间",
+    "artifact": "作品",
+    "message": "消息",
+    "egress": "联网",
+    "every week": "每周",
+    "every day": "每天",
+    "every hour": "每小时",
+    "just now": "刚刚",
+    "Configured": "已配置",
+    "Not configured": "未配置",
+    "(off)": "（未连接）",
+    "From": "从",
+    "To": "到",
+    "e.g. newsletter@ or 促销": "例如：newsletter@ 或 促销",
+    "Health": "健康",
+    "Money": "理财",
+    "Learning": "学习",
+    "Personal": "个人",
+    "Work": "工作",
+    "To-dos": "待办",
+    "Keep on top": "置顶",
+    "Open Wisp": "打开 Wisp",
+    "Add a to-do…": "添加待办…",
+    "New to-do": "新待办",
+    "Due date": "截止日期",
+    "Add": "添加",
+    "Nothing to do. Nice.": "没有待办，真棒。",
+    "Today": "今天",
+    "Next steps on your goals": "目标的下一步",
+    "Done today": "今天完成",
+    "Added by your agent": "由助手添加",
+    "Configured · Running": "已配置 · 运行中",
+    "Configured · Stopped": "已配置 · 未运行",
+    "Not configured · Running": "未配置 · 运行中",
+    "Not configured · Stopped": "未配置 · 未运行"
   },
   "patterns": [
-    ["Avatar candidate #(\\d+)", "候选头像 #$1"],
-    ["Delete avatar #(\\d+)", "删除头像 #$1"],
-    ["Check every (\\d+) seconds", "每 $1 秒检查"],
+    [
+      "Talk to (.+) · /pro for the stronger model",
+      "和 $1 说话 · 开头加 /pro 用更强的模型"
+    ],
+    [
+      "(.+) \\(every week\\)",
+      "$1（每周）"
+    ],
+    [
+      "(.+) \\(every day\\)",
+      "$1（每天）"
+    ],
+    [
+      "(.+) \\(every hour\\)",
+      "$1（每小时）"
+    ],
+    [
+      "(.+) \\(every (\\d+) weeks\\)",
+      "$1（每 $2 周）"
+    ],
+    [
+      "(.+) \\(every (\\d+) days\\)",
+      "$1（每 $2 天）"
+    ],
+    [
+      "(.+) \\(every (\\d+) hours\\)",
+      "$1（每 $2 小时）"
+    ],
+    [
+      "(.+) \\(every (\\d+) min\\)",
+      "$1（每 $2 分钟）"
+    ],
+    [
+      "What (.+) is tracking for you, and the plan to get there\\. Tick steps off here or talk them through in chat\\.",
+      "$1 正在为你跟进的目标和计划。可以在这里勾选步骤，也可以在聊天里讨论。"
+    ],
+    [
+      "Tip: describe a goal in chat and (.+) will draft the plan and a weekly check-in\\.",
+      "提示：在聊天里说出你的目标，$1 会拟好计划并每周跟进一次。"
+    ],
+    [
+      "Suggestions built from your goals, inbox and calendar\\. Start one and (.+) picks it up in chat\\.",
+      "根据你的目标、收件箱和日历生成的建议。点开始后，$1 会在聊天里接手。"
+    ],
+    [
+      "Everything (.+) has made for you\\. Artifacts are live mini-apps; files live in its workspace\\.",
+      "$1 为你做的所有东西。作品是可以直接使用的小应用，文件保存在它的工作区里。"
+    ],
+    [
+      "Choose which services (.+) can reach\\. You decide what it may read and what it may change in Settings\\.",
+      "选择 $1 可以连接哪些服务。它能读取什么、能修改什么，在「设置」里由你决定。"
+    ],
+    [
+      "How (.+) looks, sounds and how often it speaks up on its own\\.",
+      "$1 的外观、说话风格，以及它主动找你的频率。"
+    ],
+    [
+      "API keys and passwords for (.+) to use\\. It only ever sees a stand-in token; the real value is swapped in at the network boundary, and only for the site you name\\.",
+      "供 $1 使用的 API 密钥和密码。它只能看到一个替身令牌；真实的值只在发出网络请求时、并且只对你指定的网站才会替换进去。"
+    ],
+    [
+      "Nothing yet\\. Everything (.+) does will be logged here\\.",
+      "暂时还没有。$1 做的每件事都会记录在这里。"
+    ],
+    [
+      "These files are (.+)'s memory and personality\\. Edit them directly; changes apply to the next thing it does\\.",
+      "这些文件是 $1 的记忆和性格。可以直接编辑，改动会在它下一次做事时生效。"
+    ],
+    [
+      "What (.+) is up to",
+      "$1 在做什么"
+    ],
+    [
+      "Save (\\S+\\.md)",
+      "保存 $1"
+    ],
+    [
+      "Updated (.+)",
+      "$1更新"
+    ],
+    [
+      "Tracking: (.+)",
+      "跟进中：$1"
+    ],
+    [
+      "Check-in: (.+)",
+      "定期回顾：$1"
+    ],
+    [
+      "every (\\d+) weeks",
+      "每 $1 周"
+    ],
+    [
+      "every (\\d+) days",
+      "每 $1 天"
+    ],
+    [
+      "every (\\d+) hours",
+      "每 $1 小时"
+    ],
+    [
+      "every (\\d+) min",
+      "每 $1 分钟"
+    ],
+    [
+      "(Configured|Not configured) · environment (token|secret) overrides saved (token|secret)",
+      "$1 · 环境变量中的设置优先于已保存的设置"
+    ],
+    [
+      "(Configured|Not configured) · (Running|Stopped) · environment secret overrides saved secret",
+      "$1 · $2 · 环境变量中的设置优先于已保存的设置"
+    ],
+    [
+      "Stopped\\. I dropped (\\d+) messages? you sent while I was working — send again if you still need it\\.",
+      "已停止。你在我工作时发来的 $1 条消息没有处理，如果还需要请重新发送。"
+    ],
+    [
+      "Something went wrong: (.+)",
+      "出错了：$1"
+    ],
+    [
+      "Okay, I won't: (.+)",
+      "好的，不做了：$1"
+    ],
+    [
+      "Not done after all: (.+)",
+      "最后没有执行：$1"
+    ],
+    [
+      "Your goal “(.+)” has a question for you\\. Answer it in its chat\\.",
+      "你的目标「$1」有个问题要问你，请在它的对话里回答。"
+    ],
+    [
+      "Your goal “(.+)” is blocked\\. See the Goals page\\.",
+      "你的目标「$1」卡住了，请到「目标」页查看。"
+    ],
+    [
+      "Your goal “(.+)” paused: (.+)",
+      "你的目标「$1」已暂停：$2"
+    ],
+    [
+      "🎉 Your goal “(.+)” is complete\\.",
+      "🎉 你的目标「$1」完成了。"
+    ],
+    [
+      "Its wake-up budget \\((\\d+)\\) is used up\\. Raise it on the Goals page to continue\\.",
+      "它的唤醒次数预算（$1 次）已用完。到「目标」页调高后可以继续。"
+    ],
+    [
+      "Its token budget \\((\\d+)\\) is used up\\. Raise it on the Goals page to continue\\.",
+      "它的 token 预算（$1）已用完。到「目标」页调高后可以继续。"
+    ],
+    [
+      "(.+) is not connected",
+      "$1 未连接"
+    ],
+    [
+      "(.+) requests can change things on the web",
+      "$1 请求可能会修改网上的内容"
+    ],
+    [
+      "credential '(.+)' may only be sent to (.+)",
+      "凭据「$1」只能发送到 $2"
+    ],
+    [
+      "this sends your stored credential '(.+)' to (.+)",
+      "这会把你保存的凭据「$1」发送到 $2"
+    ],
+    [
+      "your policy denies (\\S+) (\\S+) actions",
+      "你的权限设置禁止 $1 的$2操作"
+    ],
+    [
+      "Add a to-do: “(.+)” \\(due (.+)\\)",
+      "添加待办：「$1」（截止 $2）"
+    ],
+    [
+      "Add a to-do: “(.+)”",
+      "添加待办：「$1」"
+    ],
+    [
+      "Change goal #(\\d+): (.*)",
+      "修改目标 #$1：$2"
+    ],
+    [
+      "Change your avatar to #(\\d+)",
+      "把头像换成 #$1"
+    ],
+    [
+      "Create the goal “(.+)” with steps: (.+)",
+      "创建目标「$1」，步骤：$2"
+    ],
+    [
+      "Create the goal “(.+)”",
+      "创建目标「$1」"
+    ],
+    [
+      "Draw an avatar candidate: (.+)",
+      "画一个候选头像：$1"
+    ],
+    [
+      "Edit avatar #(\\d+): (.+)",
+      "修改头像 #$1：$2"
+    ],
+    [
+      "Log goal progress: (.+)",
+      "记录目标进展：$1"
+    ],
+    [
+      "Mark step #(\\d+) done",
+      "把步骤 #$1 标为完成"
+    ],
+    [
+      "Mark this goal complete: (.+)",
+      "把这个目标标为完成：$1"
+    ],
+    [
+      "Mark to-do #(\\d+) done",
+      "把待办 #$1 标为完成"
+    ],
+    [
+      "Mark to-do #(\\d+) open",
+      "把待办 #$1 改回未完成"
+    ],
+    [
+      "Remove mail mute rule #(\\d+)",
+      "删除邮件免打扰规则 #$1"
+    ],
+    [
+      "Stop notifications for emails where (.+)",
+      "以后这些邮件不再提醒：$1"
+    ],
+    [
+      "Update what I bring up on my own: (.*)",
+      "更新主动推送偏好：$1"
+    ],
+    [
+      "Wake goal #(\\d+) on new email(.*)",
+      "有新邮件时唤醒目标 #$1$2"
+    ],
+    [
+      "Wake up for this goal at (.+)",
+      "在 $1 为这个目标醒来"
+    ],
+    [
+      "Rewrite memory file (\\S+): “(.*)”",
+      "重写记忆文件 $1：「$2」"
+    ],
+    [
+      "Add to memory file (\\S+): “(.*)”",
+      "写入记忆文件 $1：「$2」"
+    ],
+    [
+      "Start working on goal #(\\d+) in the background \\(up to (\\d+) wake-ups\\)",
+      "开始在后台推进目标 #$1（最多唤醒 $2 次）"
+    ],
+    [
+      "Start working on goal #(\\d+) in the background",
+      "开始在后台推进目标 #$1"
+    ],
+    [
+      "Stop working on goal #(\\d+) in the background",
+      "停止在后台推进目标 #$1"
+    ],
+    [
+      "(.+) is required",
+      "缺少 $1"
+    ],
+    [
+      "(.+) is too long \\(max (\\d+)\\)",
+      "$1 太长（最多 $2）"
+    ],
+    [
+      "(.+) must be a string",
+      "$1 必须是文本"
+    ],
+    [
+      "(.+) must be a whole number",
+      "$1 必须是整数"
+    ],
+    [
+      "(.+) must be between (.+) and (.+)",
+      "$1 必须在 $2 到 $3 之间"
+    ],
+    [
+      "(.+) must be true/false",
+      "$1 必须是开或关"
+    ],
+    [
+      "(.+) must not be empty",
+      "$1 不能为空"
+    ],
+    [
+      "(.+) not found",
+      "找不到$1"
+    ],
+    [
+      "poll_seconds must be (\\d+)\\.\\.3600",
+      "检查间隔必须在 $1 到 3600 秒之间"
+    ],
+    [
+      "field must be one of .+ and value 1-200 characters",
+      "规则字段无效，内容需为 1–200 个字符"
+    ],
+    [
+      "a to-do needs 1-(\\d+) characters",
+      "待办内容需要 1–$1 个字符"
+    ],
+    [
+      "too many open to-dos \\(max (\\d+)\\); finish or delete some first",
+      "未完成的待办太多了（最多 $1 条），请先完成或删掉一些"
+    ],
+    [
+      "proactivity must be one of .+",
+      "主动程度设置无效"
+    ],
+    [
+      "Avatar candidate #(\\d+)",
+      "候选头像 #$1"
+    ],
+    [
+      "Delete avatar #(\\d+)",
+      "删除头像 #$1"
+    ],
+    [
+      "Check every (\\d+) seconds",
+      "每 $1 秒检查"
+    ],
     [
       "(\\d+) actions? waiting for your approval",
       "$1 个操作等待你的审批"
     ],
-    ["From looking back at our chat: “(.+)”", "回顾我们的对话：「$1」"],
-    ["outside your push window \\((.+)\\); waits for it to open", "不在推送时间窗（$1）内，等时间窗打开再发"],
-    ["(\\w+:\\d+) no longer exists", "$1 已经不存在了"],
-    ["Check-in (\\d)", "巡视时间 $1"],
-    ["From my check-in: “(.+)”", "来自定时巡视：「$1」"],
-    ["From your goal: “(.+)”", "来自你的目标：「$1」"],
+    [
+      "From looking back at our chat: “(.+)”",
+      "回顾我们的对话：「$1」"
+    ],
+    [
+      "outside your push window \\((.+)\\); waits for it to open",
+      "不在推送时间窗（$1）内，等时间窗打开再发"
+    ],
+    [
+      "(\\w+:\\d+) no longer exists",
+      "$1 已经不存在了"
+    ],
+    [
+      "Check-in (\\d)",
+      "巡视时间 $1"
+    ],
+    [
+      "From my check-in: “(.+)”",
+      "来自定时巡视：「$1」"
+    ],
+    [
+      "From your goal: “(.+)”",
+      "来自你的目标：「$1」"
+    ],
     [
       "From your background task “(.+)”",
       "来自你的后台任务「$1」"

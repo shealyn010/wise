@@ -20,6 +20,7 @@ import difflib
 import re
 
 from .guard import wrap_untrusted
+from .lang import say
 
 KINDS = ("awaited", "urgent", "done", "decision", "info")
 SOLO = {"awaited", "urgent", "done", "decision"}  # worth a message of its own
@@ -261,7 +262,8 @@ class Deliverer:
                 extras.append((other, art))
         text = h["artifact"].strip()
         if extras:
-            text += "\n\n**Also:**\n" + "\n".join(f"- **{o['title']}**: {a.strip()}" for o, a in extras)
+            text += say(self.db, "\n\n**Also:**\n", "\n\n**另外：**\n") + "\n".join(
+                f"- **{o['title']}**: {a.strip()}" for o, a in extras)
         untrusted = bool(h["untrusted"]) or any(o["untrusted"] for o, _ in extras)
         tainted = bool(h["tainted"]) or any(o["tainted"] for o, _ in extras)
         main = self.db.main_thread_id

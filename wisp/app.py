@@ -234,7 +234,11 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
             raise HTTPException(400, "language must be 'en' or 'zh'")
         if "color" in allowed and not COLOR.match(allowed["color"]):
             raise HTTPException(400, "color must be a hex colour like #5b4bff")
+        changed_language = "language" in allowed and allowed["language"] != db.profile().get("language")
         db.update("profile", 1, **allowed)
+        if changed_language:
+            ideas.generate(db)  # untouched suggestions are rewritten in the new language
+            bus.publish("ideas")
         bus.publish("profile")
         return db.profile()
 
