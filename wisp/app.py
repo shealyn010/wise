@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import avatar, connectors, feed, handoff, ideas, proactive
+from . import avatar, connectors, feed, handoff, ideas, proactive, todos
 from .agent import Agent, workspace_listing
 from .brain import Brain, DemoBrain, OpenAIBrain, RoutedBrain
 from .clock import Clock
@@ -252,6 +252,38 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         if proactive.in_window(db, s):
             await agent.deliverer.flush()  # a widened window releases what was waiting
         return s
+
+    # ---------------------------------------------------------------- to-dos / desktop board
+    @app.get("/api/board")
+    def get_board():
+        return todos.board(db)
+
+    @app.post("/api/todos")
+    def add_todo(data: dict = Body(...)):
+        try:
+            row = todos.add(db, data.get("text"), data.get("due", ""), source="user")
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        bus.publish("todos")
+        return row
+
+    @app.patch("/api/todos/{tid}")
+    def edit_todo(tid: int, data: dict = Body(...)):
+        try:
+            row = todos.update(db, tid, data)
+        except KeyError:
+            raise HTTPException(404, "to-do not found")
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        bus.publish("todos")
+        return row
+
+    @app.delete("/api/todos/{tid}")
+    def delete_todo(tid: int):
+        need(db.get("todos", tid), "to-do")
+        db.execute("DELETE FROM todos WHERE id=?", (tid,))
+        bus.publish("todos")
+        return {"ok": True}
 
     @app.get("/api/handoffs")
     def list_handoffs():
@@ -928,6 +960,10 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         @app.get("/pet.html", response_class=HTMLResponse)
         def pet():
             return FileResponse(WEB / "pet.html", headers={"Cache-Control": "no-cache"})
+
+        @app.get("/todo.html", response_class=HTMLResponse)
+        def todo_board():
+            return FileResponse(WEB / "todo.html", headers={"Cache-Control": "no-cache"})
 
         @app.get("/", response_class=HTMLResponse)
         def index():

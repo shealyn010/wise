@@ -1,6 +1,7 @@
 const { app, BrowserWindow, Menu, Tray, Notification, nativeImage, ipcMain, screen, shell, dialog } = require('electron');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
+const fs = require('node:fs');
 const net = require('node:net');
 const { origin, setOrigin, local, external, snap, frameAllowed, grow, backendEnv } = require('./security.cjs');
 const { iconBitmap, menuTemplate, LABELS } = require('./tray.cjs');
@@ -66,6 +67,38 @@ function createPet() {
 function livePet() { return pet && !pet.isDestroyed() ? pet : createPet(); }
 function showPet() { const w = livePet(); w.showInactive(); pinOnTop(); }
 function togglePet() { if (stopping) return; const w = livePet(); if (w.isVisible()) w.hide(); else showPet(); }
+// The to-do board: a small widget on the desktop (top-right by default). Not on top unless pinned, so it sits on
+// the desktop behind your work; position, size, pin and visibility are remembered.
+let board;
+const boardFile = () => path.join(app.getPath('userData'), 'todo-board.json');
+function boardState() {
+  try { return JSON.parse(fs.readFileSync(boardFile(), 'utf8')); } catch { return {}; }
+}
+function saveBoard(change) {
+  try { fs.writeFileSync(boardFile(), JSON.stringify({ ...boardState(), ...change })); } catch {}
+}
+function createBoard() {
+  const s = boardState(), area = screen.getPrimaryDisplay().workArea;
+  const width = 300, height = 420;
+  const b = s.bounds && screen.getDisplayMatching(s.bounds) ? s.bounds : { x: area.x + area.width - width - 24, y: area.y + 24, width, height };
+  board = new BrowserWindow({ ...b, minWidth: 240, minHeight: 200, frame: false, transparent: true, skipTaskbar: true,
+    resizable: true, hasShadow: false, show: false, alwaysOnTop: !!s.pinned,
+    webPreferences: { ...prefs, preload: path.join(__dirname, 'preload-todo.js') } });
+  guard(board);
+  board.loadURL(`${origin()}/todo.html`);
+  board.once('ready-to-show', () => { board.showInactive(); board.webContents.send('todo-pinned', !!s.pinned); });
+  const remember = () => { if (!board.isDestroyed()) saveBoard({ bounds: board.getBounds() }); };
+  board.on('moved', remember); board.on('resized', remember);
+  board.on('close', e => { if (!stopping) { e.preventDefault(); board.hide(); saveBoard({ hidden: true }); } });
+  return board;
+}
+function liveBoard() { return board && !board.isDestroyed() ? board : createBoard(); }
+function toggleBoard() {
+  if (stopping) return;
+  const w = liveBoard();
+  if (w.isVisible()) { w.hide(); saveBoard({ hidden: true }); } else { w.showInactive(); saveBoard({ hidden: false }); }
+}
+function boardTrusted(e) { return board && !board.isDestroyed() && e.sender === board.webContents && e.senderFrame === board.webContents.mainFrame && local(e.senderFrame.url); }
 function loginItem(on) {
   // Dev build: start this Electron with the desktop folder as the app (a packaged build needs no args).
   const opts = app.isPackaged ? {} : { path: process.execPath, args: [app.getAppPath()] };
@@ -75,10 +108,12 @@ function loginItem(on) {
 async function buildMenu() {
   const p = await profile();
   const template = menuTemplate({ language: p.language === 'zh' ? 'zh' : 'en', paused: p.proactivity === 'off',
-                                  petVisible: livePet().isVisible(), openAtLogin: loginItem() });
+                                  petVisible: livePet().isVisible(), boardVisible: !!(board && !board.isDestroyed() && board.isVisible()),
+                                  openAtLogin: loginItem() });
   const run = {
     open: () => openFull(), goals: () => openFull('#/goals'), soul: () => openFull('#/soul'), memory: () => openFull('#/memory'),
     'toggle-pet': togglePet,
+    'toggle-board': toggleBoard,
     pause: () => fetch(`${origin()}/api/profile`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Wisp': '1' },
       body: JSON.stringify({ proactivity: p.proactivity === 'off' ? 'normal' : 'off' }) }).catch(() => {}),
     login: () => loginItem(!loginItem()),
@@ -135,6 +170,15 @@ app.on('second-instance', () => { if (!stopping && pet) showPet(); });  // pet e
 if (primary) app.whenReady().then(async () => {
   await ready();
   createPet();
+  if (!boardState().hidden) createBoard();  // shown on start unless you hid it last time
+  ipcMain.on('todo-window', (e, action) => {
+    if (!boardTrusted(e)) return;
+    if (action === 'pin' || action === 'unpin') {
+      const on = action === 'pin';
+      board.setAlwaysOnTop(on); saveBoard({ pinned: on }); board.webContents.send('todo-pinned', on);
+    } else if (action === 'hide') { board.hide(); saveBoard({ hidden: true }); }
+    else if (action === 'open') openFull();
+  });
   // The pet lives in the system tray, not on the taskbar.
   tray = new Tray(nativeImage.createFromBitmap(iconBitmap(), { width: 32, height: 32 }).resize({ width: 16, height: 16 }));
   tray.setToolTip('Wisp');

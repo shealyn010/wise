@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>To-dos</title><link rel="stylesheet" href="/static/todo.css"></head>
+<body>
+<header><strong>To-dos</strong><span class="faint" id="date"></span>
+  <span class="actions"><button id="pin" aria-pressed="false" title="Keep on top">📌</button><button id="open" title="Open Wisp">↗</button><button id="hide" title="Hide">×</button></span></header>
+<main>
+  <form id="add"><input id="text" maxlength="300" placeholder="Add a to-do…" aria-label="New to-do" autocomplete="off"><input id="due" type="date" aria-label="Due date"><button aria-label="Add">+</button></form>
+  <ul id="todos" class="list" data-no-i18n></ul>
+  <p class="empty faint" id="empty" hidden>Nothing to do. Nice.</p>
+  <section id="approvals-box" hidden><button id="approvals" class="alert"></button></section>
+  <section id="today-box" hidden><h2>Today</h2><ul id="today" class="list small" data-no-i18n></ul></section>
+  <section id="goals-box" hidden><h2>Next steps on your goals</h2><ul id="goals" class="list small" data-no-i18n></ul></section>
+  <section id="done-box" hidden><h2>Done today</h2><ul id="done" class="list small done" data-no-i18n></ul></section>
+</main>
+<script type="module" src="/static/todo.js"></script></body></html>

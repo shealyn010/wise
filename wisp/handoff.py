@@ -75,6 +75,9 @@ def view(db, ref: str) -> dict:
     if kind == "task":
         row = db.get("tasks", rid)
         return {"exists": row is not None, "enabled": bool(row and row["enabled"])}
+    if kind == "todo":
+        row = db.get("todos", rid)
+        return {"exists": row is not None, "done": bool(row and row["done"]), "due": (row or {}).get("due", "")}
     if kind == "thread":
         row = db.get("threads", rid)
         if row is None:
@@ -99,6 +102,8 @@ def gone(ref: str, before: dict, now: dict) -> str | None:
         return "the goal already moved on"
     if kind == "task" and before.get("enabled") and not now.get("enabled"):
         return "the task was turned off"
+    if kind == "todo" and now.get("done") and not before.get("done"):
+        return "you already checked off that to-do"
     if kind == "thread" and now.get("last_user") != before.get("last_user"):
         return "the conversation continued"  # it'll be looked at again once it goes quiet
     return None

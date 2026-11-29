@@ -417,6 +417,20 @@ class DemoBrain(Brain):
                 return call("secret_list")
             return BrainReply("Your stored credentials (I only ever see surrogate tokens):\n" + results[-1][1])
 
+        todo = re.search(r"(?:add (?:a )?to-?do|记(?:个|一下|一个)?待办|加(?:个|一条|一个)?待办)\s*[:：,，]?\s*(.+)", text, re.I)
+        if todo:
+            item = todo.group(1).strip(" .。!！")
+            if not results:
+                return call("todo_add", text=item)
+            r = results[-1][1]
+            if r.startswith(("DENIED", "ERROR")):
+                return BrainReply("I couldn't add that to-do: " + r.split(":", 1)[-1].strip())
+            return BrainReply(f"Added to your to-dos: “{item}”. It's on your desktop board.")
+        if re.search(r"\b(my )?to-?dos?\b|我的待办|待办清单|有哪些待办", low):
+            if not results:
+                return call("todo_list")
+            return BrainReply("Your to-dos:\n" + results[-1][1])
+
         use = re.search(r"(?:use|switch to|activate)\s+avatar\s*#(\d+)|(?:用|换成|启用)\s*#(\d+)\s*(?:号)?(?:当|做|作为)?头像", low)
         if use:
             aid = int(use.group(1) or use.group(2))

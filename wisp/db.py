@@ -141,6 +141,11 @@ CREATE TABLE IF NOT EXISTS handoffs (
     created REAL NOT NULL, decided REAL, message_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS ix_handoffs_status ON handoffs(status);
+-- To-dos shown on the desktop board. source: user | agent; untrusted: the agent wrote it after outside content.
+CREATE TABLE IF NOT EXISTS todos (
+    id INTEGER PRIMARY KEY, text TEXT NOT NULL, due TEXT NOT NULL DEFAULT '', done INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'user', untrusted INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, done_at REAL
+);
 """
 
 JSON_COLUMNS = {"meta", "detail", "params", "options", "refs"}

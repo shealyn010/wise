@@ -24,13 +24,13 @@ function iconBitmap(hex = '#7c5cff', size = 32) {
 
 const LABELS = {
   en: { soul: 'Soul (personality)', memory: 'Memory', open: 'Open Wisp', goals: 'Goals', pause: 'Pause proactive messages', show: 'Show pet', hide: 'Hide pet',
-        login: 'Start with Windows', quit: 'Quit Wisp', tip: 'Wisp' },
+        showBoard: 'Show to-do board', hideBoard: 'Hide to-do board', login: 'Start with Windows', quit: 'Quit Wisp', tip: 'Wisp' },
   zh: { soul: '灵魂（性格与指令）', memory: '记忆', open: '打开 Wisp', goals: '目标', pause: '暂停主动消息', show: '显示桌宠', hide: '隐藏桌宠',
-        login: '开机启动', quit: '退出 Wisp', tip: 'Wisp' },
+        showBoard: '显示待办挂件', hideBoard: '隐藏待办挂件', login: '开机启动', quit: '退出 Wisp', tip: 'Wisp' },
 };
 
 // Menu template (plain data). `act` names an action main.js carries out.
-function menuTemplate({ language = 'en', paused = false, petVisible = true, openAtLogin = false } = {}) {
+function menuTemplate({ language = 'en', paused = false, petVisible = true, boardVisible = false, openAtLogin = false } = {}) {
   const t = LABELS[language] || LABELS.en;
   return [
     { label: t.open, act: 'open' },
@@ -39,6 +39,7 @@ function menuTemplate({ language = 'en', paused = false, petVisible = true, open
     { label: t.memory, act: 'memory' },
     { type: 'separator' },
     { label: petVisible ? t.hide : t.show, act: 'toggle-pet' },
+    { label: boardVisible ? t.hideBoard : t.showBoard, act: 'toggle-board' },
     { label: t.pause, type: 'checkbox', checked: paused, act: 'pause' },
     { label: t.login, type: 'checkbox', checked: openAtLogin, act: 'login' },
     { type: 'separator' },

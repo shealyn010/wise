@@ -273,6 +273,32 @@ async def h_memory_write(ctx, a):
     return f"Saved to memory ({name})."
 
 
+async def h_todo_list(ctx, a):
+    from . import todos
+    return todos.listing(ctx.db, bool(a.get("include_done")))
+
+
+async def h_todo_add(ctx, a):
+    from . import todos
+    try:
+        row = todos.add(ctx.db, a.get("text"), a.get("due", ""), source="agent", untrusted=ctx.untrusted_seen)
+    except ValueError as e:
+        return f"ERROR: {e}"
+    ctx.bus.publish("todos")
+    return f"Added to-do #{row['id']}: {row['text']}" + (f" (due {row['due']})" if row["due"] else "") + \
+        ". It shows on the user's desktop to-do board."
+
+
+async def h_todo_done(ctx, a):
+    from . import todos
+    try:
+        row = todos.update(ctx.db, int(a["id"]), {"done": a.get("done", True) is not False})
+    except KeyError:
+        return f"ERROR: no to-do #{a['id']}."
+    ctx.bus.publish("todos")
+    return f"To-do #{row['id']} marked {'done' if row['done'] else 'open'}."
+
+
 async def h_proactive_prefs(ctx, a):
     from . import proactive
     s = proactive.get(ctx.db)
@@ -747,6 +773,16 @@ def build_tools() -> dict[str, Tool]:
              h_artifact_update,
              _act("self", "artifact_update", "write", lambda a: f"artifact:{a.get('id')}",
                   lambda a: f"Replace the content of artifact #{a.get('id')}")),
+        Tool("todo_list", "List the user's to-dos (shown on their desktop board).",
+             _obj({"include_done": {"type": "boolean"}}), h_todo_list, reads_user_data=True),
+        Tool("todo_add", "Add a to-do for the user (appears on their desktop board). due: optional YYYY-MM-DD.",
+             _obj({"text": S, "due": S}, ["text"]), h_todo_add,
+             _act("self", "todo_add", "write", "todos",
+                  lambda a: f"Add a to-do: “{str(a.get('text', ''))[:120]}”" + (f" (due {a.get('due')})" if a.get("due") else ""))),
+        Tool("todo_done", "Mark one of the user's to-dos done (or done=false to reopen it).",
+             _obj({"id": I, "done": {"type": "boolean"}}, ["id"]), h_todo_done,
+             _act("self", "todo_done", "write", lambda a: f"todo:{a.get('id')}",
+                  lambda a: f"Mark to-do #{a.get('id')} {'open' if a.get('done') is False else 'done'}")),
         Tool("proactive_prefs", "Record what the user does / doesn't want you to bring up on your own (e.g. 'no weather "
              "updates'), or turn looking back over finished chats on/off.",
              _obj({"likes": S, "dislikes": S, "mode": {"type": "string", "enum": ["append", "replace"]},

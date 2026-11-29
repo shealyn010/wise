@@ -1,0 +1,32 @@
+:root{--agent:#7c5cff;color-scheme:light;font:13px/1.45 'Segoe UI',sans-serif;color:#24213d}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:transparent;overflow:hidden}
+body{display:flex;flex-direction:column;background:#fffcf8f2;border:1px solid #e5dbf1;border-radius:16px;box-shadow:0 6px 20px #34215b22}
+header{display:flex;align-items:center;gap:8px;padding:10px 12px 8px;border-bottom:1px solid #efe8f7;-webkit-app-region:drag;user-select:none}
+header strong{font-size:14px;color:var(--agent)}
+header .actions{margin-left:auto;display:flex;gap:2px;-webkit-app-region:no-drag}
+header button{border:0;background:none;cursor:pointer;width:24px;height:24px;border-radius:6px;font-size:13px;color:#6b6585;opacity:.75}
+header button:hover{background:#f1ecfb;opacity:1}
+#pin[aria-pressed=true]{opacity:1;background:color-mix(in srgb,var(--agent) 18%,transparent)}
+main{flex:1;overflow:auto;padding:8px 12px 12px}
+.faint{color:#857f9c}
+#add{display:flex;gap:4px;margin-bottom:6px}
+#add input{min-width:0;border:1px solid #dcd5e9;border-radius:8px;padding:5px 7px;font:inherit;background:#fff}
+#text{flex:1}#due{width:118px;color:#6b6585}
+#add button{border:0;border-radius:8px;background:var(--agent);color:#fff;width:28px;font-size:16px;cursor:pointer}
+input:focus{outline:none;border-color:var(--agent);box-shadow:0 0 0 2px color-mix(in srgb,var(--agent) 25%,transparent)}
+.list{list-style:none;margin:0;padding:0}
+.list li{display:flex;align-items:center;gap:7px;padding:5px 2px;border-bottom:1px dashed #eee6f6;overflow-wrap:anywhere}
+.list li .text{flex:1}
+.list li .due{font-size:11px;color:#857f9c;white-space:nowrap}
+.list li.today .due{color:#b46a00;font-weight:600}
+.list li.overdue .due{color:#c0392b;font-weight:600}
+.list li .del{border:0;background:none;color:#b9b2cc;cursor:pointer;visibility:hidden}
+.list li:hover .del{visibility:visible}
+.list li input[type=checkbox]{accent-color:var(--agent);margin:0}
+.list.small li{font-size:12px;display:block}
+.list.done li .text{text-decoration:line-through;color:#a49eb8}
+h2{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:#857f9c;margin:12px 0 2px}
+.alert{width:100%;margin-top:10px;border:1px solid #f0d49b;background:#fff4e0;color:#7a5200;border-radius:10px;padding:6px 8px;cursor:pointer;font:inherit;text-align:left}
+.empty{margin:10px 2px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}

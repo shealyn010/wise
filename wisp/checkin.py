@@ -74,6 +74,16 @@ class CheckIn:
                 f"[event {e['id']}] {e['start'].replace('T', ' ')} {e['title']}" + (f" @ {e['location']}" if e["location"] else "")
                 for e in events))
             cues.update({f"event:{e['id']}": [e["title"]] for e in events})
+        first_today = datetime.fromtimestamp(since).date() < start.date()  # due to-dos: once a day, not every check-in
+        due = self.db.all("SELECT id, text, due FROM todos WHERE done=0 AND due!='' AND due<=? ORDER BY due LIMIT 10",
+                          (start.date().isoformat(),)) if first_today else []
+        if due:
+            lines = "\n".join(f"[todo {t['id']}] {t['text']} (due {t['due']})" for t in due)
+            agent_wrote = self.db.one("SELECT 1 FROM todos WHERE done=0 AND due!='' AND due<=? AND untrusted=1 LIMIT 1",
+                                      (start.date().isoformat(),))
+            parts.append("### To-dos due today or overdue\n" + (wrap_untrusted("todos", lines) if agent_wrote else lines))
+            untrusted = untrusted or bool(agent_wrote)
+            cues.update({f"todo:{t['id']}": [t["text"][:24]] for t in due})
         goals = self.db.all("SELECT id, title, run_state, blockers FROM goals WHERE parent_id IS NULL AND status='active' "
                             "AND run_state IN ('waiting_user','blocked')")
         if goals:
