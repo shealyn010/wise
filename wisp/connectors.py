@@ -100,8 +100,14 @@ def clear_demo(db: DB) -> dict:
     counts = demo_counts(db)
     db.execute("DELETE FROM mail WHERE source='demo'")
     db.execute("DELETE FROM calendar WHERE source='demo'")
+    # Feed cards that summarized the sample inbox describe mail that no longer exists.
+    senders = sorted({m[0] for lang in DEMO_MAIL.values() for m in lang})
+    stale = db.all("SELECT id, body FROM feed WHERE kind='update'")
+    gone = [f["id"] for f in stale if any(s in f["body"] for s in senders)]
+    for fid in gone:
+        db.execute("DELETE FROM feed WHERE id=?", (fid,))
     db.update("profile", 1, demo_data=0)
-    return counts
+    return {**counts, "feed": len(gone)}
 
 
 def relocalize_demo(db: DB) -> None:

@@ -13,7 +13,7 @@ def test_clear_removes_only_samples_and_they_never_come_back(cfg):
     real = C.mail_receive(s.db, "boss@work.example", "Real mail", "hi", emit=False)
     s.db.update("mail", real, source="imap", account="me@qq.com", uid=1)
     mine = C.calendar_create(s.db, "My own event", "2026-12-01T10:00")
-    assert C.clear_demo(s.db) == {"mail": 6, "calendar": 4, "enabled": True}
+    assert C.clear_demo(s.db) == {"mail": 6, "calendar": 4, "enabled": True, "feed": 0}
     assert [m["id"] for m in s.db.all("SELECT id FROM mail")] == [real]
     assert [e["id"] for e in s.db.all("SELECT id FROM calendar")] == [mine]
     s.db.execute("DELETE FROM mail")  # even an empty inbox doesn't bring the samples back
@@ -52,3 +52,31 @@ def test_old_database_marks_only_the_original_sample_events(cfg):
     db = DB(cfg.db_path)  # upgrade
     rows = {(r["location"], r["source"]) for r in db.all("SELECT location, source FROM calendar")}
     assert rows == {("", "demo"), ("Office", "user")}
+
+
+def test_clearing_also_drops_feed_cards_about_sample_mail(cfg):
+    s = Stack(cfg)
+    s.db.insert("feed", kind="update", title="Inbox", body="• Team offsite (dana@teammail.example)", why="", prompt="",
+                source_key="run:99", untrusted=1, created=0)
+    keep = s.db.insert("feed", kind="update", title="Inbox", body="• Real mail (boss@work.example)", why="", prompt="",
+                       source_key="run:98", untrusted=1, created=0)
+    assert C.clear_demo(s.db)["feed"] == 1
+    assert [f["id"] for f in s.db.all("SELECT id FROM feed")] == [keep]
+
+
+def test_feed_ranks_chinese_prompts(cfg):
+    from wisp import feed
+    kw = feed.keywords("简短好读的动态：我的目标、收件箱和后台任务。不要标题党。")
+    assert "目标" in kw and "我的" not in kw
+    assert feed.score("收件箱有 3 封新邮件", "", kw) > feed.score("天气不错", "", kw)
+
+
+def test_feed_prompt_default_follows_language_but_keeps_user_additions(cfg):
+    from wisp import feed
+    s = Stack(cfg)
+    s.db.update("profile", 1, language="zh", feed_prompt=feed.EN_PROMPT + "用中文生成回复")
+    feed.localize_prompt(s.db)
+    assert s.db.profile()["feed_prompt"] == feed.ZH_PROMPT + "用中文生成回复"
+    s.db.update("profile", 1, feed_prompt="Only crypto news")  # the user's own prompt is never rewritten
+    feed.localize_prompt(s.db)
+    assert s.db.profile()["feed_prompt"] == "Only crypto news"

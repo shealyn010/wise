@@ -13,17 +13,36 @@ def first_link(text: str) -> str:
     return m.group(0).rstrip(".,;:!?。，；：！？") if m else ""
 
 
+CJK_RUN = re.compile(r"[一-鿿]{2,}")
+CJK_STOP = {"我的", "不要", "一个", "关于", "以及", "生成", "回复", "用中", "中文", "文生", "成回", "好读", "简短"}
+EN_PROMPT = "A short, skimmable feed about my goals, inbox and background tasks. No clickbait."
+ZH_PROMPT = "简短好读的动态：我的目标、收件箱和后台任务。不要标题党。"
+
+
 def keywords(text: str) -> set[str]:
-    """Extract significant words (len >= 4) from text."""
-    return {w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) >= 4}
+    """Significant words: English words of 4+ letters, and two-character pieces of Chinese text."""
+    words = {w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) >= 4}
+    for run in CJK_RUN.findall(text):
+        words |= {run[i:i + 2] for i in range(len(run) - 1)} - CJK_STOP
+    return words
 
 
 def score(title: str, body: str, kw: set[str]) -> int:
-    """Count distinct keywords from kw found as whole words in title and body."""
+    """Count distinct keywords found in title and body (whole English words; Chinese pieces as substrings)."""
     if not kw:
         return 0
-    tokens = set(re.findall(r"[a-z0-9]+", (title + " " + body).lower()))
-    return len(kw & tokens)
+    text = title + " " + body
+    tokens = set(re.findall(r"[a-z0-9]+", text.lower()))
+    return sum(1 for k in kw if ((k in text) if CJK_RUN.fullmatch(k) else (k in tokens)))
+
+
+def localize_prompt(db) -> None:
+    """Swap the default feed prompt (only the default part; anything the user added stays) to the UI language."""
+    p = db.profile()
+    cur, zh = p.get("feed_prompt") or "", p.get("language") == "zh"
+    old, new = (EN_PROMPT, ZH_PROMPT) if zh else (ZH_PROMPT, EN_PROMPT)
+    if cur.startswith(old):
+        db.update("profile", 1, feed_prompt=new + cur[len(old):])
 
 
 def generate(db: DB) -> list[int]:

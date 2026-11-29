@@ -132,6 +132,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
     connectors.seed(db)
     # A pending approval belongs to a run that died with the previous process: nothing waits on it.
     db.execute("UPDATE approvals SET status='expired', decided=? WHERE status='pending'", (db.clock.now(),))
+    feed.localize_prompt(db)  # the default feed prompt follows the interface language
     bus = EventBus()
     sentinel = Sentinel(db, bus, allow_private_egress=cfg.allow_private_egress)
     agent = Agent(cfg, db, bus, sentinel, brain)
@@ -238,6 +239,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         db.update("profile", 1, **allowed)
         if changed_language:
             connectors.relocalize_demo(db)  # untouched sample mail/events follow the language
+            feed.localize_prompt(db)
             ideas.generate(db)  # untouched suggestions are rewritten in the new language
             bus.publish("ideas")
         bus.publish("profile")
