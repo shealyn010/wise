@@ -61,7 +61,10 @@ def test_clearing_also_drops_feed_cards_about_sample_mail(cfg):
     keep = s.db.insert("feed", kind="update", title="Inbox", body="• Real mail (boss@work.example)", why="", prompt="",
                        source_key="run:98", untrusted=1, created=0)
     assert C.clear_demo(s.db)["feed"] == 1
-    assert [f["id"] for f in s.db.all("SELECT id FROM feed")] == [keep]
+    assert [f["id"] for f in s.db.all("SELECT id FROM feed WHERE status='new'")] == [keep]
+    from wisp import feed
+    feed.generate(s.db)  # the hidden card doesn't come back from its background run
+    assert [f["id"] for f in s.db.all("SELECT id FROM feed WHERE status='new' AND kind='update'")] == [keep]
 
 
 def test_feed_ranks_chinese_prompts(cfg):
