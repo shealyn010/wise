@@ -309,3 +309,14 @@ table.perm select { width: auto; }
 .avatar-gallery figure img { width: 56px; height: 56px; border-radius: 50%; object-fit: cover; background: #fff8ef; }
 .avatar-gallery figcaption { display: flex; gap: 4px; align-items: center; font-size: 12px; }
 .avatar-gallery .upload { cursor: pointer; }
+
+/* Settings → "Recently": two compact lines per item */
+.recent-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line, #e5e1f0); border-radius: 12px; overflow: hidden; }
+.recent-list li { padding: 7px 12px; border-top: 1px solid var(--line, #e5e1f0); }
+.recent-list li:first-child { border-top: 0; }
+.recent-head { display: flex; gap: 10px; align-items: baseline; font-size: 13px; min-width: 0; }
+.recent-head .when { color: var(--muted, #857f9c); font-variant-numeric: tabular-nums; flex: none; }
+.recent-head .kind { color: var(--muted, #857f9c); flex: none; }
+.recent-head .title { font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-detail { font-size: 12px; color: var(--muted, #857f9c); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+#pro-more { margin-top: 6px; }

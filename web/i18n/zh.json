@@ -506,7 +506,10 @@
     "told you": "已告诉你",
     "failed": "失败",
     "stopped": "已中断",
-    "Interrupted: Wisp was closed while this ran": "中断：运行时程序被关闭了"
+    "Interrupted: Wisp was closed while this ran": "中断：运行时程序被关闭了",
+    "Show more": "显示更多",
+    "Show less": "收起",
+    "n/a": "无"
   },
   "patterns": [
     [

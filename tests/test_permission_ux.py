@@ -46,7 +46,7 @@ def test_recent_activity_shows_quiet_runs_and_checkins(cfg):
     kinds = {i["kind"] for i in items}
     assert {"task", "checkin"} <= kinds
     run = next(i for i in items if i["kind"] == "task")
-    assert run["title"] == "PortWatch VI 突破监听" and run["detail"].startswith("nothing worth telling you: NOTHING NEW")
+    assert run["title"] == "PortWatch VI 突破监听" and run["detail"] == "nothing worth telling you: progress still 91.3%"
 
 
 def test_startup_marks_runs_cut_off_by_a_restart(cfg):

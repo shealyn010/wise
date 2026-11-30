@@ -88,10 +88,11 @@ def recent_activity(db, limit: int = 15) -> list[dict]:
     for r in db.all("SELECT r.finished, r.status, r.surfaced, r.summary, t.title FROM task_runs r LEFT JOIN tasks t "
                     "ON t.id=r.task_id WHERE r.status IN ('done','failed','stopped') ORDER BY r.id DESC LIMIT ?", (limit,)):
         first = (r["summary"] or "").strip().splitlines()[0][:160] if (r["summary"] or "").strip() else ""
+        first = re.sub(r"^\W*NOTHING NEW\W*", "", first, flags=re.I).strip()  # the outcome already says it
         state = "told you" if r["surfaced"] else ("failed" if r["status"] == "failed" else
                                                     "stopped" if r["status"] == "stopped" else "nothing worth telling you")
-        out.append({"ts": r["finished"] or 0, "kind": "task", "title": r["title"] or "Background task",
-                    "detail": f"{state}: {first}" if first else state})
+        detail = (first or state) if r["status"] == "stopped" else (f"{state}: {first}" if first else state)
+        out.append({"ts": r["finished"] or 0, "kind": "task", "title": r["title"] or "Background task", "detail": detail})
     for h in db.all("SELECT created, decided, status, reason, title FROM handoffs ORDER BY id DESC LIMIT ?", (limit,)):
         kind = {"delivered": "sent", "waiting": "waiting", "held": "waiting", "discarded": "quiet"}.get(h["status"], "waiting")
         out.append({"ts": h["decided"] or h["created"], "kind": kind, "title": h["title"],

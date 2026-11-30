@@ -30,3 +30,9 @@ h2{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:#857f9c;ma
 .alert{width:100%;margin-top:10px;border:1px solid #f0d49b;background:#fff4e0;color:#7a5200;border-radius:10px;padding:6px 8px;cursor:pointer;font:inherit;text-align:left}
 .empty{margin:10px 2px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+/* "Latest in the background": the same compact two lines */
+#latest li{display:block}
+.recent-head{display:flex;gap:6px;align-items:baseline;min-width:0}
+.recent-head .when,.recent-head .kind{color:#857f9c;flex:none;font-size:11px}
+.recent-head .title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.recent-detail{font-size:11px;color:#857f9c;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

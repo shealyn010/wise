@@ -20,7 +20,8 @@ export async function proactiveSettings(after) {
       <label for="pro-dislikes">Don't bring up</label><textarea id="pro-dislikes" rows="2" maxlength="600" placeholder="e.g. weather, newsletters"></textarea>
       <span></span><div class="row"><button class="primary">Save</button><span class="faint" role="status" id="pro-status"></span></div>
     </form>
-    <h3 style="margin-top:18px">Recently</h3><ul class="mute-list" id="pro-recent"></ul>`;
+    <h3 style="margin-top:18px">Recently</h3><ul class="recent-list" id="pro-recent"></ul>
+    <button type="button" class="link" id="pro-more" hidden>Show more</button>`;
   after.after(section);
   const $ = (q) => section.querySelector(q);
   const looks = $("#pro-looks");
@@ -42,25 +43,35 @@ export async function proactiveSettings(after) {
     } catch (err) { $("#pro-status").textContent = err.message; }
   };
   // Everything the background side did, including the times it chose to stay quiet (so silence is visible).
-  const list = $("#pro-recent");
+  const list = $("#pro-recent"), more = $("#pro-more");
   const rows = await api("/api/proactive/recent");
   if (!rows.length) { const li = document.createElement("li"); li.textContent = "Nothing yet."; list.append(li); }
-  for (const r of rows) list.append(recentItem(r));
+  rows.forEach((r, i) => { const li = recentItem(r); li.hidden = i >= SHOWN; list.append(li); });
+  more.hidden = rows.length <= SHOWN;
+  more.onclick = () => {
+    const open = more.textContent === t("Show less");
+    [...list.children].forEach((li, i) => { li.hidden = open && i >= SHOWN; });
+    more.textContent = t(open ? "Show more" : "Show less");
+  };
 }
 
+const SHOWN = 5;
 export const KIND = { checkin: "Check-in", lookback: "Look-back", task: "Background task", sent: "Sent to you",
                       waiting: "Waiting", quiet: "Kept quiet" };
 
+// Two compact lines: "time  kind  title" and a one-line detail (full text on hover).
 export function recentItem(r) {
   const li = document.createElement("li");
-  const when = document.createElement("span"); when.className = "faint";
-  when.textContent = `${new Date(r.ts * 1000).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} `;
-  const kind = document.createElement("span"); kind.textContent = `${t(KIND[r.kind] || r.kind)} · `;
-  const title = document.createElement("span"); title.textContent = t(r.title || "");
-  li.append(when, kind, title);
+  const head = document.createElement("div"); head.className = "recent-head";
+  const when = document.createElement("span"); when.className = "when";
+  when.textContent = new Date(r.ts * 1000).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const kind = document.createElement("span"); kind.className = "kind"; kind.textContent = t(KIND[r.kind] || r.kind);
+  const title = document.createElement("span"); title.className = "title"; title.textContent = t(r.title || "");
+  head.append(when, kind, title);
+  li.append(head);
   if (r.detail) {
-    const d = document.createElement("div"); d.className = "faint"; d.dataset.noI18n = "";
-    d.textContent = t(r.detail); li.append(d);
+    const d = document.createElement("div"); d.className = "recent-detail"; d.dataset.noI18n = "";
+    d.textContent = t(r.detail); d.title = d.textContent; li.append(d);
   }
   return li;
 }
