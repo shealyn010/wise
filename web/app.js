@@ -1,6 +1,7 @@
 // Wisp web client — vanilla ES module, no build step.
 import { setLang } from "./i18n.js";
 import { t as tr } from "./i18n.js";  // for text that isn't in the page (confirm dialogs)
+import { defaultScope, describe, headline, scopeLabel } from "./approval-text.js";
 import { md } from "./markdown.js";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -272,14 +273,15 @@ function renderMessage(m) {
 }
 function ticketHTML(a, background) {
   const decided = a.status !== "pending";
-  const scopes = (a.options || ["once"]).map((s) => `<option value="${s}">${SCOPE_LABELS[s] || s}</option>`).join("");
+  const pick = defaultScope(a);
+  const scopes = (a.options || ["once"]).map((s) => `<option value="${s}" ${s === pick ? "selected" : ""}>${esc(scopeLabel(s, a))}</option>`).join("");
   const cls = CONNECTOR_LABEL[a.connector] ? `${CONNECTOR_LABEL[a.connector]}, ${CLASS_LABEL[a.action_class] || a.action_class} access` : "";
   return `<div class="ticket ${decided ? "decided " + a.status : ""}" data-ticket="${a.id}">
-    <div class="row" style="justify-content:space-between"><span class="faint">${background ? "A background task needs your OK" : "Needs your OK"}</span><span class="badge ${a.status}">${a.status}</span></div>
-    <div class="what">${esc(a.purpose)}</div>
+    <div class="row" style="justify-content:space-between"><span class="faint">${esc(headline(a, background))}</span><span class="badge ${a.status}">${a.status}</span></div>
+    <div class="what">${esc(describe(a))}</div>
     ${a.reason ? `<div class="why">Why I'm asking: ${esc(a.reason)}</div>` : ""}
     ${cls ? `<div class="meta">${esc(cls)}${a.target && a.connector !== "web" ? `, to ${esc(a.target)}` : ""}</div>` : ""}
-    ${decided ? (a.grant_scope ? `<div class="meta">${esc(SCOPE_LABELS[a.grant_scope])}</div>` : "") : `<div class="row">
+    ${decided ? (a.grant_scope ? `<div class="meta">${esc(scopeLabel(a.grant_scope, a))}</div>` : "") : `<div class="row">
       <select aria-label="How long to allow" data-scope>${scopes}</select>
       <button class="ok" data-decide="allow">Allow</button><button class="danger" data-decide="deny">Deny</button></div>`}
   </div>`;

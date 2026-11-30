@@ -148,7 +148,7 @@ async def test_goal_runs_are_tainted_and_get_goal_scoped_grants(clock, tmp_path,
 
     job = asyncio.create_task(s.scheduler.run_due())
     approval = await s.pending_approval()
-    assert approval["reason"].startswith("this conversation has read your private data")
+    assert approval["reason"].startswith("this background task has read your private data")
     assert approval["goal_id"] == gid and "goal" in approval["options"]
     s.sentinel.decide(approval["id"], True, "goal")
     await job

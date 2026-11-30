@@ -77,6 +77,29 @@ def gate(db):
     return check
 
 
+def recent_activity(db, limit: int = 15) -> list[dict]:
+    """What the background side did lately, including the times it decided to stay quiet, so silence is visible.
+    Items: {ts, kind: checkin|lookback|task|sent|waiting|quiet, title, detail}. Titles are task/goal titles or
+    fixed text; details are fixed text or the first line of a task result (shown as plain text)."""
+    out = []
+    for a in db.all("SELECT ts, kind, summary FROM activity WHERE kind IN ('checkin','lookback') ORDER BY id DESC LIMIT ?",
+                    (limit,)):
+        out.append({"ts": a["ts"], "kind": a["kind"], "title": a["summary"], "detail": ""})
+    for r in db.all("SELECT r.finished, r.status, r.surfaced, r.summary, t.title FROM task_runs r LEFT JOIN tasks t "
+                    "ON t.id=r.task_id WHERE r.status IN ('done','failed','stopped') ORDER BY r.id DESC LIMIT ?", (limit,)):
+        first = (r["summary"] or "").strip().splitlines()[0][:160] if (r["summary"] or "").strip() else ""
+        state = "told you" if r["surfaced"] else ("failed" if r["status"] == "failed" else
+                                                    "stopped" if r["status"] == "stopped" else "nothing worth telling you")
+        out.append({"ts": r["finished"] or 0, "kind": "task", "title": r["title"] or "Background task",
+                    "detail": f"{state}: {first}" if first else state})
+    for h in db.all("SELECT created, decided, status, reason, title FROM handoffs ORDER BY id DESC LIMIT ?", (limit,)):
+        kind = {"delivered": "sent", "waiting": "waiting", "held": "waiting", "discarded": "quiet"}.get(h["status"], "waiting")
+        out.append({"ts": h["decided"] or h["created"], "kind": kind, "title": h["title"],
+                    "detail": h["reason"] if kind != "sent" else ""})
+    out.sort(key=lambda x: x["ts"] or 0, reverse=True)
+    return out[:limit]
+
+
 def prefs_block(db) -> str:
     """What the user wants from proactive messages: edited in Settings, or by the agent's proactive_prefs tool
     (a Sentinel-checked self write that needs the user's OK after outside content was read)."""

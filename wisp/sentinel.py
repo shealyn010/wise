@@ -209,6 +209,10 @@ class Sentinel:
                 return Decision("ask", f"this sends your stored credential '{unbound[0]}' to {action.target}",
                                 self._options(action))
             if action.tainted:
+                if action.task_id or action.goal_id:
+                    return Decision("ask", "this background task has read your private data, so it needs your OK before "
+                                           "contacting a website (so nothing private can leave in a request)",
+                                    self._options(action))
                 return Decision("ask", "this conversation has read your private data, so outbound requests need approval",
                                 self._options(action))
             if action.http_method.upper() != "GET":
@@ -295,9 +299,12 @@ class Sentinel:
 
     # -- human in the loop ------------------------------------------------------
     def create_approval(self, action: Action, decision: Decision, thread_id: int | None) -> dict:
+        # Which background task or goal is asking, so the card can say so (titles are the user's / approved).
+        owner = (self.db.get("tasks", action.task_id) if action.task_id else None) or \
+            (self.db.get("goals", action.goal_id) if action.goal_id else None)
         aid = self.db.insert(
             "approvals", created=self.db.clock.now(), run_id=action.run_id, task_id=action.task_id, thread_id=thread_id,
-            goal_id=action.goal_id,
+            goal_id=action.goal_id, source=(owner or {}).get("title", "")[:120],
             connector=action.connector, method=action.method, action_class=action.action_class,
             target=action.target, purpose=action.purpose or decision.reason, reason=decision.reason,
             params=action.params,

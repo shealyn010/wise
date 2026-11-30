@@ -115,7 +115,7 @@
     "Agent and navigation": "代理与导航",
     "Allow": "允许",
     "Allow for this conversation turn": "允许本次对话回合",
-    "Allow for this task": "允许本次任务",
+    "Allow for this task": "这个任务以后都允许",
     "Allow once": "仅允许这一次",
     "Always allow": "始终允许",
     "Any site": "任意网站",
@@ -330,7 +330,7 @@
     "write": "写入",
     "network": "联网",
     "purchase": "购买",
-    "Allow for this goal": "允许本目标",
+    "Allow for this goal": "这个目标以后都允许",
     "Autopilot": "自动推进",
     "Autopilot on": "自动推进中",
     "Autopilot off": "未开启自动推进",
@@ -488,9 +488,75 @@
     "Demo data is the sample inbox and calendar the app starts with. Clearing it deletes only those samples, for good; your real mailbox, goals and to-dos stay.": "演示数据是程序自带的示例邮件和日程。清除只会永久删除这些示例，你的真实邮箱、目标和待办都不受影响。",
     "No demo data left": "已经没有演示数据了",
     "allowed": "已允许",
-    "cancelled": "已取消"
+    "cancelled": "已取消",
+    "Allow just this once": "只允许这一次",
+    "Allow for the rest of this reply": "这次回复内都允许",
+    "Allow this for this task from now on": "这个任务以后做这件事都允许",
+    "Allow this for this goal from now on": "这个目标以后做这件事都允许",
+    "Always allow this": "以后都允许这件事",
+    "this background task has read your private data, so it needs your OK before contacting a website (so nothing private can leave in a request)": "这个后台任务读过你的私人数据，所以访问外部网站前要先问你（防止私人数据随请求被带出去）",
+    "Check-in": "定时巡视",
+    "Look-back": "对话回顾",
+    "Sent to you": "已推送给你",
+    "Waiting": "等待中",
+    "Latest in the background": "后台最近一次",
+    "Checked in on what changed": "看了一遍有什么变化",
+    "Checked in: nothing changed": "看了一遍：没有变化",
+    "nothing worth telling you": "没有值得告诉你的",
+    "told you": "已告诉你",
+    "failed": "失败",
+    "stopped": "已中断",
+    "Interrupted: Wisp was closed while this ran": "中断：运行时程序被关闭了"
   },
   "patterns": [
+    [
+      "told you: (.+)",
+      "已告诉你：$1"
+    ],
+    [
+      "nothing worth telling you: (.+)",
+      "没有值得告诉你的：$1"
+    ],
+    [
+      "failed: (.+)",
+      "失败：$1"
+    ],
+    [
+      "stopped: (.+)",
+      "已中断：$1"
+    ],
+    [
+      "Let this task reach (.+) from now on",
+      "这个任务以后访问 $1 都允许"
+    ],
+    [
+      "Let this goal reach (.+) from now on",
+      "这个目标以后访问 $1 都允许"
+    ],
+    [
+      "Allow (.+) for 1 hour",
+      "1 小时内允许访问 $1"
+    ],
+    [
+      "Always allow (\\S+\\.\\S+)",
+      "始终允许访问 $1"
+    ],
+    [
+      "Your background task “(.+)” needs your OK",
+      "后台任务「$1」需要你同意"
+    ],
+    [
+      "Your goal “(.+)” needs your OK",
+      "目标「$1」需要你同意"
+    ],
+    [
+      "Read the web page (.+)",
+      "读取网页 $1"
+    ],
+    [
+      "Looked back over “(.+)”",
+      "回顾了对话「$1」"
+    ],
     [
       "Delete (\\d+) demo emails and (\\d+) demo events\\? This can't be undone\\.",
       "删除 $1 封演示邮件和 $2 个演示日程？删除后无法恢复。"

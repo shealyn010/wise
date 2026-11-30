@@ -1,5 +1,6 @@
 // Desktop to-do board. Every dynamic string goes through textContent (to-dos can be written by the agent).
 import { setLang, t } from './i18n.js';
+import { recentItem } from './proactive-settings.js';
 const $ = (s) => document.querySelector(s);
 async function api(path, method = 'GET', body) {
   const r = await fetch(path, { method, headers: { 'X-Wisp': '1', 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -36,6 +37,9 @@ async function render() {
   $('#goals').replaceChildren(...b.goals.map((g) => { const li = el('li'); li.append(el('b', '', g.title), el('span', 'faint', ` · ${g.next}`)); return li; }));
   $('#done-box').hidden = !b.done.length;
   $('#done').replaceChildren(...b.done.map(todoItem));
+  // The last thing the background side did, even when it decided to stay quiet.
+  $('#latest-box').hidden = !b.latest;
+  $('#latest').replaceChildren(...(b.latest ? [recentItem(b.latest)] : []));
 }
 function fail(err) { const p = $('#empty'); p.hidden = false; p.textContent = err.message; }
 

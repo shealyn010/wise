@@ -84,7 +84,10 @@ def board(db) -> dict:
             goals.append({"id": g["id"], "title": g["title"], "next": nxt[:200]})
     approvals = db.one("SELECT COUNT(*) n FROM approvals WHERE status='pending'")["n"]
     events = db.all("SELECT id, title, start, location FROM calendar WHERE substr(start,1,10)=? ORDER BY start", (today,))
-    return {"todos": todos, "done": recent_done, "goals": goals, "approvals": approvals, "today": events}
+    from .proactive import recent_activity
+    latest = recent_activity(db, 1)
+    return {"todos": todos, "done": recent_done, "goals": goals, "approvals": approvals, "today": events,
+            "latest": latest[0] if latest else None}
 
 
 def listing(db, include_done: bool = False) -> str:

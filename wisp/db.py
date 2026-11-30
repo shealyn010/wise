@@ -217,7 +217,9 @@ class DB:
                         "ALTER TABLE profile ADD COLUMN avatar_id INTEGER",
                         "ALTER TABLE profile ADD COLUMN proactive TEXT NOT NULL DEFAULT '{}'",
                         # 0 once the user cleared the sample mail/events: never seed them again.
-                        "ALTER TABLE profile ADD COLUMN demo_data INTEGER NOT NULL DEFAULT 1"):
+                        "ALTER TABLE profile ADD COLUMN demo_data INTEGER NOT NULL DEFAULT 1",
+                        # the background task / goal that asked (shown on the approval card)
+                        "ALTER TABLE approvals ADD COLUMN source TEXT NOT NULL DEFAULT ''"):
                 try:  # upgrade databases created by older versions
                     self._conn.execute(ddl)
                 except sqlite3.OperationalError:

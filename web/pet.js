@@ -1,9 +1,8 @@
 import { initial, reduce, animation } from './pet-state.mjs';
 import { setLang, t } from './i18n.js';
 import { md } from './markdown.js';
+import { defaultScope, describe, headline, scopeLabel } from './approval-text.js';
 let state = initial();
-const SCOPE_LABELS = { once: 'Allow once', run: 'Allow for this conversation turn', task: 'Allow for this task',
-  goal: 'Allow for this goal', hour: 'Allow for 1 hour', always: 'Always allow' };
 const $ = s => document.querySelector(s);
 async function api(path, method = 'GET', body) {
   const r = await fetch(path, { method, headers: { 'X-Wisp': '1', 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -38,8 +37,9 @@ function render() {
   $('#approvals').replaceChildren();
   for (const a of state.approvals) {
     const card = document.createElement('div'); card.className = 'approval';
-    const what = document.createElement('strong'); what.textContent = a.purpose || `${a.connector}.${a.method}`;
-    const why = document.createElement('div'); why.className = 'why'; why.textContent = a.reason;
+    const who = document.createElement('div'); who.className = 'why'; who.textContent = t(headline(a, !!(a.task_id || a.goal_id)));
+    const what = document.createElement('strong'); what.textContent = t(describe(a));
+    const why = document.createElement('div'); why.className = 'why'; why.textContent = t(a.reason || '');
     // Everything the action will do stays one click away: nothing about it is hidden or truncated.
     const details = document.createElement('details');
     const summary = document.createElement('summary'); summary.textContent = t('Details');
@@ -49,10 +49,11 @@ function render() {
     const row = document.createElement('div'); row.className = 'row';
     const scopes = document.createElement('select'); scopes.setAttribute('aria-label', 'Approval scope');
     for (const scope of a.options) {
-      const o = document.createElement('option'); o.value = scope; o.textContent = t(SCOPE_LABELS[scope] || scope); scopes.append(o);
+      const o = document.createElement('option'); o.value = scope; o.textContent = t(scopeLabel(scope, a)); scopes.append(o);
     }
+    scopes.value = defaultScope(a);
     row.append(scopes);
-    card.append(what, why, details, row);
+    card.append(who, what, why, details, row);
     for (const decision of ['allow', 'deny']) {
       const b = document.createElement('button'); b.textContent = t(decision === 'allow' ? 'Allow' : 'Deny');
       if (decision === 'deny') b.className = 'deny';

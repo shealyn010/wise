@@ -1,8 +1,6 @@
 // Proactive settings: look-back, check-in times, push window, preferences; and what recent hand-offs did.
 // Dynamic text (titles, reasons, preferences) always goes through textContent / value.
 import { t } from './i18n.js';
-const STATUS = { delivered: "Sent", held: "Waiting to ride along", waiting: "Waiting for the push window",
-                 pending: "Checking", discarded: "Kept quiet" };
 
 export async function proactiveSettings(after) {
   const api = async (path, method = "GET", body) => {
@@ -43,17 +41,26 @@ export async function proactiveSettings(after) {
       $("#pro-status").textContent = "Saved";
     } catch (err) { $("#pro-status").textContent = err.message; }
   };
+  // Everything the background side did, including the times it chose to stay quiet (so silence is visible).
   const list = $("#pro-recent");
-  const rows = await api("/api/handoffs");
+  const rows = await api("/api/proactive/recent");
   if (!rows.length) { const li = document.createElement("li"); li.textContent = "Nothing yet."; list.append(li); }
-  for (const h of rows.slice(0, 10)) {
-    const li = document.createElement("li"), title = document.createElement("span"), what = document.createElement("span");
-    title.dataset.noI18n = ""; title.textContent = h.title || "(untitled)";
-    what.className = "faint"; what.textContent = ` · ${t(STATUS[h.status] || h.status)}`;
-    li.append(title, what);
-    if (h.reason && h.status !== "delivered") {
-      const why = document.createElement("div"); why.className = "faint"; why.textContent = h.reason; li.append(why);
-    }
-    list.append(li);
+  for (const r of rows) list.append(recentItem(r));
+}
+
+export const KIND = { checkin: "Check-in", lookback: "Look-back", task: "Background task", sent: "Sent to you",
+                      waiting: "Waiting", quiet: "Kept quiet" };
+
+export function recentItem(r) {
+  const li = document.createElement("li");
+  const when = document.createElement("span"); when.className = "faint";
+  when.textContent = `${new Date(r.ts * 1000).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} `;
+  const kind = document.createElement("span"); kind.textContent = `${t(KIND[r.kind] || r.kind)} · `;
+  const title = document.createElement("span"); title.textContent = t(r.title || "");
+  li.append(when, kind, title);
+  if (r.detail) {
+    const d = document.createElement("div"); d.className = "faint"; d.dataset.noI18n = "";
+    d.textContent = t(r.detail); li.append(d);
   }
+  return li;
 }

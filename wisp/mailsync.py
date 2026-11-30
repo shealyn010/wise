@@ -24,6 +24,7 @@ PRESETS = {
 BODY_CHARS = 20000
 FIRST_SYNC = 20  # messages imported (silently) when an account is first bound
 SAFETY_SYNC = 10 * 60
+RECONNECT = 5  # seconds before reconnecting after the server dropped an idle connection
 MIN_POLL = 15  # servers without IDLE (163) are polled over the kept-open connection, so this is cheap
 IDLE_GIVE_UP = 3  # consecutive IDLE failures before an account falls back to polling until restarted
 
@@ -378,20 +379,27 @@ class MailSync:
                     await asyncio.sleep(self.interval)
                     await self.sync_once()
                 delay = self.interval
-                self.connected, self.error = True, None
+                self.connected, self.error, self.failures = True, None, 0
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # never log credentials or server text: only the error type
-                self.connected, self.error = False, explain(e)
+                self.failures = getattr(self, "failures", 0) + 1
                 if hasattr(self.source, "disconnect"):
                     self.source.disconnect()
                 if isinstance(e, MailAuthError):
                     # Retrying a wrong password can lock the mailbox; wait for the user to save a new one.
-                    self.auth_failed = True
+                    self.connected, self.error, self.auth_failed = False, explain(e), True
                     self.db.log("channel_error", "Mail login rejected; sync stopped until the app password is updated")
                     return
-                self.db.log("channel_error", f"Mail sync failed ({type(e).__name__}); retrying")
+                # Servers drop idle connections now and then (an IMAP "abort"); a quiet reconnect is normal. It only
+                # counts as a problem (status + log) when it keeps failing.
+                dropped = isinstance(e, imaplib.IMAP4.abort) and self.failures < 3
                 synced = False
+                if dropped:
+                    await asyncio.sleep(RECONNECT)
+                    continue
+                self.connected, self.error = False, explain(e)
+                self.db.log("channel_error", f"Mail sync failed ({type(e).__name__}); retrying")
                 delay = min(delay * 2, 900)
                 await asyncio.sleep(delay)
 

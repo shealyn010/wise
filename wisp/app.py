@@ -132,6 +132,10 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
     connectors.seed(db)
     # A pending approval belongs to a run that died with the previous process: nothing waits on it.
     db.execute("UPDATE approvals SET status='expired', decided=? WHERE status='pending'", (db.clock.now(),))
+    # A run still marked running was cut off when Wisp last closed: it is not running any more.
+    db.execute("UPDATE task_runs SET status='stopped', finished=?, summary=CASE WHEN summary='' "
+               "THEN 'Interrupted: Wisp was closed while this ran' ELSE summary END WHERE status='running'",
+               (db.clock.now(),))
     feed.localize_prompt(db)  # the default feed prompt follows the interface language
     bus = EventBus()
     sentinel = Sentinel(db, bus, allow_private_egress=cfg.allow_private_egress)
@@ -291,6 +295,10 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         db.execute("DELETE FROM todos WHERE id=?", (tid,))
         bus.publish("todos")
         return {"ok": True}
+
+    @app.get("/api/proactive/recent")
+    def proactive_recent():
+        return proactive.recent_activity(db)
 
     @app.get("/api/handoffs")
     def list_handoffs():
