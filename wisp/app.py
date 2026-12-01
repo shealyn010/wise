@@ -199,6 +199,32 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
                 for r in connectors.mail_list(db, limit=50)]
 
     # ---------------------------------------------------------------- state & profile
+    @app.get('/api/files/folders')
+    def accessible_folders():
+        return agent.files.folders()
+
+    @app.post('/api/files/folders')
+    def add_accessible_folder(data: dict = Body(...)):
+        try:
+            folder = agent.files.add(_str(data, 'path', required=True, max_len=4096))
+        except (PermissionError, ValueError) as e:
+            raise HTTPException(400, str(e))
+        except OSError:
+            raise HTTPException(400, 'Folder is unavailable')
+        bus.publish('folders')
+        return folder
+
+    @app.delete('/api/files/folders/{fid}')
+    def remove_accessible_folder(fid: str):
+        need(db.get('accessible_folders', fid), 'folder')
+        db.execute('DELETE FROM accessible_folders WHERE id=?', (fid,))
+        target = f'folder:{fid}'
+        db.execute("DELETE FROM grants WHERE connector='files' AND target=?", (target,))
+        for row in db.all("SELECT id FROM approvals WHERE connector='files' AND target=? AND status='pending'", (target,)):
+            sentinel.expire(row['id'])
+        bus.publish('folders')
+        return {'ok': True}
+
     @app.get("/api/state")
     def state():
         pending = db.all("SELECT * FROM approvals WHERE status='pending' ORDER BY id")
@@ -497,8 +523,12 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         matrix = [{"connector": c, "label": meta["label"], "connected": sentinel.is_connected(c),
                    "classes": {cls: sentinel.mode(c, cls) for cls in meta["classes"]}}
                   for c, meta in CONNECTORS.items()]
+        grants = db.all("SELECT * FROM grants ORDER BY id DESC")
+        for g in grants:
+            if g['connector'] == 'files' and g['target'].startswith('folder:'):
+                g['folder_path'] = (db.get('accessible_folders', g['target'][7:]) or {}).get('path', '')
         return {"connectors": matrix, "defaults": DEFAULT_MODES, "scope_labels": SCOPE_LABELS,
-                "grants": db.all("SELECT * FROM grants ORDER BY id DESC"), "browse_freely": sentinel.browse_freely()}
+                "grants": grants, "browse_freely": sentinel.browse_freely()}
 
     @app.put("/api/permissions/browse")
     def set_browse(data: dict = Body(...)):

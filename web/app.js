@@ -21,7 +21,7 @@ const POST = (u, b = {}) => api("POST", u, b);
 
 const S = { state: null, profile: null, approvals: {}, view: "chat", threadId: null, drawerTab: "activity", scopeLabels: {} };
 const SCOPE_LABELS = { once: "Allow once", run: "Allow for this conversation turn", task: "Allow for this task", goal: "Allow for this goal", hour: "Allow for 1 hour", always: "Always allow" };
-const CONNECTOR_LABEL = { mail: "Mail", calendar: "Calendar", shop: "Shopping", web: "Web browsing", self: "Agent memory & tasks", screen: "Screen", computer: "Computer control" };
+const CONNECTOR_LABEL = { mail: "Mail", calendar: "Calendar", shop: "Shopping", web: "Web browsing", self: "Agent memory & tasks", screen: "Screen", computer: "Computer control", files: "Local files" };
 const CLASS_LABEL = { read: "read", write: "write", egress: "network", purchase: "purchase" };
 
 function toast(text) {
@@ -371,7 +371,7 @@ function ticketHTML(a, background) {
     <div class="row" style="justify-content:space-between"><span class="faint">${esc(headline(a, background))}</span><span class="badge ${a.status}">${a.status}</span></div>
     <div class="what">${esc(describe(a))}</div>
     ${a.reason ? `<div class="why">Why I'm asking: ${esc(a.reason)}</div>` : ""}
-    ${cls ? `<div class="meta">${esc(cls)}${a.target && a.connector !== "web" ? `, to ${esc(a.target)}` : ""}</div>` : ""}
+    ${cls ? `<div class="meta">${esc(cls)}${a.target && !['web', 'files'].includes(a.connector) ? `, to ${esc(a.target)}` : ""}</div>` : ""}
     ${decided ? (a.grant_scope ? `<div class="meta">${esc(scopeLabel(a.grant_scope, a))}</div>` : "") : `<div class="row">
       <select aria-label="How long to allow" data-scope>${scopes}</select>
       <button class="ok" data-decide="allow">Allow</button><button class="danger" data-decide="deny">Deny</button></div>`}
@@ -648,6 +648,7 @@ const CONN_INFO = {
   calendar: "See your schedule and add events. Adding events asks first by default.",
   shop: "Search connected stores and check out with a single-use card. Every purchase asks first.",
   web: "Browse the web. Always on; every request passes Sentinel's network rules.",
+  files: "Read only the folders you choose in Settings. Each folder needs permission.",
 };
 async function viewConnections() {
   const conns = await GET("/api/connections");
@@ -670,7 +671,7 @@ async function viewSettings() {
   const [perm, secrets, cu] = await Promise.all([GET("/api/permissions"), GET("/api/secrets"), GET("/api/computer")]);
   const p = S.profile;
   const sel = (c, cls, mode) => `<select data-perm="${c}" data-cls="${cls}" aria-label="${CONNECTOR_LABEL[c]} ${cls}">
-      ${["allow", "ask", "deny"].filter((m) => !((cls === "purchase" || c === "computer") && m === "allow")).map((m) => `<option ${m === mode ? "selected" : ""} value="${m}">${{ allow: "Allow", ask: "Ask me", deny: "Never" }[m]}</option>`).join("")}</select>`;
+      ${["allow", "ask", "deny"].filter((m) => !((cls === "purchase" || c === "computer" || c === "files") && m === "allow")).map((m) => `<option ${m === mode ? "selected" : ""} value="${m}">${{ allow: "Allow", ask: "Ask me", deny: "Never" }[m]}</option>`).join("")}</select>`;
   $("#view").innerHTML = `<div class="page">
     <div class="page-head"><div><h1>Settings</h1></div></div>
     <section class="section"><h2>Your agent</h2><p>How ${esc(p.name)} looks, sounds and how often it speaks up on its own.</p>
@@ -693,8 +694,8 @@ async function viewSettings() {
         <span><b>Read web pages without asking, even after private data was read</b><br>
         <span class="faint">Normally, once a chat or task has read your mail or memory, every web page it opens asks you first, so nothing private can leave inside a web address. Turning this on skips that check for page reads, in chats and background tasks. Saved credentials still only go to their own site, sending or posting anything still asks, and blocked or local addresses stay blocked.</span></span></label>
       <h3 style="margin:20px 0 8px">Standing permissions</h3>
-      ${perm.grants.length ? `<div class="list">${perm.grants.map((g) => `<div class="item"><span>${g.connector === "computer" ? `${esc(CONNECTOR_LABEL.computer)}: ${esc(g.target)}` : `${esc(CONNECTOR_LABEL[g.connector] || g.connector)} ${esc(g.method)}${g.target !== "*" ? ` to ${esc(g.target)}` : ""}`}<br>
-        <span class="faint">${esc(SCOPE_LABELS[g.scope])}${g.expires ? `, until ${new Date(g.expires * 1000).toLocaleTimeString([], tzOpt())}` : ""}</span></span><button class="danger" data-revoke="${g.id}">Revoke</button></div>`).join("")}</div>`
+      ${perm.grants.length ? `<div class="list">${perm.grants.map((g) => `<div class="item"><span>${g.connector === "files" ? `${esc(CONNECTOR_LABEL.files)}: <span data-no-i18n>${esc(g.folder_path)}</span>` : g.connector === "computer" ? `${esc(CONNECTOR_LABEL.computer)}: ${esc(g.target)}` : `${esc(CONNECTOR_LABEL[g.connector] || g.connector)} ${esc(g.method)}${g.target !== "*" ? ` to ${esc(g.target)}` : ""}`}<br>
+        <span class="faint">${esc(g.connector === 'files' ? scopeLabel(g.scope, {connector: 'files', method: 'read'}) : SCOPE_LABELS[g.scope])}${g.expires ? `, until ${new Date(g.expires * 1000).toLocaleTimeString([], tzOpt())}` : ""}</span></span><button class="danger" data-revoke="${g.id}">Revoke</button></div>`).join("")}</div>`
         : `<p class="faint">None. When you approve something with a longer scope it shows up here.</p>`}</section>
     <section class="section" id="computer-section"><h2>Computer control</h2><p>Your agent can use your mouse and keyboard when you ask it to. Every step asks you first, and it never types passwords. Press Ctrl+Alt+End anywhere to stop it at once.</p>
       <div class="row"><span id="cu-state">${cu.stopped ? "Stopped (emergency stop)" : "On — every step asks you first"}</span>
@@ -714,6 +715,8 @@ async function viewSettings() {
   await proactiveSettings($("#view .page .section"));
   const { mailSettings } = await import('./mail-settings.js');
   await mailSettings($("#view .page"));
+  const { fileSettings } = await import('./file-settings.js');
+  await fileSettings($("#view .page"));
   const { channelSettings } = await import('./channel-settings.js');
   await channelSettings($("#view .page"));
   await avatarGallery($("#pf-avatars"));

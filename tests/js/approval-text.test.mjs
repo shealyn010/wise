@@ -6,6 +6,13 @@ const web = { connector: 'web', method: 'fetch', target: 'https://portwatch-vi.x
               purpose: 'GET https://portwatch-vi.xyz/data/tracker.json', options: ['once', 'task', 'hour', 'always'],
               task_id: 1, source: 'PortWatch VI 突破监听' };
 
+test('local file grants name the folder scope and default to one invocation', () => {
+  const a = { connector: 'files', method: 'read', options: ['once', 'hour', 'always'] };
+  assert.equal(scopeLabel('hour', a), 'Allow this folder for 1 hour');
+  assert.equal(scopeLabel('always', a), 'Always allow this folder');
+  assert.equal(defaultScope(a), 'once');
+});
+
 test('each choice names the site it covers', () => {
   assert.equal(scopeLabel('task', web), 'Let this task reach portwatch-vi.xyz from now on');
   assert.equal(scopeLabel('always', web), 'Always allow portwatch-vi.xyz');

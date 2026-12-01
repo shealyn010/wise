@@ -157,6 +157,8 @@ npm start
 
 ## 快速开始
 
+设置页的“可访问的文件夹”可授权助手读取自己的文档。`files_list` / `files_read` / `files_search` 只访问这些目录，每个文件夹单独审批，只读 UTF-8 文本、单文件最多 64 KiB；可以随时在设置页移除文件夹并撤销授权。
+
 需要 Python 3.13 和 [uv](https://docs.astral.sh/uv/)。
 
 ```bash

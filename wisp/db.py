@@ -175,6 +175,9 @@ CREATE TABLE IF NOT EXISTS side_effects (
     id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, workflow_id INTEGER NOT NULL, node_id TEXT NOT NULL,
     tool TEXT NOT NULL, result TEXT NOT NULL, ts REAL NOT NULL, status TEXT NOT NULL DEFAULT 'done'
 );
+CREATE TABLE IF NOT EXISTS accessible_folders (
+    id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, identity TEXT NOT NULL, created REAL NOT NULL
+);
 """
 
 JSON_COLUMNS = {"meta", "detail", "params", "options", "refs", "depends_on", "resources"}

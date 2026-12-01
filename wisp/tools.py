@@ -177,6 +177,51 @@ def _need_minutes(a: dict) -> str | None:
 
 
 # -- handlers -------------------------------------------------------------------------
+def _files_check(operation):
+    def check(ctx, a):
+        if operation == 'list' and not a.get('folder'):
+            return None
+        if not isinstance(a.get('folder'), str):
+            return 'Choose an accessible folder first (files_list without arguments lists them)'
+        if operation == 'read' and (not isinstance(a.get('path'), str) or not a['path']):
+            return 'Use a relative file path'
+        try:
+            ctx.db.file_access.resolve(a['folder'], a.get('path', '.'))
+            if operation == 'search' and (not isinstance(a.get('query'), str) or not a['query'].strip()
+                                          or len(a['query']) > 200):
+                return 'Search needs 1 to 200 characters'
+        except (OSError, ValueError) as e:
+            return str(e)
+        return None
+    return check
+
+
+def _files_action(operation):
+    def build(ctx, a):
+        folder = ctx.db.get('accessible_folders', a.get('folder')) if a.get('folder') else None
+        return Action('files', 'read' if folder else 'folders', 'read',
+                      target=f"folder:{folder['id']}" if folder else 'catalog',
+                      purpose=(f"Read from folder “{folder['path']}”: {operation} {a.get('path', '.')}" if folder
+                               else 'List the folders you made accessible'), params=a, tainted=ctx.tainted,
+                      run_id=ctx.run_id, task_id=ctx.task_id, goal_id=ctx.goal_id,
+                      untrusted_seen=ctx.untrusted_seen, source=ctx.source)
+    return build
+
+
+async def h_files_list(ctx, a):
+    access = ctx.db.file_access
+    return json.dumps(access.listing(a['folder'], a.get('path', '.')) if a.get('folder') else access.folders(),
+                      ensure_ascii=False)
+
+
+async def h_files_read(ctx, a):
+    return ctx.db.file_access.read(a['folder'], a['path'])
+
+
+async def h_files_search(ctx, a):
+    return json.dumps(ctx.db.file_access.search(a['folder'], a['query'], a.get('path', '.')), ensure_ascii=False)
+
+
 async def h_mail_list(ctx, a):
     rows = C.mail_list(ctx.db, a.get("folder", "inbox"), a.get("limit", 10), bool(a.get("unread_only")),
                        a.get("account"))
@@ -1088,6 +1133,17 @@ def _need_text(field_name: str, limit: int = 2000) -> Callable[[dict], str | Non
 
 def build_tools() -> dict[str, Tool]:
     tools = [
+        Tool('files_list', 'List user-approved folders without arguments, or list entries in one folder using its id. '
+             'Paths are relative to that folder. Read-only; requires folder approval.',
+             _obj({'folder': S, 'path': S}), h_files_list, _files_action('list'),
+             reads_user_data=True, untrusted=True, check=_files_check('list')),
+        Tool('files_read', 'Read a UTF-8 text file from a user-approved folder (id from files_list), up to 64 KiB. '
+             'No writing or deleting. Paths are relative to the folder.', _obj({'folder': S, 'path': S}, ['folder', 'path']),
+             h_files_read, _files_action('read'), reads_user_data=True, untrusted=True, check=_files_check('read')),
+        Tool('files_search', 'Search literal text recursively in a user-approved folder. Skips binary files and links; '
+             'bounded to 1000 entries, 1 MiB and 30 matches.',
+             _obj({'folder': S, 'path': S, 'query': S}, ['folder', 'query']), h_files_search, _files_action('search'),
+             reads_user_data=True, untrusted=True, check=_files_check('search')),
         Tool("mail_list", "List emails (newest first).",
              _obj({"folder": {"type": "string", "enum": ["inbox", "sent"]}, "limit": I,
                    "unread_only": {"type": "boolean"}, "account": S}),

@@ -34,7 +34,7 @@ SCOPE_LABELS = {
 # Default policy per action class when the user hasn't set one.
 DEFAULT_MODES = {"read": "allow", "write": "ask", "egress": "allow", "purchase": "ask"}
 # Per-connector overrides of DEFAULT_MODES.
-CONNECTOR_DEFAULTS = {("self", "write"): "allow"}
+CONNECTOR_DEFAULTS = {("self", "write"): "allow", ("files", "read"): "ask"}
 CONNECTORS = {
     "mail": {"label": "Mail", "classes": ["read", "write"]},
     "calendar": {"label": "Calendar", "classes": ["read", "write"]},
@@ -45,8 +45,9 @@ CONNECTORS = {
     "screen": {"label": "Screen", "classes": ["read"]},
     # Mouse and keyboard on the user's own desktop (wisp/computer.py). Every action is the user's call.
     "computer": {"label": "Computer control", "classes": ["write"]},
+    "files": {"label": "Local files", "classes": ["read"]},
 }
-ALWAYS_ON = {"web", "self", "screen", "computer"}
+ALWAYS_ON = {"web", "self", "screen", "computer", "files"}
 COMPUTER_STOPPED = "computer control is stopped (emergency stop) — turn it back on in Settings"
 # Stand-in for a malicious-site list.
 BLOCKED_HOSTS = {"malware.test", "phishing.example", "evil.example"}
@@ -142,6 +143,8 @@ class Sentinel:
             raise ValueError("purchases always need approval")
         if connector == "computer" and mode == "allow":
             raise ValueError("computer control always needs approval")
+        if connector == 'files' and mode == 'allow':
+            raise ValueError('Local files need permission for each folder')
         self.db.execute(
             "INSERT INTO policies (connector, action_class, mode) VALUES (?, ?, ?) "
             "ON CONFLICT(connector, action_class) DO UPDATE SET mode=excluded.mode",
@@ -230,6 +233,12 @@ class Sentinel:
             if action.source:
                 # Workflow nodes cannot inherit a broad desktop grant given to an interactive chat.
                 return Decision("ask", "this uses your mouse and keyboard", ["once"])
+        if action.connector == 'files':
+            if action.action_class != 'read' or action.method not in {'read', 'folders'}:
+                return Decision('deny', 'Local files are read-only')
+            if action.method == 'read' and (not action.target.startswith('folder:') or
+                    not self.db.get('accessible_folders', action.target[7:])):
+                return Decision('deny', 'Folder is not accessible')
         if self._matching_grant(action):
             return Decision("allow", "matches an existing grant")
         if action.connector == "screen":
@@ -286,6 +295,8 @@ class Sentinel:
         return Decision("ask", "needs your approval", self._options(action))
 
     def _options(self, action: Action) -> list[str]:
+        if action.connector == 'files':
+            return ['once'] if action.method == 'folders' else ['once', 'hour', 'always']
         scoped = "goal" if action.goal_id else "task" if action.task_id else "run"
         return ["once", scoped, "hour", "always"]
 

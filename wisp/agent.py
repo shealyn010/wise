@@ -75,6 +75,8 @@ class Agent:
         from .workflows import WorkflowEngine
         self.workflows = WorkflowEngine(self)
         db.workflows = self.workflows  # the workflow_* tools reach the engine here
+        from .file_access import FileAccess
+        self.files = db.file_access = FileAccess(db, cfg.data_dir)
         (cfg.workspace / "files").mkdir(parents=True, exist_ok=True)
         mem = cfg.workspace / "memory"
         mem.mkdir(parents=True, exist_ok=True)
