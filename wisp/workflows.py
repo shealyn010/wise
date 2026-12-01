@@ -374,7 +374,8 @@ class WorkflowEngine:
                 body = d["result"] or "(no result)"
                 parts.append(f"[{d['node_id']}] {d['task'][:200]}\n"
                              + (wrap_untrusted(f"workflow:{wid}:{d['node_id']}", body) if d["untrusted"] else body))
-        parts.append("Do only this step and give its result as your final answer.")
+        parts.append("Do only this step and give its result as your final answer. Do not save files, create artifacts "
+                     "or add to-dos unless this step's task explicitly requires them.")
         run_id = f"wf{wid}-{nid}-{uuid.uuid4().hex[:6]}"
         now = self.db.clock.now()
         self._set_node(wid, nid, status="running", started=now, heartbeat=now, run_id=run_id, error="",

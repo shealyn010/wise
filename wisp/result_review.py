@@ -1,5 +1,6 @@
 """Tool-free checks of a final answer against the original request and recorded evidence."""
 import json
+import re
 from .guard import wrap_untrusted
 
 REVIEW_PROMPT = """RESULT REVIEW: Check the candidate against the user's original request and evidence.
@@ -19,3 +20,18 @@ def review_body(request: str, evidence, candidate: str) -> str:
     evidence = evidence if isinstance(evidence, str) else json.dumps(evidence, ensure_ascii=False, default=str)
     return (f"Original request:\n{request}\n\nEvidence:\n{wrap_untrusted('result-evidence', evidence)}"
             f"\n\nCandidate:\n{wrap_untrusted('result-candidate', candidate)}")
+
+
+_OFFER = re.compile(
+    r"(?:^|(?<=[。！？.!?\n]))[ \t]*(?:要不要我|是否需要我|需要我|你想让我|你希望我|"
+    r"(?:would you like|do you want) me to\b|want me to\b|shall I\b|should I\b)"
+    r"[^。！？!?\n]*[？?。.!]?[ \t]*$", re.I)
+
+
+def strip_trailing_offer(text: str) -> str:
+    """Remove a terminal assistant-action offer, preserving concrete clarification and quoted/code examples."""
+    text = (text or '').rstrip()
+    match = _OFFER.search(text)
+    if not match or text[:match.start()].count('```') % 2:
+        return text
+    return text[:match.start()].rstrip()

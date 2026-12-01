@@ -178,6 +178,6 @@ README 加一节"工作流（LangGraph）"；`docs/engineering-notes.md` 加一�
 
 - [x] 1. 个人助理定位与可选工作流；Python 639 项、JS 38 项通过。
 - [x] 2. 工具回复、多步回复和工作流结果审查；Python 648 项、JS 38 项通过。
-- [ ] 3. 减少模型多余提议，保持 Sentinel 原规则。
+- [x] 3. 减少模型多余提议，保持 Sentinel 原规则；Python 660 项、JS 38 项通过。
 - [ ] 4. Open-Meteo 天气工具与本地假服务器测试。
 - [ ] 5. 隔离实测及测试进程清理（保护端口 55440）。
