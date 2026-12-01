@@ -383,7 +383,14 @@ class WorkflowEngine:
         except WorkflowStopped as e:
             status, error = "cancelled", str(e)
         except asyncio.CancelledError:
-            self._settle(wid, nid, holder, "cancelled", "", "the workflow stopped")
+            if (self.get(wid) or {}).get("status") in FINAL:  # cancelled / over budget: this step is over
+                self._settle(wid, nid, holder, "cancelled", "", "the workflow stopped")
+            else:  # Wisp is closing: the step runs again after the restart (its side effects are deduplicated)
+                ctx = holder.get("ctx")
+                self.live.get(wid, {}).pop(nid, None)
+                self.db.execute("UPDATE workflows SET tokens_used=tokens_used+? WHERE id=?",
+                                (ctx.tokens if ctx else 0, wid))
+                self._set_node(wid, nid, status="pending", run_id="")
             raise
         except Exception as e:  # noqa: BLE001 - a failing step fails that node, not the engine
             error = str(e)[:500] or type(e).__name__
