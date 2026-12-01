@@ -35,6 +35,7 @@ from langgraph.types import Command, interrupt  # noqa: E402
 
 from . import computer  # noqa: E402
 from .guard import wrap_untrusted  # noqa: E402
+from .lang import say  # noqa: E402
 
 MAX_NODES = 12
 CONCURRENCY = 3
@@ -73,7 +74,7 @@ def validate(nodes: Any) -> tuple[list[dict], str | None]:
         if not isinstance(n, dict):
             return [], "every node must be an object with id and task"
         nid, task = n.get("id"), n.get("task")
-        if not isinstance(nid, str) or not NODE_ID.match(nid):
+        if not isinstance(nid, str) or not NODE_ID.fullmatch(nid) or nid == "results":
             return [], f"bad node id {nid!r} (letters, digits, - and _, up to 32)"
         if nid in ids:
             return [], f"duplicate node id {nid!r}"
@@ -83,7 +84,7 @@ def validate(nodes: Any) -> tuple[list[dict], str | None]:
         res = n.get("resources") or []
         if not isinstance(deps, list) or not all(isinstance(d, str) for d in deps):
             return [], f"depends_on of {nid!r} must be a list of node ids"
-        if not isinstance(res, list) or not all(isinstance(r, str) and RESOURCE.match(r) for r in res):
+        if not isinstance(res, list) or not all(isinstance(r, str) and RESOURCE.fullmatch(r) for r in res):
             return [], f"resources of {nid!r} must be a list of 'desktop' or 'file:<path>'"
         ids.add(nid)
         out.append({"id": nid, "task": task.strip()[:4000], "depends_on": list(dict.fromkeys(deps)),
@@ -116,6 +117,7 @@ class WorkflowEngine:
         self.agent, self.db, self.bus = agent, agent.db, agent.bus
         self.path = agent.cfg.data_dir / "workflows.sqlite"
         self.tasks: dict[int, asyncio.Task] = {}  # workflow id -> the task driving its graph
+        self.aborts: dict[int, asyncio.Task] = {}
         self.live: dict[int, dict[str, Any]] = {}  # workflow id -> node id -> RunContext of the running node
         self.waiters: dict[int, int] = {}  # workflow id -> workflow_wait calls in progress
         self.locks: dict[str, asyncio.Lock] = {}  # exclusive resources across all workflows
@@ -135,6 +137,9 @@ class WorkflowEngine:
             return self._saver
 
     async def close(self) -> None:
+        # Budget aborts must finish before closing the shared saver/database.
+        for t in list(self.aborts.values()):
+            await t
         for t in list(self.tasks.values()):
             t.cancel()  # status stays 'running': the next start resumes from the checkpoint
         for t in list(self.tasks.values()):
@@ -253,12 +258,14 @@ class WorkflowEngine:
     def _ask_review(self, wid: int) -> None:
         wf = self.get(wid)
         self._set(wid, status="waiting")
-        if wf["review"] == 2:
+        if self.db.one("SELECT id FROM messages WHERE kind='workflow_plan' AND "
+                       "json_extract(meta, '$.workflow_id')=?", (wid,)):
             return  # card already shown (e.g. re-driven after a restart)
         self.db.update("workflows", wid, review=2)
         lines = [f"{n['node_id']}: {n['task'][:200]}"
-                 + (f"  (after {', '.join(n['depends_on'])})" if n["depends_on"] else "")
-                 + ("  [uses your mouse and keyboard]" if "desktop" in n["resources"] else "")
+                 + (f"  ({say(self.db, 'After', '依赖')}: {', '.join(n['depends_on'])})" if n["depends_on"] else "")
+                 + (f"  [{say(self.db, 'Uses your mouse and keyboard', '使用鼠标键盘')}]"
+                    if "desktop" in n["resources"] else "")
                  for n in self.nodes(wid)]
         thread = wf["thread_id"] or self.db.main_thread_id
         # The plan was written by the model; after outside content it carries that label.
@@ -273,7 +280,7 @@ class WorkflowEngine:
         if wf["status"] != "waiting":
             return wf
         if not approve:
-            await self.cancel(wid, "you didn't approve the plan")
+            await self.cancel(wid, say(self.db, "you didn't approve the plan", "你没有批准这个计划"))
             return self.get(wid)
         self._set(wid, status="running")
         self._start(wid, Command(resume=True))
@@ -283,11 +290,12 @@ class WorkflowEngine:
         """At startup: continue workflows a restart cut off. Finished nodes are not run again (checkpoint + the
         node's own status); a node that was running starts over (its side effects are deduplicated)."""
         for wf in self.db.all("SELECT * FROM workflows WHERE status IN ('running','waiting')"):
+            # Node usage is durable after every model response, including an attempt cut off by a crash.
+            self._set(wf["id"], tokens_used=sum(n["tokens"] for n in self.nodes(wf["id"])))
             self.db.execute("UPDATE wf_nodes SET status='pending' WHERE workflow_id=? AND status='running'",
                             (wf["id"],))
-            if wf["status"] == "running":
-                self.db.log("workflow", f"Resuming workflow #{wf['id']} after a restart", None, workflow_id=wf["id"])
-                self._start(wf["id"], None)
+            self.db.log("workflow", f"Resuming workflow #{wf['id']} after a restart", None, workflow_id=wf["id"])
+            self._start(wf["id"], None)
 
     # -- nodes -------------------------------------------------------------------------------------
     def _node_fn(self, wid: int, nid: str):
@@ -301,7 +309,17 @@ class WorkflowEngine:
 
     def used_tokens(self, wid: int) -> int:
         wf = self.get(wid) or {}
-        return int(wf.get("tokens_used") or 0) + sum(c.tokens for c in self.live.get(wid, {}).values())
+        return int(wf.get("tokens_used") or 0) + sum(
+            c.tokens - c.workflow_accounted_tokens for c in self.live.get(wid, {}).values())
+
+    def _account(self, wid: int, nid: str, ctx) -> None:
+        if ctx is None:
+            return
+        delta = ctx.tokens - ctx.workflow_accounted_tokens
+        if delta:
+            self.db.execute("UPDATE wf_nodes SET tokens=tokens+? WHERE workflow_id=? AND node_id=?", (delta, wid, nid))
+            self.db.execute("UPDATE workflows SET tokens_used=tokens_used+? WHERE id=?", (delta, wid))
+            ctx.workflow_accounted_tokens = ctx.tokens
 
     def stop_reason(self, wid: int) -> str | None:
         wf = self.get(wid)
@@ -312,12 +330,15 @@ class WorkflowEngine:
         return None
 
     def _heartbeat(self, wid: int, nid: str) -> str | None:
+        self._account(wid, nid, self.live.get(wid, {}).get(nid))
         self.db.execute("UPDATE wf_nodes SET heartbeat=? WHERE workflow_id=? AND node_id=?",
                         (self.db.clock.now(), wid, nid))
         why = self.stop_reason(wid)
-        if why and (self.get(wid) or {}).get("status") not in FINAL:
+        if why and (self.get(wid) or {}).get("status") not in FINAL and wid not in self.aborts:
             # Over budget: stop the whole workflow (other nodes, pending approvals) from outside this node.
-            asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(self._abort(wid, "failed", why)))
+            task = asyncio.create_task(self._abort(wid, "failed", why))
+            self.aborts[wid] = task
+            task.add_done_callback(lambda t: self.aborts.pop(wid, None))
         return why
 
     async def _run_node(self, wid: int, nid: str) -> str:
@@ -340,8 +361,8 @@ class WorkflowEngine:
             self._set_node(wid, nid, status="skipped", finished=self.db.clock.now(), error=why)
             return "skipped"
         # Labels flow along the edges: outside content or private data upstream comes along with its results.
-        untrusted = bool(wf["untrusted"]) or any(d["untrusted"] for d in deps)
-        tainted = bool(wf["tainted"]) or any(d["tainted"] for d in deps)
+        untrusted = bool(row["untrusted"] or wf["untrusted"]) or any(d["untrusted"] for d in deps)
+        tainted = bool(row["tainted"] or wf["tainted"]) or any(d["tainted"] for d in deps)
         parts = [f"You are doing one step of the workflow “{wf['title']}”.", f"Step {nid}: {row['task']}"]
         if deps:
             parts.append("Results of the steps this one builds on:")
@@ -352,7 +373,8 @@ class WorkflowEngine:
         parts.append("Do only this step and give its result as your final answer.")
         run_id = f"wf{wid}-{nid}-{uuid.uuid4().hex[:6]}"
         now = self.db.clock.now()
-        self._set_node(wid, nid, status="running", started=now, heartbeat=now, run_id=run_id, error="")
+        self._set_node(wid, nid, status="running", started=now, heartbeat=now, run_id=run_id, error="",
+                       untrusted=int(untrusted), tainted=int(tainted))
         holder: dict = {}
 
         def on_ctx(ctx) -> None:
@@ -366,18 +388,18 @@ class WorkflowEngine:
         held: list[asyncio.Lock] = []
         desktop = False
         try:
-            for r in row["resources"]:  # sorted at validation: a fixed order, so two nodes can't deadlock
-                lock = self._lock(r)
-                await lock.acquire()
-                held.append(lock)
-            if "desktop" in row["resources"]:
-                if not await computer.acquire_desktop(run_id, f"workflow “{wf['title']}”", wait=DESKTOP_WAIT):
-                    raise RuntimeError(f"the desktop is busy ({computer.desktop_holder() or 'another run'})")
-                desktop = True
-            final, _ctx = await asyncio.wait_for(
-                self.agent.background("\n\n".join(parts), tainted=tainted, untrusted=untrusted, run_id=run_id,
-                                      on_ctx=on_ctx), NODE_TIMEOUT)
-            status, result = "done", (final or "").strip() or "(no result)"
+            async with asyncio.timeout(NODE_TIMEOUT):
+                for r in row["resources"]:  # fixed order, so two nodes can't deadlock
+                    lock = self._lock(r)
+                    await lock.acquire()
+                    held.append(lock)
+                if "desktop" in row["resources"]:
+                    if not await computer.acquire_desktop(run_id, f"workflow “{wf['title']}”", wait=DESKTOP_WAIT):
+                        raise RuntimeError(f"the desktop is busy ({computer.desktop_holder() or 'another run'})")
+                    desktop = True
+                final, _ctx = await self.agent.background(
+                    "\n\n".join(parts), tainted=tainted, untrusted=untrusted, run_id=run_id, on_ctx=on_ctx)
+                status, result = "done", (final or "").strip() or "(no result)"
         except asyncio.TimeoutError:
             error = f"took longer than {int(NODE_TIMEOUT // 60)} minutes"
         except WorkflowStopped as e:
@@ -387,10 +409,12 @@ class WorkflowEngine:
                 self._settle(wid, nid, holder, "cancelled", "", "the workflow stopped")
             else:  # Wisp is closing: the step runs again after the restart (its side effects are deduplicated)
                 ctx = holder.get("ctx")
+                self._account(wid, nid, ctx)
                 self.live.get(wid, {}).pop(nid, None)
-                self.db.execute("UPDATE workflows SET tokens_used=tokens_used+? WHERE id=?",
-                                (ctx.tokens if ctx else 0, wid))
-                self._set_node(wid, nid, status="pending", run_id="")
+                current = self.node(wid, nid)
+                self._set_node(wid, nid, status="pending", run_id="",
+                               untrusted=int(bool(current["untrusted"] or (ctx and ctx.untrusted_seen))),
+                               tainted=int(bool(current["tainted"] or (ctx and ctx.tainted))))
             raise
         except Exception as e:  # noqa: BLE001 - a failing step fails that node, not the engine
             error = str(e)[:500] or type(e).__name__
@@ -404,15 +428,15 @@ class WorkflowEngine:
 
     def _settle(self, wid: int, nid: str, holder: dict, status: str, result: str, error: str) -> None:
         ctx = holder.get("ctx")
+        self._account(wid, nid, ctx)
         self.live.get(wid, {}).pop(nid, None)
         row = self.node(wid, nid)
         if row and row["status"] in NODE_FINAL:
             return  # already closed by cancel()
-        tokens = ctx.tokens if ctx else 0
-        self.db.execute("UPDATE workflows SET tokens_used=tokens_used+? WHERE id=?", (tokens, wid))
-        self._set_node(wid, nid, status=status, result=result[:20000], error=error[:500], tokens=tokens,
+        self._set_node(wid, nid, status=status, result=result[:20000], error=error[:500],
                        finished=self.db.clock.now(),
-                       untrusted=int(bool(ctx and ctx.untrusted_seen)), tainted=int(bool(ctx and ctx.tainted)))
+                       untrusted=int(bool(row["untrusted"] or (ctx and ctx.untrusted_seen))),
+                       tainted=int(bool(row["tainted"] or (ctx and ctx.tainted))))
 
     # -- ending ------------------------------------------------------------------------------------
     def _close_nodes(self, wid: int, status: str, error: str) -> None:
@@ -427,6 +451,9 @@ class WorkflowEngine:
         if not wf or wf["status"] in FINAL:
             return
         self._set(wid, status=status, error=reason[:500], finished=self.db.clock.now())
+        # Do this before yielding to graph cancellation: readers of a final workflow must never see pending
+        # nodes or live approval cards. _settle still accounts any last usage while the tasks unwind.
+        self._close_nodes(wid, "cancelled", reason)
         task = self.tasks.get(wid)
         if task and not task.done() and task is not asyncio.current_task():
             task.cancel()
@@ -435,23 +462,27 @@ class WorkflowEngine:
             except BaseException:
                 pass
         # Tokens spent by nodes cut off mid-run still count.
-        spent = sum(c.tokens for c in self.live.pop(wid, {}).values())
-        if spent:
-            self.db.execute("UPDATE workflows SET tokens_used=tokens_used+? WHERE id=?", (spent, wid))
+        for nid, ctx in self.live.pop(wid, {}).items():
+            self._account(wid, nid, ctx)
         self._close_nodes(wid, "cancelled", reason)
         self.db.log("workflow", f"Workflow #{wid} {status}: {reason}", None, workflow_id=wid)
         await self._deliver(wid)
 
-    async def cancel(self, wid: int, reason: str = "you cancelled it") -> dict | None:
-        await self._abort(wid, "cancelled", reason)
+    async def cancel(self, wid: int, reason: str | None = None) -> dict | None:
+        await self._abort(wid, "cancelled", reason or say(self.db, "you cancelled it", "你取消了这个工作流"))
         return self.get(wid)
 
     async def _finished(self, wid: int) -> None:
         nodes = self.nodes(wid)
         if (self.get(wid) or {}).get("status") in FINAL:
             return
+        if why := self.stop_reason(wid):
+            await self._abort(wid, "failed", why)
+            return
         bad = [n for n in nodes if n["status"] != "done"]
-        labels = {"untrusted": int(any(n["untrusted"] for n in nodes)), "tainted": int(any(n["tainted"] for n in nodes))}
+        wf = self.get(wid)
+        labels = {"untrusted": int(bool(wf["untrusted"]) or any(n["untrusted"] for n in nodes)),
+                  "tainted": int(bool(wf["tainted"]) or any(n["tainted"] for n in nodes))}
         if bad:
             err = "; ".join(f"{n['node_id']}: {n['error'] or n['status']}" for n in bad)[:500]
             self._set(wid, status="failed", error=err, finished=self.db.clock.now(), **labels)
@@ -492,7 +523,10 @@ class WorkflowEngine:
 
     def report(self, wid: int, wrap: bool = True) -> str:
         """Status plus the results of the final steps (leaves)."""
-        parts = [self.status_text(wid)]
+        status = self.status_text(wid)
+        if wrap and (self.get(wid)["untrusted"] or any(n["untrusted"] for n in self.nodes(wid))):
+            status = wrap_untrusted(f"workflow:{wid}:status", status)
+        parts = [status]
         for n in self.leaves(wid):
             if n["status"] == "done":
                 body = n["result"]

@@ -173,7 +173,7 @@ CREATE TABLE IF NOT EXISTS wf_nodes (
 );
 CREATE TABLE IF NOT EXISTS side_effects (
     id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, workflow_id INTEGER NOT NULL, node_id TEXT NOT NULL,
-    tool TEXT NOT NULL, result TEXT NOT NULL, ts REAL NOT NULL
+    tool TEXT NOT NULL, result TEXT NOT NULL, ts REAL NOT NULL, status TEXT NOT NULL DEFAULT 'done'
 );
 """
 
@@ -207,6 +207,7 @@ class DB:
         with self._lock:
             self._conn.executescript(SCHEMA)
             for ddl in ("ALTER TABLE threads ADD COLUMN tainted INTEGER NOT NULL DEFAULT 0",
+                        "ALTER TABLE side_effects ADD COLUMN status TEXT NOT NULL DEFAULT 'done'",
                         "ALTER TABLE threads ADD COLUMN untrusted INTEGER NOT NULL DEFAULT 0",
                         "ALTER TABLE approvals ADD COLUMN reason TEXT NOT NULL DEFAULT ''",
                         "ALTER TABLE threads ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",

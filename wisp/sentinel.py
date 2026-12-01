@@ -227,6 +227,9 @@ class Sentinel:
                 # What the model proposes may come from text it read on screen or in mail/web pages.
                 return Decision("ask", "this conversation has read outside content (screen, email or web), so "
                                        "every computer action needs your OK, one at a time", ["once"])
+            if action.source:
+                # Workflow nodes cannot inherit a broad desktop grant given to an interactive chat.
+                return Decision("ask", "this uses your mouse and keyboard", ["once"])
         if self._matching_grant(action):
             return Decision("allow", "matches an existing grant")
         if action.connector == "screen":
@@ -432,6 +435,8 @@ class Sentinel:
         for row in self.db.all("SELECT * FROM approvals WHERE status='pending' AND connector=? AND method=? "
                                "AND target=? AND thread_id IS ?",
                                (action.connector, action.method, action.target, thread_id)):
+            if action.source and row["run_id"] != action.run_id:
+                continue  # parallel workflow nodes each need their own decision and waiter
             if row["params"] == action.params:
                 return row
         return None

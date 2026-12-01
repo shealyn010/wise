@@ -18,7 +18,7 @@ test('idle, thinking, background run, approval and recovery', () => {
 test('only agent messages create a speech bubble', () => {
   let s = reduce(initial(), { type: 'message', message: { role: 'user', kind: 'text', content: 'hello' } });
   assert.equal(s.bubble, '');
-  for (const kind of ['text', 'notice', 'proactive', 'options']) {
+  for (const kind of ['text', 'notice', 'proactive', 'options', 'workflow_plan']) {
     s = reduce(s, { type: 'message', message: { role: 'agent', kind, content: kind } }); assert.equal(s.bubble, kind);
   }
 });

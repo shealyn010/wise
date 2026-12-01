@@ -267,6 +267,35 @@ async def test_token_budget_stops_the_workflow(make):
     assert "b" not in brain.spans
 
 
+async def test_abort_closes_nodes_and_approvals_before_waiting_for_cleanup(make):
+    from wisp.sentinel import Action
+    s = make(StepBrain())
+    eng = s.agent.workflows
+    wid = eng.create("slow cancellation", nodes("a", "b<a"))
+    # Replace the driver with one whose cancellation cleanup waits for an explicit signal.
+    original_task = eng.tasks[wid]
+    original_task.cancel()
+    await asyncio.gather(original_task, return_exceptions=True)
+    action = Action("shop", "buy", "purchase", target="sku-201", run_id="blocked-run", source="flow · a")
+    approval = s.sentinel.create_approval(action, s.sentinel.evaluate(action), s.main)
+    eng._set_node(wid, "a", status="running", run_id=action.run_id)
+    cleanup = asyncio.Event()
+    async def blocked_driver():
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await cleanup.wait()
+    driver = asyncio.create_task(blocked_driver())
+    eng.tasks[wid] = driver
+    await asyncio.sleep(0)
+    abort = asyncio.create_task(eng._abort(wid, "failed", "test budget"))
+    await s.wait_for(lambda: eng.get(wid)["status"] == "failed")
+    assert all(n["status"] in W.NODE_FINAL for n in eng.nodes(wid))
+    assert s.db.get("approvals", approval["id"])["status"] == "expired"
+    cleanup.set()
+    await abort
+
+
 async def test_two_desktop_steps_never_overlap(make):
     brain = StepBrain(delay=0.2)
     s = make(brain)
@@ -407,3 +436,291 @@ def test_computer_actions_in_workflow_steps_are_once_only(stack):
     d = stack.sentinel.evaluate(a)
     assert d.verdict == "ask" and d.options == ["once"]
     assert stack.sentinel.evaluate(Action("computer", "click", "write", target="OK button")).options != ["once"]
+
+
+async def test_final_answers_enforce_budget_and_count_tokens_once(make):
+    s = make(StepBrain(usage=1500))
+    eng = s.agent.workflows
+    wid = eng.create("final answer", nodes("a", "b<a"), budget_tokens=1000)
+    wf = await done(eng, wid)
+    await eng.close()  # also drains any scheduled abort
+    assert wf["status"] == "failed" and "budget" in wf["error"]
+    assert eng.get(wid)["tokens_used"] == 1500
+    assert sum(n["tokens"] for n in eng.nodes(wid)) == 1500
+    assert "b" not in s.agent.brain.spans
+
+
+async def test_parallel_budget_cancels_approval_and_counts_each_node_once(make):
+    brain = StepBrain(usage=600, scripts={"a": [calls(("shop_buy", {"item_id": "sku-201"}))]})
+    s = make(brain)
+    eng = s.agent.workflows
+    wid = eng.create("budget with approval", nodes("a", "b", "c<b"), budget_tokens=1000)
+    wf = await done(eng, wid)
+    await eng.close()
+    assert wf["status"] == "failed"
+    assert eng.get(wid)["tokens_used"] == 1200
+    assert sum(n["tokens"] for n in eng.nodes(wid)) == 1200
+    assert not s.db.all("SELECT * FROM approvals WHERE status='pending'")
+    assert "c" not in brain.spans
+
+
+async def test_restart_keeps_labels_learned_by_interrupted_step(make, local_site):
+    base, _ = local_site
+    brain = StepBrain(scripts={"a": [calls(("web_fetch", {"url": base + "/"})), BrainReply("ok")]})
+    s = make(brain)
+    s.sentinel.set_browse_freely(True)
+    eng = s.agent.workflows
+    wid = eng.create("sticky labels", nodes("a", "b<a"))
+    await s.wait_for(lambda: eng.node(wid, "a")["untrusted"] == 1)
+    await eng.close()
+    assert eng.node(wid, "a")["status"] == "pending"
+    # A clean rerun must inherit the interrupted attempt's labels, even without fetching again.
+    second_brain = StepBrain()
+    second = make(second_brain)
+    await second.agent.workflows.resume_all()
+    await done(second.agent.workflows, wid)
+    assert all(n["untrusted"] for n in second.agent.workflows.nodes(wid))
+    assert second.agent.workflows.get(wid)["tokens_used"] == sum(
+        n["tokens"] for n in second.agent.workflows.nodes(wid))
+
+
+@pytest.mark.parametrize("tool", ["workflow_status", "workflow_wait", "workflow_result", "workflow_cancel"])
+async def test_status_and_errors_preserve_labels(make, tool):
+    from wisp.tools import RunContext
+    s = make(StepBrain(delay=10))
+    eng = s.agent.workflows
+    wid = eng.create("untrusted task", nodes("a"), untrusted=True, tainted=True)
+    ctx = RunContext(s.db, s.bus, s.sentinel, s.cfg.workspace, "reader", s.main)
+    # Simulate outside text in a failure while the overall workflow is still running.
+    eng._set_node(wid, "a", status="failed", error="outside text", untrusted=1, tainted=1)
+    result = await s.agent.execute_tool(ctx, tool, {"id": wid, "node": "a", "timeout": 0}, None)
+    assert ctx.untrusted_seen and ctx.tainted
+    assert '<untrusted source="workflow:' in result and "outside text" in result
+    thread = s.db.get("threads", s.main)
+    assert thread["untrusted"] and thread["tainted"]
+
+
+async def test_resource_lock_wait_has_node_timeout(make, monkeypatch):
+    s = make(StepBrain())
+    eng = s.agent.workflows
+    lock = eng._lock("file:busy")
+    await lock.acquire()
+    monkeypatch.setattr(W, "NODE_TIMEOUT", 0.05)
+    wid = eng.create("locked", [{"id": "a", "task": "write", "resources": ["file:busy"]}])
+    wf = await done(eng, wid)
+    assert wf["status"] == "failed" and "longer than" in eng.node(wid, "a")["error"]
+    assert lock.locked()  # timed out waiter must not release somebody else's lock
+    lock.release()
+
+
+async def test_step_limit_is_failure_and_skips_summary(make):
+    s = make(StepBrain(scripts={"a": [calls(("todo_list", {})) for _ in range(3)]}))
+    s.cfg.max_steps = 2
+    eng = s.agent.workflows
+    wid = eng.create("cap", nodes("a", "summary<a"))
+    wf = await done(eng, wid)
+    assert wf["status"] == "failed" and "step limit" in wf["error"]
+    assert eng.node(wid, "summary")["status"] == "skipped"
+
+
+async def test_repeated_effects_in_one_attempt_execute_but_replay_does_not(make):
+    def script():
+        return [calls(("todo_add", {"text": "same"}), ("todo_add", {"text": "same"})), BrainReply("two added")]
+    brain = StepBrain(scripts={"a": script()})
+    s = make(brain)
+    eng = s.agent.workflows
+    wid = eng.create("repeat", nodes("a"))
+    await done(eng, wid)
+    assert len(s.db.all("SELECT * FROM todos WHERE text='same'")) == 2
+    eng._set(wid, status="running")
+    eng._set_node(wid, "a", status="pending")
+    brain.scripts["a"] = script()
+    await eng._run_node(wid, "a")
+    assert len(s.db.all("SELECT * FROM todos WHERE text='same'")) == 2
+    eng._set_node(wid, "a", status="pending")
+    brain.scripts["a"] = [calls(("todo_add", {"text": "different"})), BrainReply("added")]
+    await eng._run_node(wid, "a")
+    assert len(s.db.all("SELECT * FROM todos")) == 3
+    # A persisted receipt never overrides a new deny policy.
+    s.sentinel.set_mode("self", "write", "deny")
+    eng._set_node(wid, "a", status="pending")
+    brain.scripts["a"] = script()
+    await eng._run_node(wid, "a")
+    replies = [m["content"] for m in brain.seen["a"][-1] if m["role"] == "tool"]
+    assert replies and all(r.startswith("DENIED:") for r in replies)
+    assert len(s.db.all("SELECT * FROM todos")) == 3
+
+
+async def test_undeclared_desktop_tools_are_denied(make):
+    brain = StepBrain(scripts={"a": [calls(("computer_look", {}), ("computer_act", {"action": "key", "key": "enter"})),
+                                     BrainReply("blocked")]})
+    s = make(brain)
+    eng = s.agent.workflows
+    wid = eng.create("missing resource", nodes("a"))
+    await done(eng, wid)
+    results = [m["content"] for m in brain.seen["a"][-1] if m["role"] == "tool"]
+    assert len(results) == 2 and all(r.startswith("DENIED:") and "resources" in r for r in results)
+    assert not s.db.all("SELECT * FROM approvals")
+
+
+def test_workflow_computer_action_cannot_reuse_chat_hour_grant(stack):
+    from wisp.sentinel import Action
+    chat = Action("computer", "click", "write", target="button", run_id="chat")
+    stack.sentinel.grant(chat, "hour")
+    assert stack.sentinel.evaluate(chat).verdict == "allow"
+    step = Action("computer", "click", "write", target="button", run_id="wf", source="flow · a")
+    decision = stack.sentinel.evaluate(step)
+    assert decision.verdict == "ask" and decision.options == ["once"]
+
+
+async def test_parallel_nodes_do_not_share_one_approval(make):
+    buy = calls(("shop_buy", {"item_id": "sku-201"}))
+    s = make(StepBrain(scripts={"a": [buy], "b": [buy]}))
+    eng = s.agent.workflows
+    wid = eng.create("separate approvals", nodes("a", "b"))
+    await s.wait_for(lambda: len(s.db.all("SELECT * FROM approvals WHERE status='pending'")) == 2)
+    aps = s.db.all("SELECT * FROM approvals WHERE status='pending'")
+    assert len({a["run_id"] for a in aps}) == 2
+    await eng.cancel(wid)
+    assert all(s.db.get("approvals", a["id"])["status"] == "expired" for a in aps)
+    # A card click cannot override a policy changed while this node was waiting.
+    s.agent.brain.scripts["a"] = [buy]
+    wid2 = eng.create("policy changed", nodes("a"))
+    ap = await s.pending_approval()
+    s.sentinel.set_mode("shop", "purchase", "deny")
+    s.sentinel.decide(ap["id"], True, "once")
+    await done(eng, wid2)
+    assert not s.db.all("SELECT * FROM orders")
+    replies = [m["content"] for m in s.agent.brain.seen["a"][-1] if m["role"] == "tool"]
+    assert replies and replies[-1].startswith("DENIED:")
+
+
+async def test_waiting_review_recovers_without_duplicate_card(make):
+    first = make(StepBrain())
+    eng = first.agent.workflows
+    wid = eng.create("review restart", nodes(*[f"n{i}" for i in range(7)]))
+    await first.wait_for(lambda: eng.get(wid)["status"] == "waiting")
+    await eng.close()
+    second = make(StepBrain())
+    eng2 = second.agent.workflows
+    await eng2.resume_all()
+    await second.wait_for(lambda: eng2.get(wid)["status"] == "waiting" and eng2.tasks.get(wid) is None)
+    assert len(second.db.all("SELECT * FROM messages WHERE kind='workflow_plan'")) == 1
+    assert not second.agent.brain.spans
+    # A removed/missing card must be restored rather than leaving the workflow permanently stuck.
+    second.db.execute("DELETE FROM messages WHERE kind='workflow_plan'")
+    await eng2.resume_all()
+    await second.wait_for(lambda: second.db.one("SELECT id FROM messages WHERE kind='workflow_plan'"))
+    await eng2.resume(wid, True)
+    assert (await done(eng2, wid))["status"] == "done"
+
+
+@pytest.mark.parametrize("nid", ["results", "a\n"])
+def test_graph_reserved_or_trailing_newline_ids_rejected(nid):
+    assert validate([{"id": nid, "task": "t"}])[1]
+
+
+async def test_usage_is_durable_before_step_finishes(make):
+    s = make(StepBrain(usage=250, scripts={"a": [calls(("shop_buy", {"item_id": "sku-201"}))]}))
+    eng = s.agent.workflows
+    wid = eng.create("durable usage", nodes("a"))
+    await s.pending_approval()
+    assert eng.node(wid, "a")["status"] == "running"
+    assert eng.node(wid, "a")["tokens"] == eng.get(wid)["tokens_used"] == 250
+    await eng.cancel(wid)
+    assert eng.get(wid)["tokens_used"] == 250
+
+
+async def test_vision_usage_counts_toward_workflow_budget(make, monkeypatch):
+    from wisp import computer, vision
+    async def describe(*_args):
+        return "test screen", {"prompt_tokens": 1500, "completion_tokens": 10}
+    monkeypatch.setattr(vision, "capture_screen", lambda: b"test image")
+    monkeypatch.setattr(vision, "describe", describe)
+    monkeypatch.setattr(computer, "elements", lambda: {"hwnd": 0, "pid": 0})
+    s = make(StepBrain(usage=10, scripts={"a": [calls(("computer_look", {}))]}))
+    s.db.brain = s.agent.brain
+    eng = s.agent.workflows
+    wid = eng.create("vision budget", [{"id": "a", "task": "look", "resources": ["desktop"]}], budget_tokens=1000)
+    await s.wait_for(lambda: eng.get(wid)["status"] == "waiting")
+    await eng.resume(wid, True)
+    ap = await s.pending_approval()
+    s.sentinel.decide(ap["id"], True, "once")
+    wf = await done(eng, wid)
+    await eng.close()
+    assert wf["status"] == "failed" and "budget" in wf["error"]
+    assert eng.get(wid)["tokens_used"] == 1520
+
+
+async def test_plan_annotations_follow_chinese_profile(make):
+    s = make(StepBrain())
+    s.db.update("profile", 1, language="zh")
+    eng = s.agent.workflows
+    wid = eng.create("中文计划", [{"id": "a", "task": "检查", "resources": ["desktop"]},
+                                  {"id": "b", "task": "汇总", "depends_on": ["a"]}])
+    await s.wait_for(lambda: eng.get(wid)["status"] == "waiting")
+    card = s.db.one("SELECT * FROM messages WHERE kind='workflow_plan'")
+    assert "使用鼠标键盘" in card["content"] and "依赖: a" in card["content"]
+    assert "mouse" not in card["content"] and "After" not in card["content"]
+    wf = await eng.cancel(wid)
+    assert wf["error"] == "你取消了这个工作流"
+
+
+async def test_crash_after_effect_before_receipt_does_not_repeat_it(make, monkeypatch):
+    def script():
+        return [calls(("todo_add", {"text": "committed before crash"})), BrainReply("added")]
+    brain = StepBrain(scripts={"a": script()})
+    s = make(brain)
+    eng = s.agent.workflows
+    original = s.agent._run_handler
+    committed = asyncio.Event()
+    async def crash_after_commit(*args, **kwargs):
+        await original(*args, **kwargs)
+        committed.set()
+        await asyncio.Event().wait()  # action committed, but execute_tool hasn't stored its result yet
+    monkeypatch.setattr(s.agent, "_run_handler", crash_after_commit)
+    wid = eng.create("receipt crash", nodes("a"))
+    await committed.wait()
+    await eng.close()
+    assert eng.node(wid, "a")["status"] == "pending"
+    assert len(s.db.all("SELECT * FROM todos")) == 1
+    monkeypatch.setattr(s.agent, "_run_handler", original)
+    brain.scripts["a"] = script()
+    assert await eng._run_node(wid, "a") == "failed"
+    assert "uncertain" in eng.node(wid, "a")["error"]
+    assert len(s.db.all("SELECT * FROM todos")) == 1
+
+
+def test_old_success_receipts_migrate_as_done(make, cfg):
+    import sqlite3
+    with sqlite3.connect(cfg.db_path) as conn:
+        conn.executescript("CREATE TABLE side_effects (id INTEGER PRIMARY KEY, key TEXT UNIQUE, workflow_id INTEGER, "
+                           "node_id TEXT, tool TEXT, result TEXT, ts REAL); "
+                           "INSERT INTO side_effects VALUES (1, 'old', 1, 'a', 'todo_add', 'added', 0);")
+    s = make(StepBrain())
+    row = s.db.one("SELECT * FROM side_effects WHERE key='old'")
+    assert row["status"] == "done" and row["result"] == "added"
+
+
+@pytest.mark.parametrize("language", ["en", "zh"])
+async def test_effect_error_stops_node_and_is_not_retried(make, monkeypatch, language):
+    brain = StepBrain(scripts={"a": [calls(("todo_add", {"text": "uncertain write"}))]})
+    s = make(brain)
+    s.db.update("profile", 1, language=language)
+    count = 0
+    async def uncertain(*_args):
+        nonlocal count
+        count += 1
+        return "ERROR: remote operation timed out"
+    monkeypatch.setattr(s.agent, "_run_handler", uncertain)
+    eng = s.agent.workflows
+    wid = eng.create("uncertain effect", nodes("a", "b<a"))
+    wf = await done(eng, wid)
+    assert wf["status"] == "failed"
+    assert ("无法确认" if language == "zh" else "uncertain") in wf["error"]
+    assert eng.node(wid, "b")["status"] == "skipped"
+    eng._set(wid, status="running")
+    eng._set_node(wid, "a", status="pending")
+    brain.scripts["a"] = [calls(("todo_add", {"text": "uncertain write"}))]
+    assert await eng._run_node(wid, "a") == "failed"
+    assert count == 1

@@ -2,6 +2,7 @@ import { initial, reduce, animation } from './pet-state.mjs';
 import { setLang, t } from './i18n.js';
 import { md } from './markdown.js';
 import { defaultScope, describe, headline, scopeLabel } from './approval-text.js';
+import { hydrateWorkflowCard } from './workflow-card.js';
 let state = initial();
 const $ = s => document.querySelector(s);
 async function api(path, method = 'GET', body) {
@@ -68,7 +69,15 @@ function message(m) {
   const el = document.createElement('div'); el.className = `message ${m.role === 'user' ? 'user' : 'agent'}`;
   // Agent text uses the app's safe Markdown (everything escaped first, small tag whitelist); user text stays plain.
   // Notices are fixed text written by Wisp itself, so they're translated (plain text).
-  if (m.kind === 'notice') { el.classList.add('notice'); el.textContent = t(m.content); }
+  if (m.kind === 'workflow_plan') {
+    el.classList.add('approval'); el.dataset.wfCard = Number(m.meta.workflow_id);
+    const title = document.createElement('strong'); title.textContent = t('Run this workflow?');
+    const plan = document.createElement('pre'); plan.textContent = m.content;
+    const row = document.createElement('div'); row.className = 'row'; row.dataset.wfActions = '';
+    el.append(title, plan, row);
+    hydrateWorkflowCard(el, api, t, error);
+  }
+  else if (m.kind === 'notice') { el.classList.add('notice'); el.textContent = t(m.content); }
   else if (m.role === 'user') el.textContent = m.content; else el.innerHTML = md(m.content);
   $('#messages').append(el); $('#messages').scrollTop = $('#messages').scrollHeight;
 }
@@ -116,7 +125,10 @@ async function boot() {
   await snapshot();
   for (const m of await api(`/api/threads/${state.main}/messages?limit=30`)) message(m);
   const events = new EventSource('/api/events');
-  events.onopen = () => snapshot().catch(error);
+  events.onopen = () => {
+    snapshot().catch(error);
+    document.querySelectorAll('[data-wf-card]').forEach(box => hydrateWorkflowCard(box, api, t, error));
+  };
   events.onmessage = async e => {
     const event = JSON.parse(e.data); state = reduce(state, event);
     if (event.type === 'mail_notify') {
@@ -128,6 +140,8 @@ async function boot() {
       if (document.hidden) window.wispWindow?.notify(notice);
     }
     if (event.type === 'message') { message(event.message); if (event.message.role === 'agent' && state.bubble) showBubble(state.bubble); }
+    if (event.type === 'workflows') document.querySelectorAll(`[data-wf-card="${Number(event.id)}"]`)
+      .forEach(box => hydrateWorkflowCard(box, api, t, error));
     if (event.type === 'profile') await snapshot(); render();
   };
   events.onerror = () => error(new Error(t('Reconnecting…')));

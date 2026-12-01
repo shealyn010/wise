@@ -12,7 +12,7 @@ export function reduce(state, event) {
     s.approvals = s.approvals.filter(a => a.id !== event.approval.id);
     if (event.approval.status === 'pending') s.approvals.push(event.approval);
   }
-  if (event.type === 'message' && event.message.role === 'agent' && ['text', 'notice', 'proactive', 'options'].includes(event.message.kind)) s.bubble = event.message.content;
+  if (event.type === 'message' && event.message.role === 'agent' && ['text', 'notice', 'proactive', 'options', 'workflow_plan'].includes(event.message.kind)) s.bubble = event.message.content;
   return s;
 }
 export function animation(s) {

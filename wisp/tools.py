@@ -64,6 +64,8 @@ class RunContext:
     workflow: tuple | None = None
     source: str = ""
     stop_check: Callable[[], str | None] | None = None
+    effect_counts: dict[str, int] = field(default_factory=dict)
+    workflow_accounted_tokens: int = 0
 
     @property
     def files_dir(self) -> Path:
@@ -310,6 +312,16 @@ def _wf_label(ctx, untrusted: bool, tainted: bool) -> None:
                       **({"tainted": 1} if tainted else {}))
 
 
+def _wf_status(ctx, eng, wf) -> str:
+    # Status includes model-written tasks and error messages, including unfinished/failed nodes.
+    ns = eng.nodes(wf["id"])
+    untrusted = bool(wf["untrusted"] or any(n["untrusted"] for n in ns))
+    tainted = bool(wf["tainted"] or any(n["tainted"] for n in ns))
+    _wf_label(ctx, untrusted, tainted)
+    text = eng.status_text(wf["id"])
+    return wrap_untrusted(f"workflow:{wf['id']}:status", text) if untrusted else text
+
+
 def _wf_nodes_problem(a: dict) -> str | None:
     from .workflows import validate
     if not str(a.get("title") or "").strip():
@@ -335,7 +347,7 @@ async def h_workflow_status(ctx, a):
     eng, wf = _wf(ctx, a)
     if not wf:
         return "ERROR: no such workflow"
-    return eng.status_text(wf["id"])
+    return _wf_status(ctx, eng, wf)
 
 
 async def h_workflow_wait(ctx, a):
@@ -347,11 +359,12 @@ async def h_workflow_wait(ctx, a):
     except (TypeError, ValueError):
         t = 60.0
     wf = await eng.wait(wf["id"], t)
+    status = _wf_status(ctx, eng, wf)
     if wf["status"] == "waiting":
-        return eng.status_text(wf["id"]) + "\nTell the user to approve or cancel the plan card in the chat."
+        return status + "\nTell the user to approve or cancel the plan card in the chat."
     if wf["status"] not in ("done", "failed", "cancelled"):
         return (f"Still running after {int(t)}s; it keeps going in the background and the user gets the result "
-                f"when it finishes.\n" + eng.status_text(wf["id"]))
+                f"when it finishes.\n" + status)
     leaves = eng.leaves(wf["id"])
     _wf_label(ctx, any(n["untrusted"] for n in leaves if n["status"] == "done"),
               any(n["tainted"] for n in leaves if n["status"] == "done"))
@@ -365,8 +378,10 @@ async def h_workflow_result(ctx, a):
     n = eng.node(wf["id"], str(a.get("node", "")))
     if not n:
         return "ERROR: no such step in this workflow"
+    _wf_label(ctx, bool(wf["untrusted"] or n["untrusted"]), bool(wf["tainted"] or n["tainted"]))
     if n["status"] != "done":
-        return f"Step {n['node_id']} is {n['status']}" + (f": {n['error']}" if n["error"] else "")
+        text = f"Step {n['node_id']} is {n['status']}" + (f": {n['error']}" if n["error"] else "")
+        return wrap_untrusted(f"workflow:{wf['id']}:{n['node_id']}", text) if ctx.untrusted_seen else text
     _wf_label(ctx, bool(n["untrusted"]), bool(n["tainted"]))
     return wrap_untrusted(f"workflow:{wf['id']}:{n['node_id']}", n["result"]) if n["untrusted"] else n["result"]
 
@@ -376,7 +391,7 @@ async def h_workflow_cancel(ctx, a):
     if not wf:
         return "ERROR: no such workflow"
     await eng.cancel(wf["id"])
-    return eng.status_text(wf["id"])
+    return _wf_status(ctx, eng, eng.get(wf["id"]))
 
 
 async def h_todo_list(ctx, a):
@@ -596,6 +611,7 @@ async def h_computer_look(ctx, a):
     if brain is not None:
         try:
             answer, usage = await vision.describe(brain, png, str(a.get("question") or ""))
+            ctx.tokens += int(usage.get("prompt_tokens", 0)) + int(usage.get("completion_tokens", 0))
             ctx.db.insert("brain_usage", ts=ctx.db.clock.now(), run_id=ctx.run_id, thread_id=ctx.thread_id,
                           role="vision", brain=getattr(brain, "label", getattr(brain, "name", "brain")),
                           prompt_tokens=int(usage.get("prompt_tokens", 0)),

@@ -3,6 +3,7 @@ import { setLang } from "./i18n.js";
 import { t as tr } from "./i18n.js";  // for text that isn't in the page (confirm dialogs)
 import { defaultScope, describe, headline, scopeLabel } from "./approval-text.js";
 import { md } from "./markdown.js";
+import { hydrateWorkflowCard as refreshWorkflowCard } from "./workflow-card.js";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -289,18 +290,8 @@ function elapsed(a, b) {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
 }
 async function hydrateWorkflowCard(box) {
-  if (!box) return;
-  const wf = await GET(`/api/workflows/${Number(box.dataset.wfCard)}`).catch(() => null);
-  const row = box.querySelector("[data-wf-actions]");
-  row.textContent = "";
-  if (wf && wf.status === "waiting") {
-    const ok = document.createElement("button"); ok.className = "primary"; ok.textContent = "Run"; ok.dataset.wfResume = wf.id; ok.dataset.ok = "1";
-    const no = document.createElement("button"); no.className = "link"; no.textContent = "Cancel"; no.dataset.wfResume = wf.id; no.dataset.ok = "0";
-    row.append(ok, " ", no);
-  } else {
-    const s = document.createElement("span"); s.className = "faint"; s.textContent = wf ? WF_STATUS[wf.status] || wf.status : "Not found";
-    row.append(s);
-  }
+  return refreshWorkflowCard(box, (path, method = "GET", body) => api(method, path, body), tr,
+                             err => toast(err.message));
 }
 async function renderWorkflows() {
   const box = $("#wf-list");
@@ -340,11 +331,6 @@ async function renderWorkflows() {
   }
 }
 async function onWorkflowClick(t) {
-  if (t.dataset.wfResume) {
-    try { await POST(`/api/workflows/${Number(t.dataset.wfResume)}/resume`, { approve: t.dataset.ok === "1" }); }
-    catch (err) { toast(err.message); }
-    return hydrateWorkflowCard(t.closest("[data-wf-card]"));
-  }
   if (t.dataset.wfCancel) {
     try { await POST(`/api/workflows/${Number(t.dataset.wfCancel)}/cancel`, {}); }
     catch (err) { toast(err.message); }
@@ -409,7 +395,6 @@ async function onStreamClick(e) {
     } catch (err) { toast(err.message); }
     return;
   }
-  if (t.dataset.wfResume) return onWorkflowClick(t);
   if (t.dataset.habit) {
     try { await POST(`/api/habits/${Number(t.dataset.habit)}`, { confirm: t.dataset.ok === "1" }); }
     catch (err) { toast(err.message); }

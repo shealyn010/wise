@@ -16,15 +16,23 @@ LangGraph 已装在 `.venv`：langgraph 1.2.24、langgraph-checkpoint-sqlite 3.1
 - [x] 8. `wisp/brain.py` DemoBrain 离线路由（`_workflow`）
 - [x] 9. `tests/test_workflows.py`（30 个，全过；全量 Python 测试 585+ 全过，JS 6 个文件全过）
 - [x] 10. README 一节 + `docs/engineering-notes.md` 第 18 节 + 更新记录；已提交并推送（08ab162）
-- [ ] 11. 安全/正确性审查并修复（见文末清单）—— 还没做。建议重点看：`_heartbeat` 里 call_soon 中止工作流的时序；`_abort` 和节点 CancelledError 分支之间 token 是否重复计数；幂等检查放在 Sentinel deny 之后、ask 之前是否合适；恢复时 review=2 的工作流卡片不重复发
-- [ ] 12. 在真实 Wise 里实测（"对比一下 A、B、C"），需要重启桌面端加载新代码；看计划卡片（6 个以上步骤或用到桌面时出现）、"目标"页工作流列表是否实时刷新、中文是否完整
+- [x] 11. Codex 已按文末清单审查并修复；详见 engineering-notes.md 第 18 节“审查修复”。修复预算漏检／持久记账、取消时序、副作用成功回执前的崩溃窗口、标签丢失、资源等待超时、桌面与并行审批、计划卡恢复、气泡聊天缺按钮及刷新竞态。新增 24 项 Python 回归（工作流共 55 项）和 3 项 JS 回归（JS 共 32 项），全量 Python 612 项通过。
+- [x] 12. 已在独立数据的真实后端、完整浏览器界面、气泡聊天页面及独立 Electron 窗口完成水果对比、计划确认、取消、SSE 状态和中文实测。未重启用户现用 Wise，也未让演示节点操作真实桌面；现用实例加载新代码仍需重启。实测范围和结果见 engineering-notes.md 第 18 节。
 
 已知未做 / 可改进：工作流视图是放在"目标"页底部的一个区块，没有单独导航项；文件写锁只是资源名互斥（`file:<path>`），没有接到 file_write 工具上自动推断。
+
+## Codex 完成后的交接点（2026-12-01）
+
+- 第 11、12 项已完成，审查修复、回归和实测记录都在第 18 节；无需重新从头审查。
+- side_effects 新增 status，旧成功记录自动迁移为 done。pending / uncertain 的动作不会自动重放，会使该节点失败并提示核对；核对实际结果后再决定是否创建新工作流。
+- 对工作流节点收紧了旧聊天电脑授权的复用；每次电脑动作仍只允许“仅此一次”。
+- 未重启、未更新打包中的现用 Wise.exe；用户下次重启或重新打包时再验证安装版加载。隔离实测脚本和数据保存在被 Git 忽略的 data/workflow-review/，不随提交上传。
+- 本机沙箱阻止 Python asyncio 初始化所需的 socketpair；回归通过自动审查允许的沙箱外命令运行，未安装任何包。
 
 ## 我（Claude）已做的自查
 - 修了：工作流节点里的鼠标键盘操作原来能选"整个回复/1 小时"，现在和后台任务一样只给"仅此一次"（`sentinel.py` 的 computer 规则看 `action.source`），有测试。
 - 看过没问题：取消时 token 不会重复计数（节点 CancelledError 分支先结算并移出 live，`_abort` 只补剩下的）；计划确认只能通过 API（需要 X-Wisp 头）resume，没有工具能做。
-- 留给审查：`_matching_grant` 在 computer 规则之前，聊天里给过的"1 小时"电脑授权会放行工作流节点的电脑操作——这和现有后台任务一样（不是新回归），要不要收紧由你判断。
+- Codex 已收紧：工作流的电脑规则提前到 `_matching_grant` 之前，旧聊天的“1 小时”授权不能放行工作流节点；现有普通聊天授权保留。
 
 ## 给 Codex 的一句话
 读 `docs/handoff-workflows.md`，从第 11 项开始：按文末清单审查 LangGraph 工作流引擎（`wisp/workflows.py` 和 `wisp/agent.py`、`wisp/tools.py`、`wisp/sentinel.py`、`web/app.js` 里的相关改动，提交 a661afc..08ab162），修真问题并各加测试，全部测试通过后提交推送并在 `docs/engineering-notes.md` 第 18 节补"审查修复"；然后做第 12 项实测。
@@ -60,7 +68,7 @@ LangGraph 已装在 `.venv`：langgraph 1.2.24、langgraph-checkpoint-sqlite 3.1
 ### 1) 数据表（`wisp/db.py` SCHEMA）
 - `workflows(id, title, status running|waiting|done|failed|cancelled, thread_id, created, finished, budget_tokens, tokens_used, error, untrusted, tainted)`
 - `wf_nodes(workflow_id, node_id, task, depends_on JSON, resources JSON, status pending|running|done|failed|cancelled|skipped, result, untrusted, tainted, tokens, started, finished, heartbeat, error)`
-- `side_effects(key UNIQUE, workflow_id, node_id, tool, result, ts)`
+- `side_effects(key UNIQUE, workflow_id, node_id, tool, result, ts, status done|pending|uncertain)`（status 为 Codex 审查新增；旧记录迁移为 done）
 
 ### 2) 引擎（`wisp/workflows.py`，WorkflowEngine 挂在 Agent 上）
 - 每个工作流按节点动态建一个 `StateGraph`：state 是 TypedDict，`results: Annotated[dict, 合并 reducer]` 加标签；没有依赖的节点从 START 连出；汇总节点用 `add_edge([deps...], node)`，等所有上游完成；叶子节点连到 END。并发用 config `{"max_concurrency": 3}`。
@@ -69,7 +77,7 @@ LangGraph 已装在 `.venv`：langgraph 1.2.24、langgraph-checkpoint-sqlite 3.1
 - 人工确认用 LangGraph `interrupt()`：用到桌面资源或节点数 > 6 的工作流，开头先 interrupt 出计划；聊天里显示卡片"确认执行这个工作流？"（消息 kind `workflow_plan`，按钮 执行 / 取消；API `POST /api/workflows/{id}/resume {approve: bool}`），用 `Command(resume=...)` 继续。节点内的工具审批仍走 Sentinel，审批卡来源写成 `工作流“标题” · 节点 X`（扩展 `Sentinel.create_approval` 的 source）。
 - 限制：每节点步数上限（现有 max_steps）、每节点超时 10 分钟、工作流 token 预算（默认 200k，可在 workflow_create 里给）→ 超了就取消剩下的，状态 failed 并写原因。最多 12 个节点，id 唯一，依赖必须存在，无环（建图前校验）。
 - 取消：workflow_cancel / API 取消正在跑的图任务，把没完成的节点标为 cancelled，作废它们待批的审批（`sentinel.expire_run`）；`agent.execute_tool` 每次调用工具前检查 RunContext 上的取消标记。
-- 幂等：在 `agent.execute_tool` 里，对工作流节点里的 write / purchase / computer 类动作，key = sha256(workflow_id, node_id, tool, 规范化的参数 JSON)；side_effects 里已有就直接返回记录的结果，前面加"(already done in an earlier attempt) "；成功后才记录。
+- 幂等（审查后）：在 `agent.execute_tool` 里，对工作流节点里的 write / purchase / computer / 非 GET 类动作，按 workflow_id、node_id、tool、规范化参数和同参数调用序号生成 key。Sentinel deny 先检查；已有 done 回执直接返回，前面加"(already done in an earlier attempt) "。新动作先写 pending 意图，再执行并确认 done；pending / uncertain 动作停止节点并提示核对，避免崩溃窗口里的重复副作用。
 - 资源锁：节点可声明 `resources: ["desktop"]`；节点包装层运行前 `computer.acquire_desktop(owner=节点 run id)`，结束后释放；需要同一独占资源的节点不会同时跑，只读节点照常并行。
 - 事件：每次状态变化 `bus.publish("workflows", id=...)`。工作流结束时如果没人在 workflow_wait，就用 `handoff.submit(origin="workflow", kind="done", ...)` 交给现有 Deliverer 核对后推送。
 

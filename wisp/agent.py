@@ -448,6 +448,8 @@ class Agent:
         nested = ctx is not None and ctx.workflow is not None
         tools = [] if no_tools else [t.schema() for n, t in self.tools.items()
                                      if (goal_run or n not in GOAL_RUN_ONLY) and not (nested and n in WORKFLOW_TOOLS)]
+        if ctx is not None and ctx.stop_check is not None and (why := ctx.stop_check()):
+            raise WorkflowStopped(why)
         brain = self.brain.pick(role) if role in ("planner", "executor") else self.brain
         reply = await brain.complete(messages, tools)
         if ctx is not None:
@@ -458,6 +460,8 @@ class Agent:
                            prompt_tokens=int(usage.get("prompt_tokens", 0)),
                            completion_tokens=int(usage.get("completion_tokens", 0)), escalated=int(escalated),
                            reason=reason)
+            if ctx.stop_check is not None and (why := ctx.stop_check()):
+                raise WorkflowStopped(why)
         return reply
 
     async def _accept(self, ctx: RunContext) -> tuple[bool, str]:
@@ -490,6 +494,10 @@ class Agent:
             return f"ERROR: arguments for {name} must be an object"
         if ctx.workflow is not None and name in WORKFLOW_TOOLS:  # enforced here too, not only by hiding the tool
             return "DENIED: a workflow step can't start or control workflows"
+        if ctx.workflow is not None and name in {"computer_look", "computer_act"}:
+            node = self.workflows.node(*ctx.workflow)
+            if not node or "desktop" not in node["resources"]:
+                return "DENIED: computer tools require a workflow step with resources ['desktop'] and plan review"
         if ctx.stop_check is not None and (why := ctx.stop_check()):
             raise WorkflowStopped(why)  # cancelled or over budget: no further tool call from this run
         self.set_status(STATUS_LABELS.get(name, f"Using {name}"))
@@ -503,6 +511,7 @@ class Agent:
         if problem:
             ctx.escalate = f"invalid arguments for {name}"
             return f"ERROR: {problem}"
+        key = None
         action = tool.action(ctx, args) if tool.action else None
         if action is not None:
             action.source = action.source or ctx.source  # a workflow step: the card says which (and Sentinel knows)
@@ -512,7 +521,14 @@ class Agent:
                             ctx.run_id)
                 return f"DENIED: {decision.reason}"
             key = side_effect_key(ctx, name, action)
-            if key and (done := self.db.one("SELECT result FROM side_effects WHERE key=?", (key,))):
+            if key:
+                occurrence = ctx.effect_counts.get(key, 0)
+                ctx.effect_counts[key] = occurrence + 1
+                if occurrence:
+                    key = hashlib.sha256(f"{key}:{occurrence}".encode()).hexdigest()
+            if key and (done := self.db.one("SELECT result, status FROM side_effects WHERE key=?", (key,))):
+                if done["status"] != "done":
+                    raise uncertain_effect(self.db, name)
                 # A retried workflow step (after a crash or restart) never repeats a write, purchase or click.
                 self.db.log("idempotent", f"Skipped repeating {name}: already done in an earlier attempt", ctx.run_id)
                 return "(already done in an earlier attempt) " + done["result"]
@@ -558,11 +574,28 @@ class Agent:
                 self.db.log("acceptance", f"Acceptance check rejected completing goal #{ctx.goal_id}: {why}",
                             ctx.run_id, goal_id=ctx.goal_id)
                 return f"ERROR: acceptance check failed: {why}"
-        result = await self._run_handler(ctx, tool, name, args)
-        if action is not None and (key := side_effect_key(ctx, name, action))                 and not result.startswith(("ERROR", "DENIED")):
+        if ctx.stop_check is not None and (why := ctx.stop_check()):
+            raise WorkflowStopped(why)  # approval may have arrived after cancellation / budget exhaustion
+        if action is not None and decision.verdict == "ask" and self.sentinel.evaluate(action).verdict == "deny":
+            return "DENIED: the action is no longer allowed by your policy"
+        if key:
             wid, nid = ctx.workflow
-            self.db.execute("INSERT OR IGNORE INTO side_effects(key, workflow_id, node_id, tool, result, ts) "
-                            "VALUES (?,?,?,?,?,?)", (key, wid, nid, name, result[:4000], self.db.clock.now()))
+            # Write intent BEFORE dispatch: a crash after the external action but before the receipt must
+            # never make a retry perform it again. Older success-only receipts migrate as status='done'.
+            inserted = self.db.execute(
+                "INSERT OR IGNORE INTO side_effects(key, workflow_id, node_id, tool, result, ts, status) "
+                "VALUES (?,?,?,?,?,?,?)", (key, wid, nid, name, "", self.db.clock.now(), "pending"))
+            if not inserted.rowcount:
+                raise uncertain_effect(self.db, name)
+        result = await self._run_handler(ctx, tool, name, args)
+        if key:
+            success = not result.startswith(("ERROR", "DENIED"))
+            self.db.execute("UPDATE side_effects SET result=?, status=? WHERE key=?",
+                            (result[:4000], "done" if success else "uncertain", key))
+            if not success:
+                raise uncertain_effect(self.db, name, result[:300])
+        if ctx.stop_check is not None and (why := ctx.stop_check()):
+            raise WorkflowStopped(why)
         return result
 
     async def _run_handler(self, ctx: RunContext, tool, name: str, args: dict) -> str:
@@ -594,12 +627,16 @@ class Agent:
     def _taint(self, ctx: RunContext) -> None:
         """Private data entered the context. The thread's history now carries it, so the taint sticks."""
         ctx.tainted = True
+        if ctx.workflow is not None:
+            self.workflows._set_node(*ctx.workflow, tainted=1)
         if ctx.thread_id is not None:
             self.db.update("threads", ctx.thread_id, tainted=1)
 
     def _mark_untrusted(self, ctx: RunContext) -> None:
         """Outside content entered the context; the thread's history now carries it."""
         ctx.untrusted_seen = True
+        if ctx.workflow is not None:
+            self.workflows._set_node(*ctx.workflow, untrusted=1)
         if ctx.thread_id is not None:
             self.db.update("threads", ctx.thread_id, untrusted=1)
 
@@ -670,6 +707,8 @@ class Agent:
             for i in range(self.cfg.max_steps + 1):
                 if i == self.cfg.max_steps:
                     if not self.routed:
+                        if ctx.workflow is not None:
+                            raise RuntimeError("workflow step reached its step limit without a final answer")
                         break
                     ctx.cap_escalated, ctx.escalate = True, "step limit reached"  # planner gets the last word
                 ctx.steps += 1
@@ -681,18 +720,29 @@ class Agent:
                 for c in reply.tool_calls:
                     res = await self.execute_tool(ctx, c.name, c.arguments, approval_thread=None)
                     messages.append({"role": "tool", "tool_call_id": c.id, "name": c.name, "content": res})
+            if ctx.workflow is not None and reply.tool_calls:
+                raise RuntimeError("workflow step reached its step limit without a final answer")
             return final, ctx
         except asyncio.CancelledError:
             self.sentinel.expire_run(run_id)
             self.db.log("run_stopped", "You stopped a background run", run_id, task_id=task_id, goal_id=goal_id)
             raise
         finally:
+            if ctx.workflow is not None:
+                self.sentinel.expire_run(run_id)
             self._active -= 1
             computer.release_desktop(ctx.run_id)  # one desktop: let the next run have it
             self.set_status("Idle" if self._active == 0 else "Working")
 
 
 PRO_PREFIXES = ("/pro", "／pro")
+
+
+def uncertain_effect(db, name: str, detail: str = "") -> RuntimeError:
+    text = say(db, "The previous action's result is uncertain. Check what happened before starting another "
+               "workflow. It will not be repeated automatically.",
+               "无法确认上一次操作的结果。请先核对实际情况，再创建新工作流。本次不会自动重复执行。")
+    return RuntimeError(f"{text} ({name})" + (f" {detail}" if detail else ""))
 
 
 def side_effect_key(ctx: RunContext, name: str, action) -> str | None:
