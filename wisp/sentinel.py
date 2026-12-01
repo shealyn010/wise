@@ -354,6 +354,13 @@ class Sentinel:
                               run_id=row["run_id"], task_id=row["task_id"], goal_id=row.get("goal_id")), scope)
         self.db.log("approval_decided", f"You {status} {row['connector']}.{row['method']}"
                     + (f" ({SCOPE_LABELS[scope]})" if allow else ""), row["run_id"], approval_id=approval_id)
+        try:  # habit learning: the user's own decision
+            from .habits import record
+            host = (urlparse(row["target"]).hostname or row["target"]) if row["connector"] == "web" else row["target"]
+            record(self.db, "approval", f"{row['connector']}.{row['method']} {host}"[:200],
+                   f"{status} ({scope if allow else '-'})")
+        except Exception:
+            pass
         fut = self._waiters.get(approval_id)
         if fut and not fut.done():
             fut.set_result((allow, scope if allow else None))

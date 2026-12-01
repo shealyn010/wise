@@ -273,7 +273,7 @@
     "Unpin": "取消置顶",
     "Upcoming": "即将开始",
     "Updated": "已更新",
-    "Waiting for you": "等你回复",
+    "Waiting for you": "等你确认",
     "Warm and encouraging": "温暖且鼓舞人心",
     "Watch my inbox": "查看我的收件箱",
     "Watch my inbox for me": "替我监控收件箱",
@@ -531,9 +531,43 @@
     "Paris": "巴黎",
     "New York": "纽约",
     "Los Angeles": "洛杉矶",
-    "unknown time zone": "不认识这个时区"
+    "unknown time zone": "不认识这个时区",
+    "Thanks, noted": "收到，记下了",
+    "Noted: less of this": "记下了：这类少发",
+    "Won't send this kind again": "以后不再发这类",
+    "Useful": "有用",
+    "Not useful": "没用",
+    "Don't send this kind again": "别再发这类",
+    "Right": "对",
+    "Not right": "不对",
+    "Not kept": "没有采用",
+    "Learned": "已学会",
+    "Learned habits": "学到的习惯",
+    "It learns only from your own words and clicks (corrections, 👍/👎 on its messages, your approvals, when you're active), never from emails or web pages. Nothing is used until you confirm it.": "只从你自己的话和操作里学（你的纠正、对它消息点的 👍/👎、你的批准、你活跃的时段），不会从邮件或网页里学。你确认之前，学到的东西都不会生效。",
+    "Reflect once a day at": "每天复盘一次，时间",
+    "Reflection time": "复盘时间",
+    "Reflect now": "现在复盘一次",
+    "Nothing learned yet.": "还没学到什么。",
+    "Reflecting…": "复盘中…",
+    "Nothing new to learn yet": "暂时没有新东西可学",
+    "habits must be true/false": "复盘开关必须是开或关",
+    "habit_time must be a time like 21:30": "复盘时间格式应为 21:30",
+    "feedback is up, down or mute on a proactive message": "反馈只能用在主动推送的消息上",
+    "habit not found": "找不到这条习惯",
+    "confirm must be true/false": "确认值必须是对或不对",
+    "Confirmed a learned habit": "确认了一条学到的习惯",
+    "Rejected a learned habit": "否定了一条学到的习惯",
+    "I think I learned a few things. Right?": "我学到了几件事，对吗？"
   },
   "patterns": [
+    [
+      "(\\d+) new — confirm them in the chat",
+      "学到 $1 条新的，请在聊天里确认"
+    ],
+    [
+      "Reflected on (\\d+) new signal\\(s\\)",
+      "复盘了 $1 条新信号"
+    ],
     [
       "Web pages won't ask any more; (\\d+) waiting request\\(s\\) allowed",
       "打开网页不会再询问了，已放行 $1 个正在等待的请求"

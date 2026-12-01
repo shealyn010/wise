@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import avatar, connectors, feed, handoff, ideas, proactive, todos
+from . import avatar, connectors, feed, habits, handoff, ideas, proactive, todos
 from .agent import Agent, workspace_listing
 from .brain import Brain, DemoBrain, OpenAIBrain, RoutedBrain
 from .clock import Clock, available_zones, resolve_tz
@@ -848,16 +848,62 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
 
     @app.post("/api/feed/{cid}/react")
     def feed_react(cid: int, data: dict = Body(default={})):
-        need(db.get("feed", cid), "card")
+        card = need(db.get("feed", cid), "card")
         db.update("feed", cid, reaction=_bool01(data, "reaction") or 0)
+        habits.record(db, "reaction", card["title"], "liked" if _bool01(data, "reaction") else "unliked", f"feed:{cid}")
         return db.get("feed", cid)
 
     @app.post("/api/feed/{cid}/dismiss")
     def feed_dismiss(cid: int):
-        need(db.get("feed", cid), "card")
+        card = need(db.get("feed", cid), "card")
         db.update("feed", cid, status="dismissed")
+        habits.record(db, "reaction", card["title"], "hidden", f"feed:{cid}")
         bus.publish("feed")
         return {"ok": True}
+
+    # ---------------------------------------------------------------- habit learning
+    @app.post("/api/feedback")
+    def feedback(data: dict = Body(...)):
+        """👍 / 👎 / 'don't send this kind again' on a proactive message (the user's own click)."""
+        m = need(db.get("messages", data.get("message_id") if isinstance(data.get("message_id"), int) else -1), "message")
+        value = data.get("value")
+        if m["kind"] != "proactive" or value not in ("up", "down", "mute"):
+            raise HTTPException(400, "feedback is up, down or mute on a proactive message")
+        title = (m.get("meta") or {}).get("task_title") or "proactive message"
+        habits.record(db, "feedback", title, {"up": "useful", "down": "not useful", "mute": "don't send this kind again"}[value],
+                      f"msg:{m['id']}")
+        if value == "mute":
+            habits.mute_source(db, title)  # the click is the confirmation
+        db.update("messages", m["id"], meta={**(m.get("meta") or {}), "feedback": value})
+        return {"ok": True}
+
+    @app.get("/api/habits")
+    def list_habits():
+        return db.all("SELECT * FROM habits WHERE status IN ('proposed','active') ORDER BY id DESC")
+
+    @app.post("/api/habits/{hid}")
+    def decide_habit(hid: int, data: dict = Body(...)):
+        if not isinstance(data.get("confirm"), bool):
+            raise HTTPException(400, "confirm must be true/false")
+        try:
+            row = habits.decide(db, hid, data["confirm"])
+        except KeyError:
+            raise HTTPException(404, "habit not found")
+        db.log("settings", f"{'Confirmed' if data['confirm'] else 'Rejected'} a learned habit")
+        bus.publish("habits")
+        return row
+
+    @app.delete("/api/habits/{hid}")
+    def delete_habit(hid: int):
+        need(db.get("habits", hid), "habit")
+        db.update("habits", hid, status="deleted", decided=db.clock.now())  # kept, so it isn't proposed again
+        bus.publish("habits")
+        return {"ok": True}
+
+    @app.post("/api/habits/reflect")
+    async def reflect_now():
+        ids = await habits.reflect(agent)
+        return {"proposed": len(ids)}
 
     @app.post("/api/feed/{cid}/discuss")
     def feed_discuss(cid: int):

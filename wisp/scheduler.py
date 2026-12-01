@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import re
 
-from . import handoff, proactive
+from . import habits, handoff, proactive
 from .agent import Agent
 from .connectors import mail_matches
 from .db import DB
@@ -113,6 +113,8 @@ class Scheduler:
             jobs.append(job)
         for t in self.lookback.due(now):  # run() marks the thread first thing, so the next tick won't repeat it
             jobs.append(asyncio.create_task(self.lookback.run(t["id"])))
+        if habits.due(self.db, now):  # once a day: turn the user's own signals into habits to confirm
+            jobs.append(asyncio.create_task(habits.reflect(self.agent)))
         slot = self.checkin.due_slot(now)
         if slot is not None:  # run() logs the check-in first thing, so this slot won't fire twice
             jobs.append(asyncio.create_task(self.checkin.run(slot)))

@@ -11,7 +11,7 @@ import json
 import re
 
 DEFAULTS = {"lookback": True, "looks": ["08:00", "12:30", "19:00"], "window": ["07:00", "22:00"],
-            "likes": "", "dislikes": ""}
+            "likes": "", "dislikes": "", "habits": True, "habit_time": "21:30"}
 HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 PREF_CHARS = 600
 MAX_LOOKS = 6
@@ -42,6 +42,14 @@ def validate(data: dict, current: dict) -> dict:
         if not (isinstance(w, list) and len(w) == 2 and all(isinstance(t, str) and HHMM.match(t) for t in w)):
             raise ValueError("window must be two times like [\"07:00\", \"22:00\"] (the same time twice = any time)")
         out["window"] = list(w)
+    if "habits" in data:
+        if not isinstance(data["habits"], bool):
+            raise ValueError("habits must be true/false")
+        out["habits"] = data["habits"]
+    if "habit_time" in data:
+        if not isinstance(data["habit_time"], str) or not HHMM.match(data["habit_time"]):
+            raise ValueError("habit_time must be a time like 21:30")
+        out["habit_time"] = data["habit_time"]
     for key in ("likes", "dislikes"):
         if key in data:
             v = data[key]

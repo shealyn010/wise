@@ -18,6 +18,7 @@ from .brain import (ACCEPT_PROMPT, SUMMARIZER_PROMPT, SUMMARIZER_UNTRUSTED_NOTE,
                     ToolCall)
 from .config import Config
 from .db import DB
+from . import habits
 from .lang import say
 from .events import EventBus
 from .guard import detect_injection, wrap_untrusted
@@ -96,6 +97,10 @@ class Agent:
     # -- public API ----------------------------------------------------------------
     async def send(self, thread_id: int, text: str) -> dict:
         msg = self.post_message(thread_id, "user", "text", text)
+        try:  # habit learning: only the user's own words (active hour, corrections)
+            habits.on_user_message(self.db, thread_id, msg)
+        except Exception:
+            pass
         # The user answering a question a background goal run asked: hand it to the Goal Runner.
         if self.goal_reply_hook and self.goal_reply_hook(thread_id, text):
             return msg
@@ -185,6 +190,9 @@ class Agent:
             lines.append("Active goals: " + "; ".join(f"#{g['id']} {g['title']}" for g in goals))
         if remembered:
             lines.append("\n## What you remember about the user (your long-term memory, user.md; private)\n" + remembered)
+        learned = habits.prompt_block(self.db)  # only habits the user confirmed
+        if learned:
+            lines.append(learned)
         return "\n".join(lines) + "\n\n" + identity
 
     def _history(self, thread_id: int, upto_id: int) -> list[dict]:

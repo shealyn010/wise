@@ -322,3 +322,10 @@ table.perm select { width: auto; }
 #pro-more { margin-top: 6px; }
 .browse-switch { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0 4px; padding: 10px 12px; border: 1px solid var(--line, #e5e1f0); border-radius: 12px; cursor: pointer; }
 .browse-switch input { margin-top: 3px; accent-color: var(--agent); }
+
+/* Habit learning: feedback row under proactive messages, "我学到了" card */
+.fb-row { display: flex; gap: 6px; align-items: center; margin-top: 6px; font-size: 12px; }
+.fb-row .link { font-size: 12px; }
+.habit-card { border: 1px solid var(--line, #e5e1f0); border-radius: 14px; padding: 10px 12px; max-width: 520px; }
+.habit-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
+.habit-list li { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }

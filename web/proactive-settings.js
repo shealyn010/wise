@@ -54,6 +54,50 @@ export async function proactiveSettings(after) {
     [...list.children].forEach((li, i) => { li.hidden = open && i >= SHOWN; });
     more.textContent = t(open ? "Show more" : "Show less");
   };
+  await habitSettings(section, api, s);
+}
+
+// "Learned habits": what it learned from your own corrections and clicks; only what you confirmed is used.
+async function habitSettings(after, api, s) {
+  const section = document.createElement("section"); section.className = "section";
+  section.innerHTML = `<h2>Learned habits</h2>
+    <p>It learns only from your own words and clicks (corrections, 👍/👎 on its messages, your approvals, when you're active), never from emails or web pages. Nothing is used until you confirm it.</p>
+    <div class="row"><label class="row"><input type="checkbox" id="hb-on"> Reflect once a day at</label><input type="time" id="hb-time" aria-label="Reflection time">
+      <button type="button" class="ghost" id="hb-now">Reflect now</button><span class="faint" role="status" id="hb-status"></span></div>
+    <ul class="recent-list" id="hb-list" style="margin-top:10px"></ul>`;
+  after.after(section);
+  const $ = (q) => section.querySelector(q);
+  $("#hb-on").checked = s.habits; $("#hb-time").value = s.habit_time;
+  const save = async () => {
+    try { await api("/api/proactive", "PUT", { habits: $("#hb-on").checked, habit_time: $("#hb-time").value || "21:30" }); $("#hb-status").textContent = t("Saved"); }
+    catch (err) { $("#hb-status").textContent = err.message; }
+  };
+  $("#hb-on").onchange = save; $("#hb-time").onchange = save;
+  const render = async () => {
+    const list = $("#hb-list"); list.replaceChildren();
+    const rows = await api("/api/habits");
+    if (!rows.length) { const li = document.createElement("li"); li.textContent = t("Nothing learned yet."); list.append(li); }
+    for (const h of rows) {
+      const li = document.createElement("li"), head = document.createElement("div"); head.className = "recent-head";
+      const text = document.createElement("span"); text.className = "title"; text.textContent = h.text;
+      const state = document.createElement("span"); state.className = "kind"; state.textContent = t(h.status === "active" ? "In use" : "Waiting for you");
+      head.append(state, text);
+      const actions = document.createElement("span"); actions.style.marginLeft = "auto";
+      const mk = (label, fn, cls = "link") => { const b = document.createElement("button"); b.type = "button"; b.className = cls; b.textContent = t(label); b.onclick = async () => { await fn(); render(); }; return b; };
+      if (h.status === "proposed") actions.append(mk("Right", () => api(`/api/habits/${h.id}`, "POST", { confirm: true }), "ghost"), mk("Not right", () => api(`/api/habits/${h.id}`, "POST", { confirm: false })));
+      else actions.append(mk("Delete", () => api(`/api/habits/${h.id}`, "DELETE")));
+      head.append(actions); li.append(head);
+      if (h.evidence) { const d = document.createElement("div"); d.className = "recent-detail"; d.textContent = h.evidence; d.title = h.evidence; li.append(d); }
+      list.append(li);
+    }
+  };
+  $("#hb-now").onclick = async () => {
+    $("#hb-status").textContent = t("Reflecting…");
+    try { const r = await api("/api/habits/reflect", "POST", {}); $("#hb-status").textContent = r.proposed ? t(`${r.proposed} new — confirm them in the chat`) : t("Nothing new to learn yet"); }
+    catch (err) { $("#hb-status").textContent = err.message; }
+    render();
+  };
+  await render();
 }
 
 const SHOWN = 5;

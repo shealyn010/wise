@@ -249,6 +249,7 @@ function appendMessage(m, scroll = true) {
   el.dataset.mid = m.id;
   el.innerHTML = renderMessage(m);
   el.className = el.firstElementChild?.classList.contains("ticket") ? "" : `msg-wrap ${role}`;
+  if (m.kind === "habits") hydrateHabits(el.querySelector("[data-habit-ids]"));
   stream.appendChild(el);
   if (scroll) stream.scrollTop = stream.scrollHeight;
 }
@@ -265,11 +266,39 @@ function renderMessage(m) {
   if (m.kind === "options") return `<div class="options"><span>${esc(m.content)}</span><div class="row">${(m.meta.options || []).map((o) => `<button data-option="${esc(o)}">${esc(o)}</button>`).join("")}</div></div>`;
   if (m.kind === "proactive") {
     const via = { lookback: "From looking back at our chat", look: "From my check-in", goal: "From your goal" }[m.meta.origin];
-    return `<div class="msg proactive"><span class="via" data-i18n>${via ? `${via}: “${esc(m.meta.task_title || "")}”` : `From your background task “${esc(m.meta.task_title || "")}”`}</span><div class="md">${md(m.content)}</div></div>`;
+    // Feedback is a habit-learning signal: the user's own click (👎 / "don't send this kind" teach what not to push).
+    const fb = m.meta.feedback
+      ? `<span class="faint">${{ up: "Thanks, noted", down: "Noted: less of this", mute: "Won't send this kind again" }[m.meta.feedback]}</span>`
+      : `<button class="link" data-fb="up" data-mid="${m.id}" aria-label="Useful">👍</button><button class="link" data-fb="down" data-mid="${m.id}" aria-label="Not useful">👎</button><button class="link" data-fb="mute" data-mid="${m.id}">Don't send this kind again</button>`;
+    return `<div class="msg proactive"><span class="via" data-i18n>${via ? `${via}: “${esc(m.meta.task_title || "")}”` : `From your background task “${esc(m.meta.task_title || "")}”`}</span><div class="md">${md(m.content)}</div><div class="fb-row" data-i18n>${fb}</div></div>`;
   }
+  if (m.kind === "habits") return `<div class="habit-card" data-habit-ids="${esc((m.meta.habit_ids || []).join(","))}"><b>${esc(m.content)}</b><div class="faint">…</div></div>`;
   if (m.kind === "notice") return `<div class="msg notice" data-i18n>${esc(m.content)}</div>`;  // fixed text written by Wisp
   const body = m.role === "agent" ? `<div class="md">${md(m.content)}</div>` : esc(m.content);
   return `<div class="msg ${m.role}">${body}</div><div class="msg-actions"><button class="link" data-del="${m.id}">Delete</button></div>`;
+}
+// "我学到了" card: each proposed habit with Confirm / Not right; decided ones show their outcome.
+async function hydrateHabits(box) {
+  if (!box) return;
+  const ids = box.dataset.habitIds.split(",").map(Number).filter(Boolean);
+  const all = await GET("/api/habits").catch(() => []);
+  const list = document.createElement("ul"); list.className = "habit-list";
+  for (const id of ids) {
+    const h = all.find((x) => x.id === id);
+    const li = document.createElement("li");
+    const text = document.createElement("span"); text.dataset.noI18n = ""; text.textContent = h ? h.text : "";
+    li.append(text);
+    if (!h) { const s = document.createElement("span"); s.className = "faint"; s.textContent = " · Not kept"; li.append(s); }
+    else if (h.status === "proposed") {
+      const ok = document.createElement("button"); ok.textContent = "Right"; ok.dataset.habit = id; ok.dataset.ok = "1";
+      const no = document.createElement("button"); no.className = "link"; no.textContent = "Not right"; no.dataset.habit = id; no.dataset.ok = "0";
+      li.append(" ", ok, no);
+    } else { const s = document.createElement("span"); s.className = "faint"; s.textContent = " · Learned"; li.append(s); }
+    list.append(li);
+  }
+  box.querySelector(".faint")?.remove();
+  box.querySelector(".habit-list")?.remove();
+  box.append(list);
 }
 function ticketHTML(a, background) {
   const decided = a.status !== "pending";
@@ -299,6 +328,18 @@ async function onStreamClick(e) {
   }
   if (t.dataset.del) { await api("DELETE", `/api/messages/${t.dataset.del}`); return; }
   if (t.dataset.decide) return decideFromTicket(t);
+  if (t.dataset.fb) {
+    try {
+      await POST("/api/feedback", { message_id: Number(t.dataset.mid), value: t.dataset.fb });
+      t.closest(".fb-row").textContent = { up: "Thanks, noted", down: "Noted: less of this", mute: "Won't send this kind again" }[t.dataset.fb];
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  if (t.dataset.habit) {
+    try { await POST(`/api/habits/${Number(t.dataset.habit)}`, { confirm: t.dataset.ok === "1" }); }
+    catch (err) { toast(err.message); }
+    return hydrateHabits(t.closest("[data-habit-ids]"));
+  }
 }
 async function decideFromTicket(btn) {
   const tk = btn.closest("[data-ticket]");

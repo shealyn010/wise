@@ -141,6 +141,16 @@ CREATE TABLE IF NOT EXISTS handoffs (
     created REAL NOT NULL, decided REAL, message_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS ix_handoffs_status ON handoffs(status);
+-- Habit learning: signals from the user's own words/actions, and habits (proposed -> active | rejected | deleted).
+CREATE TABLE IF NOT EXISTS signals (
+    id INTEGER PRIMARY KEY, ts REAL NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '',
+    value TEXT NOT NULL DEFAULT '', ref TEXT NOT NULL DEFAULT '', untrusted INTEGER NOT NULL DEFAULT 0, thread_id INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_signals_ts ON signals(ts);
+CREATE TABLE IF NOT EXISTS habits (
+    id INTEGER PRIMARY KEY, text TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'other', evidence TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'proposed', created REAL NOT NULL, decided REAL
+);
 -- To-dos shown on the desktop board. source: user | agent; untrusted: the agent wrote it after outside content.
 CREATE TABLE IF NOT EXISTS todos (
     id INTEGER PRIMARY KEY, text TEXT NOT NULL, due TEXT NOT NULL DEFAULT '', done INTEGER NOT NULL DEFAULT 0,

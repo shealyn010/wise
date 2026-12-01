@@ -46,6 +46,7 @@ def no_quiet_hours(monkeypatch):
     from wisp import proactive
     monkeypatch.setitem(proactive.DEFAULTS, "window", ["00:00", "00:00"])
     monkeypatch.setitem(proactive.DEFAULTS, "looks", [])
+    monkeypatch.setitem(proactive.DEFAULTS, "habits", False)  # the nightly reflection is tested explicitly
 
 
 class Stack:

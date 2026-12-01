@@ -245,6 +245,15 @@ class DemoBrain(Brain):
         self._system = system
         if not tools and system.startswith(SUMMARIZER_PROMPT[:40]):
             return self._summarize(messages[-1]["content"])
+        if not tools and system.startswith("HABIT REFLECTION"):  # offline: each correction becomes one candidate
+            body = messages[-1]["content"]
+            known = body.split("Signals:", 1)[0]
+            out = []
+            for said in re.findall(r"the user replied: (.+)", body):
+                text = ("计划和时间一律按北京时间" if "北京时间" in said else f"注意：{said.strip()[:80]}")
+                if text not in known and text not in [o["text"] for o in out]:
+                    out.append({"text": text, "kind": "schedule" if "时间" in text else "style", "evidence": said[:80]})
+            return BrainReply(json.dumps(out[:3], ensure_ascii=False))
         if not tools and system.startswith("HANDOFF REBUILD"):  # offline: the piece still stands as written
             piece = re.search(r"Piece:\n(.*?)\n\nChanged facts:", messages[-1]["content"], re.S)
             return BrainReply(piece.group(1).strip() if piece else "SKIP")
