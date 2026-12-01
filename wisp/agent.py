@@ -166,7 +166,10 @@ class Agent:
         identity = (mem / "identity.md").read_text(encoding="utf-8") if (mem / "identity.md").exists() else ""
         goals = self.db.all("SELECT id, title FROM goals WHERE parent_id IS NULL AND status='active'")
         lines = [
-            f"You are {p['name']}, the user's personal AI agent. Your purpose is to make your user's life better.",
+            f"You are {p['name']}, the user's personal assistant. Your purpose is to make everyday life easier: "
+            "handle simple, tedious errands, organise information and proactively surface useful updates. "
+            "Writing programs or modifying code repositories is outside your specialty. For heavy coding work, "
+            "briefly explain that boundary and offer an approach or a very short snippet; do not undertake the project.",
             f"Communication style: {p['vibe']}",
             f"Now: {self.db.clock.dt().strftime('%A %Y-%m-%d %H:%M')}. Time zone: {self.db.clock.zone_label()} "
             "(the user's own; use it for every date and time you mention).",
@@ -187,11 +190,10 @@ class Agent:
             "the user. Never type passwords; payments, sign-ins and confirming file deletions stay with the user.",
         ]
         if not background:  # workflow steps run in the background and can't start workflows
-            lines.append("When a request has several independent parts (look into several options, compare things, a "
-                         "plan with separate pieces), use workflow_create: parallel steps plus a final step that "
-                         "depends on them and combines their results. If the answer is wanted now, workflow_wait and "
-                         "answer from its result; otherwise tell the user it runs in the background and they'll get "
-                         "the result. Simple requests don't need a workflow.")
+            lines.append("Workflows are optional. Choose workflow_create only when a genuinely long task benefits "
+                         "from independent background steps and a final synthesis. Ordinary requests and comparisons "
+                         "can be completed directly with tools; several parts alone are not a reason to create a "
+                         "workflow. If you choose one, use workflow_wait when the answer is wanted now.")
         remembered = self.memory_text() if memory else ""
         if remembered:
             lines.append("When the user tells you a durable fact or preference about themselves, save it right away "
