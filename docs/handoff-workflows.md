@@ -24,6 +24,7 @@ LangGraph 已装在 `.venv`：langgraph 1.2.24、langgraph-checkpoint-sqlite 3.1
 ## Codex 完成后的交接点（2026-12-01）
 
 - 第 11、12 项已完成，审查修复、回归和实测记录都在第 18 节；无需重新从头审查。
+- 修复提交：6d073e9（fix(workflows): preserve safety across cancellation and recovery），分支 step3。
 - side_effects 新增 status，旧成功记录自动迁移为 done。pending / uncertain 的动作不会自动重放，会使该节点失败并提示核对；核对实际结果后再决定是否创建新工作流。
 - 对工作流节点收紧了旧聊天电脑授权的复用；每次电脑动作仍只允许“仅此一次”。
 - 未重启、未更新打包中的现用 Wise.exe；用户下次重启或重新打包时再验证安装版加载。隔离实测脚本和数据保存在被 Git 忽略的 data/workflow-review/，不随提交上传。
@@ -34,7 +35,7 @@ LangGraph 已装在 `.venv`：langgraph 1.2.24、langgraph-checkpoint-sqlite 3.1
 - 看过没问题：取消时 token 不会重复计数（节点 CancelledError 分支先结算并移出 live，`_abort` 只补剩下的）；计划确认只能通过 API（需要 X-Wisp 头）resume，没有工具能做。
 - Codex 已收紧：工作流的电脑规则提前到 `_matching_grant` 之前，旧聊天的“1 小时”授权不能放行工作流节点；现有普通聊天授权保留。
 
-## 给 Codex 的一句话
+## 原始交接指令（第 11、12 项已完成）
 读 `docs/handoff-workflows.md`，从第 11 项开始：按文末清单审查 LangGraph 工作流引擎（`wisp/workflows.py` 和 `wisp/agent.py`、`wisp/tools.py`、`wisp/sentinel.py`、`web/app.js` 里的相关改动，提交 a661afc..08ab162），修真问题并各加测试，全部测试通过后提交推送并在 `docs/engineering-notes.md` 第 18 节补"审查修复"；然后做第 12 项实测。
 
 ## 硬规则（不能破坏）
