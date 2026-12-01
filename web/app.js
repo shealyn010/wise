@@ -183,12 +183,15 @@ async function viewChat() {
     <div>
       <div class="working" id="working"></div>
       <form class="composer" id="composer">
-        <textarea id="input" rows="1" placeholder="Message ${esc(S.profile.name)} — you can keep typing while it works" aria-label="Message"></textarea>
+        <textarea id="input" rows="1" placeholder="Message ${esc(S.profile.name)} — you can keep typing while it works" aria-label="Message" disabled></textarea>
         <button type="button" class="ghost" id="stop" hidden>Stop</button>
-        <button class="primary" id="send">Send</button>
+        <button class="primary" id="send" disabled>Send</button>
       </form>
     </div></section>`;
+  const chat = $("#view .chat");
+  $("#composer").onsubmit = e => e.preventDefault();
   const msgs = await GET(`/api/threads/${t.id}/messages`);
+  if (!chat.isConnected || S.view !== 'chat' || S.threadId !== t.id) return;
   for (const m of msgs) if (m.approval) S.approvals[m.approval.id] = m.approval;  // current state from the server
   const stream = $("#stream");
   stream.innerHTML = "";
@@ -213,6 +216,7 @@ async function viewChat() {
   $("#search").addEventListener("input", (e) => { clearTimeout(st); st = setTimeout(() => runSearch(e.target.value), 250); });
   stream.addEventListener("click", onStreamClick);
   if (S.draft) { input.value = S.draft; S.draft = ""; }  // e.g. Settings → "Change avatar" starts a chat message
+  input.disabled = false; $("#send").disabled = false;
   input.focus();
 }
 function emptyChat() {
@@ -668,7 +672,9 @@ async function viewConnections() {
 // ------------------------------------------------------------------ settings
 const COLORS = ["#5b4bff", "#e0457b", "#0f9d8a", "#f07b16", "#2f7de1", "#8a4fd8", "#3f8f2f"];
 async function viewSettings() {
+  const revision = viewSettings.revision = (viewSettings.revision || 0) + 1;
   const [perm, secrets, cu] = await Promise.all([GET("/api/permissions"), GET("/api/secrets"), GET("/api/computer")]);
+  if (S.view !== 'settings' || revision !== viewSettings.revision) return;
   const p = S.profile;
   const sel = (c, cls, mode) => `<select data-perm="${c}" data-cls="${cls}" aria-label="${CONNECTOR_LABEL[c]} ${cls}">
       ${["allow", "ask", "deny"].filter((m) => !((cls === "purchase" || c === "computer" || c === "files") && m === "allow")).map((m) => `<option ${m === mode ? "selected" : ""} value="${m}">${{ allow: "Allow", ask: "Ask me", deny: "Never" }[m]}</option>`).join("")}</select>`;
@@ -711,16 +717,26 @@ async function viewSettings() {
       <div class="row"><button class="ghost" id="sim-mail">Deliver a new email</button><button class="ghost" id="theme">Switch light or dark</button><button class="ghost" id="lang" data-no-i18n>中文 / English</button><button class="danger" id="clear-demo">Clear demo data</button></div>
       <p class="faint">Demo data is the sample inbox and calendar the app starts with. Clearing it deletes only those samples, for good; your real mailbox, goals and to-dos stay.</p></section>
   </div>`;
+  const settingsPage = $("#view .page");
   const { proactiveSettings } = await import('./proactive-settings.js');
-  await proactiveSettings($("#view .page .section"));
+  if (!settingsPage.isConnected) return;
+  await proactiveSettings(settingsPage.querySelector('.section'));
+  if (!settingsPage.isConnected) return;
   const { mailSettings } = await import('./mail-settings.js');
-  await mailSettings($("#view .page"));
+  if (!settingsPage.isConnected) return;
+  await mailSettings(settingsPage);
+  if (!settingsPage.isConnected) return;
   const { fileSettings } = await import('./file-settings.js');
-  await fileSettings($("#view .page"));
+  if (!settingsPage.isConnected) return;
+  await fileSettings(settingsPage);
+  if (!settingsPage.isConnected) return;
   const { channelSettings } = await import('./channel-settings.js');
-  await channelSettings($("#view .page"));
+  if (!settingsPage.isConnected) return;
+  await channelSettings(settingsPage);
+  if (!settingsPage.isConnected) return;
   await avatarGallery($("#pf-avatars"));
   const tzs = await GET("/api/timezones");
+  if (!settingsPage.isConnected) return;
   const ZONE_NAMES = { "Asia/Shanghai": "Beijing time (UTC+8)", "Asia/Hong_Kong": "Hong Kong (UTC+8)", "Asia/Taipei": "Taipei (UTC+8)",
     "Asia/Singapore": "Singapore (UTC+8)", "Asia/Tokyo": "Tokyo (UTC+9)", "Asia/Seoul": "Seoul (UTC+9)", "Asia/Kolkata": "India (UTC+5:30)",
     "Asia/Dubai": "Dubai (UTC+4)", "Europe/London": "London", "Europe/Paris": "Paris", "America/New_York": "New York",

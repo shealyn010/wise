@@ -5,6 +5,12 @@ import { translate, useDictionary } from '../../web/i18n.js';
 
 useDictionary(JSON.parse(readFileSync(new URL('../../web/i18n/zh.json', import.meta.url), 'utf8')));
 
+test('empty chat heading and suggested tasks are translated', () => {
+  assert.equal(translate('Give Wise something to do'), '给 Wise 安排一件事');
+  assert.equal(translate('Help me run a 10k by spring'), '帮我在春天前跑完 10 公里');
+  assert.equal(translate('Remind me every 2 hours to drink water'), '每两小时提醒我喝水');
+});
+
 test('approval cards keep the text to type, control names and window names exactly as they are', () => {
   // "Settings" and "Click here" look like interface text; translating them would show something other than
   // what will really be typed or clicked.

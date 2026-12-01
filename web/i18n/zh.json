@@ -595,6 +595,8 @@
     "No accessible folders.": "尚未添加可访问的文件夹。",
     "Folder added.": "已添加文件夹。",
     "Folder removed.": "已移除文件夹，并撤销对应授权。",
+    "Help me run a 10k by spring": "帮我在春天前跑完 10 公里",
+    "Remind me every 2 hours to drink water": "每两小时提醒我喝水",
     "Folder is unavailable": "这个文件夹当前不可用",
     "list": "列出",
     "search": "搜索",
@@ -620,6 +622,7 @@
     "No workflows yet. Ask for something with several parts (e.g. compare three options) and it runs them in parallel.": "还没有工作流。提一个包含几部分的请求（比如对比三个选项），它会并行去做。"
   },
   "patterns": [
+    ["Give (.+) something to do", "给 $!1 安排一件事"],
     ["Read from folder “(.+)”: (list|read|search) (.+)", "读取文件夹“$!1”：$2 $!3"],
     [
       "Computer control: (.+)",
