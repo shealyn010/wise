@@ -1,0 +1,92 @@
+# 交接：LangGraph 工作流引擎（给 Codex 继续做）
+
+仓库：`D:\PythonProject\muse-clone`，分支 `step3`，远端 `origin` = 私有仓库 shealyn010/wise。
+测试：`uv run pytest -q`（开始时 557 个全过）；JS：`node --test tests/js/<文件>`。
+LangGraph 已装在 `.venv`：langgraph 1.2.24、langgraph-checkpoint-sqlite 3.1.3、langchain-core 1.8.5。
+
+## 进度（最新在最上）
+
+- [ ] 1. 提交依赖改动（`pyproject.toml`、`uv.lock`，`uv add langgraph langgraph-checkpoint-sqlite` 改的）
+- [ ] 2. `wisp/db.py`：新表 workflows / wf_nodes / side_effects
+- [ ] 3. `wisp/workflows.py`：校验 + 引擎（StateGraph、检查点、interrupt、预算、取消、资源锁）
+- [ ] 4. `wisp/agent.py`：execute_tool 里的取消检查和幂等键；系统提示加工作流用法；节点不给 workflow_* 工具
+- [ ] 5. `wisp/tools.py`：5 个工具 + Sentinel 规则
+- [ ] 6. `wisp/app.py`：API + 启动时恢复未完成的工作流
+- [ ] 7. `web/app.js`：工作流视图、计划确认卡片、SSE 实时更新；`web/i18n/zh.json` 中文
+- [ ] 8. `wisp/brain.py` DemoBrain 离线路由
+- [ ] 9. `tests/test_workflows.py`
+- [ ] 10. README 一节 + `docs/engineering-notes.md` 一节 + 更新记录；全部测试通过后提交并推送
+- [ ] 11. 安全/正确性审查并修复（见文末清单）
+- [ ] 12. 在真实 Wise 里实测（"对比一下 A、B、C"）
+
+## 硬规则（不能破坏）
+
+- Sentinel（`wisp/sentinel.py`）是唯一放行工具动作的组件；节点里的每次工具调用照样过 Sentinel。
+- 污点标签 tainted / untrusted 只会传播、不会被清除；上游节点不可信 → 下游节点一开始就不可信，上游结果用 `wrap_untrusted` 包起来。
+- 读过外部内容后，持久的自写操作先问"仅此一次"，再看授权。凭据脱敏、CSP、动态文本用 textContent / `esc()`。
+- 电脑操作规则和桌面租约（`wisp/computer.py` 的 acquire_desktop / release_desktop）保持不变。
+- 代码里强制关闭 LangSmith 追踪（`LANGSMITH_TRACING=false`、`LANGCHAIN_TRACING_V2=false`），对话不能离开本机。
+- 测试里不准碰真实桌面（conftest 已经拦住 `computer._run`）。不要重启用户正在用的 Wise。不要打印 API key。不要再装别的包。
+- 每个新界面字符串都要在 `web/i18n/zh.json` 里有中文（有测试检查值里含中文）。
+- 提交信息结尾：`Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`（Codex 提交可改成自己的署名）。
+
+## 设计（已和用户确认）
+
+架构：前端 → 主 Agent（规划成 DAG）→ 工作流引擎（DAG 调度、状态、权限和预算）→ Worker（现有 `agent.background()`）→ 工具 → SQLite / 检查点。
+
+用户列的问题和对应方案：
+
+| 问题 | 方案 |
+|---|---|
+| 多个节点改同一个文件 | 写锁 / 串行调度（节点声明 resources） |
+| 子任务权限越界 | 工具执行层（Sentinel）强制校验，节点拿不到 workflow_* 工具 |
+| 崩溃 | LangGraph AsyncSqliteSaver 检查点 + 心跳 + 状态写库，启动时续跑 |
+| 重试重复执行 | 幂等键 + side_effects 表 |
+| 死循环 | 每节点最大步数、工作流 token 预算、每节点超时 |
+| 主 Agent 拿不到结果 | bus 事件 + workflow_wait / workflow_result 结构化产物 + 没人等就走 handoff 推送 |
+| 取消后还在跑 | RunContext 上的取消标记 + 取消 asyncio 任务 + expire_run 作废审批 |
+| 同时操作桌面 | 桌面资源独占锁（"代码审查可以并行，但物理桌面操作必须互斥"） |
+
+### 1) 数据表（`wisp/db.py` SCHEMA）
+- `workflows(id, title, status running|waiting|done|failed|cancelled, thread_id, created, finished, budget_tokens, tokens_used, error, untrusted, tainted)`
+- `wf_nodes(workflow_id, node_id, task, depends_on JSON, resources JSON, status pending|running|done|failed|cancelled|skipped, result, untrusted, tainted, tokens, started, finished, heartbeat, error)`
+- `side_effects(key UNIQUE, workflow_id, node_id, tool, result, ts)`
+
+### 2) 引擎（`wisp/workflows.py`，WorkflowEngine 挂在 Agent 上）
+- 每个工作流按节点动态建一个 `StateGraph`：state 是 TypedDict，`results: Annotated[dict, 合并 reducer]` 加标签；没有依赖的节点从 START 连出；汇总节点用 `add_edge([deps...], node)`，等所有上游完成；叶子节点连到 END。并发用 config `{"max_concurrency": 3}`。
+- 每个节点用干净上下文跑 `agent.background(...)`：节点任务 + 上游结果（上游不可信时用 `wrap_untrusted` 包起来）；任一上游 tainted/untrusted，节点开局就带这个标签。tokens、心跳、结果、标签写进 wf_nodes。
+- 持久化：AsyncSqliteSaver，文件 `cfg.data_dir/workflows.sqlite`，thread_id = `f"wf-{id}"`。应用启动时，状态仍是 running / waiting 的工作流从检查点续跑，已完成的节点不重跑。
+- 人工确认用 LangGraph `interrupt()`：用到桌面资源或节点数 > 6 的工作流，开头先 interrupt 出计划；聊天里显示卡片"确认执行这个工作流？"（消息 kind `workflow_plan`，按钮 执行 / 取消；API `POST /api/workflows/{id}/resume {approve: bool}`），用 `Command(resume=...)` 继续。节点内的工具审批仍走 Sentinel，审批卡来源写成 `工作流“标题” · 节点 X`（扩展 `Sentinel.create_approval` 的 source）。
+- 限制：每节点步数上限（现有 max_steps）、每节点超时 10 分钟、工作流 token 预算（默认 200k，可在 workflow_create 里给）→ 超了就取消剩下的，状态 failed 并写原因。最多 12 个节点，id 唯一，依赖必须存在，无环（建图前校验）。
+- 取消：workflow_cancel / API 取消正在跑的图任务，把没完成的节点标为 cancelled，作废它们待批的审批（`sentinel.expire_run`）；`agent.execute_tool` 每次调用工具前检查 RunContext 上的取消标记。
+- 幂等：在 `agent.execute_tool` 里，对工作流节点里的 write / purchase / computer 类动作，key = sha256(workflow_id, node_id, tool, 规范化的参数 JSON)；side_effects 里已有就直接返回记录的结果，前面加"(already done in an earlier attempt) "；成功后才记录。
+- 资源锁：节点可声明 `resources: ["desktop"]`；节点包装层运行前 `computer.acquire_desktop(owner=节点 run id)`，结束后释放；需要同一独占资源的节点不会同时跑，只读节点照常并行。
+- 事件：每次状态变化 `bus.publish("workflows", id=...)`。工作流结束时如果没人在 workflow_wait，就用 `handoff.submit(origin="workflow", kind="done", ...)` 交给现有 Deliverer 核对后推送。
+
+### 3) 主 Agent 的工具（`wisp/tools.py`）
+- `workflow_create(title, nodes=[{id, task, depends_on?, resources?}], budget_tokens?)` → 返回 id 和计划（Sentinel：connector self、method workflow_create、class write；读过外部内容后和其他自写一样先问一次）
+- `workflow_status(id)` → 每个节点一行状态
+- `workflow_wait(id, timeout<=120s)` → 等到 done/failed/cancelled 或超时，返回状态和叶子节点结果
+- `workflow_result(id, node)` → 该节点结果（不可信时包起来）
+- `workflow_cancel(id)`
+- 节点运行拿不到 workflow_* 工具（禁止嵌套），在节点的 RunContext / 工具过滤里强制。
+
+### 4) 系统提示（`wisp/agent.py`）
+简短说明：请求里有几个互相独立的部分（查几个选项、对比、多步计划）时，建一个工作流：并行节点 + 最后一个依赖全部的汇总节点；需要很快出结果就 workflow_wait 然后回答，否则告诉用户在后台跑。
+
+### 5) API + 界面
+`GET /api/workflows`、`GET /api/workflows/{id}`、`POST /api/workflows/{id}/cancel`、`POST /api/workflows/{id}/resume`。`web/app.js` 里加"工作流"视图（放在目标页或新导航项）：列出工作流和每个节点状态（等待/运行中/完成/失败）、耗时、取消按钮；聊天里的计划确认卡片；用 `workflows` SSE 事件实时刷新。
+
+### 6) DemoBrain（`wisp/brain.py`）
+离线确定性路由："对比一下 A、B、C" / "compare A, B and C" → workflow_create（a、b、c 并行 + 依赖三者的 summary）→ workflow_wait → 回复里引用汇总结果。节点任务用可识别的前缀（如 "Notes about A"），DemoBrain 据此给出确定答案。
+
+### 7) 测试（`tests/test_workflows.py`）
+校验（环、缺依赖、重复 id、>12 个节点）；并行节点确实时间重叠（慢的假 brain 里 `await asyncio.sleep`），汇总节点等全部完成；污点/不可信沿边传播且结果被包起来；崩溃续跑：跑到第一个节点完成后停（取消任务 / 用同一个库和检查点文件重建引擎），续跑时已完成节点不再执行；幂等：重试不重复副作用；取消停止待跑节点并作废审批；token 预算停止工作流；两个桌面节点不重叠；计划确认 interrupt 后 resume(approve) 继续、resume(reject) 取消；5 个工具通过 ScriptedBrain 测；DemoBrain 对比流程端到端；节点运行里没有 workflow_* 工具。
+
+### 8) 文档
+README 加一节"工作流（LangGraph）"；`docs/engineering-notes.md` 加一节：为什么选 LangGraph（成熟的状态图、检查点、interrupt，面试好讲），以及 Wise 在上面补了什么（节点内 Sentinel 审批、污点沿边传播、副作用幂等键、桌面资源锁、取消标记、token 预算）；"更新记录"下加一行带提交哈希。
+提交：`feat(workflows): LangGraph workflow engine - DAG, checkpoints, interrupt approvals, idempotency, cancel, resource locks`，然后 `git push`。
+
+## 做完后的审查清单
+- 安全：节点里每个工具都过 Sentinel；污点/不可信传到汇总节点和最终推送；读过外部内容后 workflow_create 会问；无法嵌套；幂等键不能被用来跳过审批或重放不同的动作；计划确认只能由用户在界面上 resume，模型自己不能；取消真的停止工具调用并作废审批；LangSmith 关闭；新界面无 XSS；桌面节点遵守桌面租约。
+- 正确性：`add_edge([...])` 汇合语义、reducer、max_concurrency、interrupt/Command 续跑、AsyncSqliteSaver 生命周期和文件位置、重启续跑不重跑已完成节点、asyncio 任务生命周期（取消、超时、异常变成节点失败而不是挂住）、token 预算计数、workflow_wait 超时、启动续跑、库里状态一致、i18n 覆盖、界面实时刷新。
