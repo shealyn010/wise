@@ -509,9 +509,20 @@
     "Interrupted: Wisp was closed while this ran": "中断：运行时程序被关闭了",
     "Show more": "显示更多",
     "Show less": "收起",
-    "n/a": "无"
+    "n/a": "无",
+    "Read web pages without asking, even after private data was read": "读过私人数据后，打开网页也不再询问",
+    "Normally, once a chat or task has read your mail or memory, every web page it opens asks you first, so nothing private can leave inside a web address. Turning this on skips that check for page reads, in chats and background tasks. Saved credentials still only go to their own site, sending or posting anything still asks, and blocked or local addresses stay blocked.": "默认情况下，对话或任务读过你的邮件或记忆后，每打开一个网页都会先问你，防止私人数据被夹在网址里带出去。打开这个开关后，聊天和后台任务读取网页都不再询问。已保存的凭据仍然只发给它绑定的网站，提交、发布等会改动网站的请求仍然会问你，被拦截的网站和本机局域网地址照样不能访问。",
+    "Web pages won't ask any more": "打开网页不会再询问了",
+    "Web pages will ask again": "打开网页会重新询问",
+    "Web pages: no longer asking after private data was read": "网页：读过私人数据后不再询问",
+    "Web pages: asking again after private data was read": "网页：读过私人数据后重新询问",
+    "on must be true/false": "开关值必须是开或关"
   },
   "patterns": [
+    [
+      "Web pages won't ask any more; (\\d+) waiting request\\(s\\) allowed",
+      "打开网页不会再询问了，已放行 $1 个正在等待的请求"
+    ],
     [
       "told you: (.+)",
       "已告诉你：$1"

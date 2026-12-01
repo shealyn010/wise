@@ -89,3 +89,38 @@ async def test_dropped_idle_connection_reconnects_quietly(cfg, monkeypatch):
     logs = s.db.all("SELECT summary FROM activity WHERE kind='channel_error'")
     assert sleeps[:2] == [mailsync.RECONNECT, mailsync.RECONNECT]  # quick, quiet reconnects
     assert len(logs) == 1  # only the third failure in a row is reported
+
+
+def test_browse_freely_switch_skips_only_the_private_data_ask_for_page_reads(cfg):
+    from wisp.sentinel import Action
+    s = Stack(cfg)
+    tid = create_task(s.db, "Watch", "watch", 60)
+    get_chat, get_task = egress(), egress(tid, "https://api.github.com/x")
+    assert s.sentinel.evaluate(get_chat).verdict == "ask"  # default: unchanged
+    s.sentinel.set_browse_freely(True)
+    assert s.sentinel.evaluate(get_chat).verdict == "allow" and s.sentinel.evaluate(get_task).verdict == "allow"
+    post = Action("web", "fetch", "egress", target="https://example.com/form", purpose="POST", tainted=True,
+                  http_method="POST")
+    assert s.sentinel.evaluate(post).verdict == "ask"  # changing things on the web still asks
+    cred = Action("web", "fetch", "egress", target="https://api.acme.dev/", purpose="GET", tainted=True,
+                  http_method="GET", credentials=["key"])
+    s.db.insert("secrets", name="key", value="v", host="", created=0)
+    assert s.sentinel.evaluate(cred).verdict == "ask"  # an unbound credential still asks
+    s.sentinel.set_browse_freely(False)
+    assert s.sentinel.evaluate(get_chat).verdict == "ask"
+
+
+def test_turning_it_on_releases_waiting_page_reads(cfg):
+    from fastapi.testclient import TestClient
+    cfg.scheduler_enabled = False
+    app = create_app(cfg)
+    with TestClient(app, headers={"X-Wisp": "1"}) as c:
+        db = app.state.db
+        aid = db.insert("approvals", created=0, connector="web", method="fetch", action_class="egress",
+                        target="https://x.example/", purpose="GET https://x.example/", status="pending",
+                        params={"url": "https://x.example/"}, options=["once", "run", "hour", "always"])
+        r = c.put("/api/permissions/browse", json={"on": True}).json()
+        assert r["browse_freely"] is True and r["released"] == 1
+        assert db.get("approvals", aid)["status"] == "allowed"
+        assert c.put("/api/permissions/browse", json={"on": "yes"}).status_code == 400
+        assert c.put("/api/permissions/browse", json={"on": False}, headers={"X-Wisp": ""}).status_code == 403

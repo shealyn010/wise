@@ -444,7 +444,24 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
                    "classes": {cls: sentinel.mode(c, cls) for cls in meta["classes"]}}
                   for c, meta in CONNECTORS.items()]
         return {"connectors": matrix, "defaults": DEFAULT_MODES, "scope_labels": SCOPE_LABELS,
-                "grants": db.all("SELECT * FROM grants ORDER BY id DESC")}
+                "grants": db.all("SELECT * FROM grants ORDER BY id DESC"), "browse_freely": sentinel.browse_freely()}
+
+    @app.put("/api/permissions/browse")
+    def set_browse(data: dict = Body(...)):
+        """The user's switch: read web pages without asking, even after private data was read (GET only)."""
+        on = data.get("on")
+        if not isinstance(on, bool):
+            raise HTTPException(400, "on must be true/false")
+        sentinel.set_browse_freely(on)
+        db.log("settings", "Web pages: no longer asking after private data was read" if on else
+               "Web pages: asking again after private data was read")
+        released = 0
+        if on:  # the page reads already waiting for an OK are exactly what was just allowed
+            for a in db.all("SELECT * FROM approvals WHERE status='pending' AND connector='web' AND method='fetch'"):
+                if str((a.get("params") or {}).get("method", "GET")).upper() == "GET" and "once" in (a.get("options") or []):
+                    sentinel.decide(a["id"], True, "once")
+                    released += 1
+        return {**permissions(), "released": released}
 
     @app.put("/api/permissions")
     def set_permission(data: dict = Body(...)):

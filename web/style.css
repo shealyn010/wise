@@ -320,3 +320,5 @@ table.perm select { width: auto; }
 .recent-head .title { font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recent-detail { font-size: 12px; color: var(--muted, #857f9c); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
 #pro-more { margin-top: 6px; }
+.browse-switch { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0 4px; padding: 10px 12px; border: 1px solid var(--line, #e5e1f0); border-radius: 12px; cursor: pointer; }
+.browse-switch input { margin-top: 3px; accent-color: var(--agent); }

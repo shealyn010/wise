@@ -97,6 +97,17 @@ class Sentinel:
             return row["mode"]
         return CONNECTOR_DEFAULTS.get((connector, action_class), DEFAULT_MODES.get(action_class, "ask"))
 
+    # The user's own switch: after private data was read, reading web pages (GET) no longer asks. Off by default.
+    # Credential host binding, the blocklist, private-network blocking and the ask for non-GET requests all stay.
+    BROWSE_KEY = ("web", "egress_private")
+
+    def browse_freely(self) -> bool:
+        return self.mode(*self.BROWSE_KEY) == "allow"
+
+    def set_browse_freely(self, on: bool) -> None:
+        self.db.execute("INSERT OR REPLACE INTO policies (connector, action_class, mode) VALUES (?, ?, ?)",
+                        (*self.BROWSE_KEY, "allow" if on else "ask"))
+
     def set_mode(self, connector: str, action_class: str, mode: str) -> None:
         if mode not in {"allow", "ask", "deny"}:
             raise ValueError("mode must be allow, ask or deny")
@@ -208,7 +219,7 @@ class Sentinel:
             if unbound:
                 return Decision("ask", f"this sends your stored credential '{unbound[0]}' to {action.target}",
                                 self._options(action))
-            if action.tainted:
+            if action.tainted and not (action.http_method.upper() == "GET" and self.browse_freely()):
                 if action.task_id or action.goal_id:
                     return Decision("ask", "this background task has read your private data, so it needs your OK before "
                                            "contacting a website (so nothing private can leave in a request)",

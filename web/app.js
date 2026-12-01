@@ -576,6 +576,9 @@ async function viewSettings() {
       ${perm.connectors.map((c) => `<tr><td>${esc(c.label)}${c.connected ? "" : ` <span class="faint">(off)</span>`}</td>
         ${["read", "write", "purchase", "egress"].map((cls) => `<td>${c.classes[cls] ? sel(c.connector, cls, c.classes[cls]) : `<span class="faint">n/a</span>`}</td>`).join("")}</tr>`).join("")}
       </tbody></table>
+      <label class="browse-switch"><input type="checkbox" id="browse-freely" ${perm.browse_freely ? "checked" : ""}>
+        <span><b>Read web pages without asking, even after private data was read</b><br>
+        <span class="faint">Normally, once a chat or task has read your mail or memory, every web page it opens asks you first, so nothing private can leave inside a web address. Turning this on skips that check for page reads, in chats and background tasks. Saved credentials still only go to their own site, sending or posting anything still asks, and blocked or local addresses stay blocked.</span></span></label>
       <h3 style="margin:20px 0 8px">Standing permissions</h3>
       ${perm.grants.length ? `<div class="list">${perm.grants.map((g) => `<div class="item"><span>${esc(CONNECTOR_LABEL[g.connector] || g.connector)} ${esc(g.method)}${g.target !== "*" ? ` to ${esc(g.target)}` : ""}<br>
         <span class="faint">${esc(SCOPE_LABELS[g.scope])}${g.expires ? `, until ${new Date(g.expires * 1000).toLocaleTimeString()}` : ""}</span></span><button class="danger" data-revoke="${g.id}">Revoke</button></div>`).join("")}</div>`
@@ -612,6 +615,13 @@ async function viewSettings() {
     catch (err) { toast(err.message); }
   };
   $("#view").onchange = async (e) => {
+    if (e.target.id === "browse-freely") {
+      try {
+        const r = await api("PUT", "/api/permissions/browse", { on: e.target.checked });
+        toast(e.target.checked ? (r.released ? `Web pages won't ask any more; ${r.released} waiting request(s) allowed` : "Web pages won't ask any more") : "Web pages will ask again");
+      } catch (err) { toast(err.message); viewSettings(); }
+      return;
+    }
     const s = e.target.closest("[data-perm]");
     if (s) { try { await api("PUT", "/api/permissions", { connector: s.dataset.perm, action_class: s.dataset.cls, mode: s.value }); toast("Permission updated"); } catch (err) { toast(err.message); viewSettings(); } }
   };
