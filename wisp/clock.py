@@ -57,6 +57,10 @@ class Clock:
         """Local wall-clock datetime for 'now' (in the user's time zone)."""
         return self.local(self.now())
 
+    def short_stamp(self, ts: float) -> str:
+        local = self.local(ts)
+        return local.strftime("%H:%M" if local.date() == self.dt().date() else "%Y-%m-%d %H:%M")
+
     def stamp(self, local: datetime) -> float:
         """Timestamp of a naive wall-clock datetime in the user's time zone (the inverse of local())."""
         return local.replace(tzinfo=self.tz).timestamp() if self.tz and local.tzinfo is None else local.timestamp()

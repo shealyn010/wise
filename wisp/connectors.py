@@ -134,7 +134,8 @@ def mail_list(db: DB, folder: str = "inbox", limit: int = 10, unread_only: bool 
     if account is not None:
         sql += " AND account=?"
         params.append(account)
-    return db.all(sql + " ORDER BY ts DESC LIMIT ?", (*params, max(1, min(int(limit), 50))))
+    rows = db.all(sql + " ORDER BY ts DESC LIMIT ?", (*params, max(1, min(int(limit), 50))))
+    return [{**r, "received_at": db.clock.short_stamp(r["ts"])} for r in rows]
 
 
 def mail_read(db: DB, mail_id: int) -> dict | None:

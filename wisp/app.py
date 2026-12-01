@@ -192,6 +192,12 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
             raise HTTPException(404, f"{what} not found")
         return row
 
+    @app.get("/api/mail/messages")
+    def recent_mail():
+        from .guard import filter_sensitive_email
+        return [{**r, "subject": filter_sensitive_email(r["subject"])[0]}
+                for r in connectors.mail_list(db, limit=50)]
+
     # ---------------------------------------------------------------- state & profile
     @app.get("/api/state")
     def state():

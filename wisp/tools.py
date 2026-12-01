@@ -182,7 +182,7 @@ async def h_mail_list(ctx, a):
     if not rows:
         return "No messages."
     return "\n".join(f"[{r['id']}] {'[' + r['account'] + '] ' if r['account'] else ''}"
-                     f"{'(unread) ' if r['unread'] else ''}{r['sender']} — "
+                     f"{r['received_at']} {'(unread) ' if r['unread'] else ''}{r['sender']} — "
                      f"{filter_sensitive_email(r['subject'])[0]}" for r in rows)
 
 

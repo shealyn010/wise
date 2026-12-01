@@ -40,7 +40,8 @@ export async function mailSettings(container) {
     </form><p class="faint" role="status" id="mail-status"></p>
     <h3 style="margin-top:18px">Don't notify me about</h3>
     <form class="row" id="mute-form"><select name="field">${Object.entries(FIELDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select><input name="value" placeholder="e.g. newsletter@ or 促销" maxlength="200" required><button>Add rule</button></form>
-    <ul class="mute-list" id="mute-list"></ul>`;
+    <ul class="mute-list" id="mute-list"></ul>
+    <h3>Recent emails</h3><ul class="mute-list" id="mail-recent"></ul>`;
   container.append(section);
   const form = section.querySelector("#mail-form"), status = section.querySelector("#mail-status");
   let editId = null;
@@ -134,6 +135,19 @@ export async function mailSettings(container) {
       list.append(li);
     }
   };
+  const refreshMessages = async () => {
+    const list = section.querySelector('#mail-recent');
+    const messages = await api('/api/mail/messages'); list.replaceChildren();
+    if (!messages.length) {
+      const li = document.createElement('li'); li.textContent = t('No messages.'); list.append(li);
+    }
+    for (const m of messages) {
+      const li = document.createElement('li'), text = document.createElement('span'), time = document.createElement('time');
+      text.dataset.noI18n = ''; text.textContent = `${m.sender} — ${m.subject}`;
+      time.dataset.noI18n = ''; time.textContent = m.received_at; time.dateTime = new Date(m.ts * 1000).toISOString();
+      li.append(text, time); list.append(li);
+    }
+  };
   form.onsubmit = async (e) => {
     e.preventDefault(); const f = form.elements;
     const data = { label: f.label.value.trim(), preset: f.preset.value, email: f.email.value.trim(), poll_seconds: Number(f.poll.value), notify: f.notify.checked, triage: f.triage.checked };
@@ -152,11 +166,11 @@ export async function mailSettings(container) {
     catch (err) { fail(err); }
   };
   reset();
-  await Promise.all([refreshAccounts(), refreshMutes()]);
+  await Promise.all([refreshAccounts(), refreshMutes(), refreshMessages()]);
   // Refresh negotiated IDLE mode without overwriting the form while the user is typing.
   const updateStatus = async () => {
     if (!section.isConnected) return;
-    try { await refreshAccounts(); } catch (err) { fail(err); }
+    try { await Promise.all([refreshAccounts(), refreshMessages()]); } catch (err) { fail(err); }
     if (section.isConnected) setTimeout(updateStatus, 10000);
   };
   setTimeout(updateStatus, 3000);
