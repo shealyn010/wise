@@ -184,7 +184,7 @@ README 加一节"工作流（LangGraph）"；`docs/engineering-notes.md` 加一�
 
 ### 第三轮隔离实测（2026-12-01）
 
-第 1–4 项分别提交推送为 3f89840、faee599、7f528d3、23f4534。验收使用真实 ASGI 应用的 TestClient、ScriptedBrain 和本地 HTTP 假天气服务；不使用真实 DeepSeek、外部账号或外网天气，不声称验证真实模型的回答质量。独立数据在 data/third-round-review/acceptance，验收报告 acceptance.xml；可重复的验收代码在 tests/test_round3_acceptance.py。
+第 1–5 项分别提交推送为 3f89840、faee599、7f528d3、23f4534、58dd087。验收使用真实 ASGI 应用的 TestClient、ScriptedBrain 和本地 HTTP 假天气服务；不使用真实 DeepSeek、外部账号或外网天气，不声称验证真实模型的回答质量。独立数据在 data/third-round-review/acceptance，验收报告 acceptance.xml；可重复的验收代码在 tests/test_round3_acceptance.py。
 
 完整请求链路已通过：个人助理定位及可选工作流提示；三城两天模拟预报只请求六次，planner 审查后仅补一轮，结尾提议被删除；四节点工作流的原始请求和不可信标签保留，只有读外部内容后创建工作流的必要审批，没有额外 file_write／artifact_create；具体城市歧义问题保留；补做邮件仍要求审批，拒绝后不发送、不继续提议。所有审查调用的工具列表为空，天气状态中文资源加载正确。
 
