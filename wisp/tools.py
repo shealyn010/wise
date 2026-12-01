@@ -87,6 +87,7 @@ class Tool:
     untrusted: bool = False  # output comes from outside and must be labelled
     validate: Callable[[dict], str | None] | None = None  # argument check run before asking Sentinel
     check: Callable[[RunContext, dict], str | None] | None = None  # like validate, but sees the run (before Sentinel)
+    write_path: Callable[[RunContext, dict], Path] | None = None
 
     def schema(self) -> dict:
         return {"type": "function", "function": {"name": self.name, "description": self.description,
@@ -1116,7 +1117,8 @@ def build_tools() -> dict[str, Tool]:
         Tool("file_write", "Write a text file in your workspace (files/).", _obj({"path": S, "content": S},
              ["path", "content"]), h_file_write,
              _act("self", "file_write", "write", lambda a: str(a.get("path", "")),
-                  lambda a: f"Save the file files/{a.get('path')}")),
+                  lambda a: f"Save the file files/{a.get('path')}"),
+             write_path=lambda ctx, a: _safe_file(ctx, a["path"])),
         Tool("file_read", "Read a text file from your workspace.", _obj({"path": S}, ["path"]), h_file_read,
              reads_user_data=True),
         Tool("file_list", "List files in your workspace.", _obj({}), h_file_list),
@@ -1128,7 +1130,7 @@ def build_tools() -> dict[str, Tool]:
              _act("self", "memory_write", "write", lambda a: str(a.get("file", "user.md")),
                   lambda a: f"{'Rewrite' if a.get('mode') == 'replace' else 'Add to'} memory file "
                             f"{a.get('file', 'user.md')}: “{str(a.get('content', ''))[:120]}”"),
-             validate=_need_memory_name),
+             validate=_need_memory_name, write_path=lambda ctx, a: ctx.memory_dir / a.get("file", "user.md")),
         Tool("artifact_create", "Create a rich, interactive artifact (a complete HTML page) and share it.",
              _obj({"title": S, "content": S, "kind": {"type": "string", "enum": ["html", "markdown"]}},
                   ["title", "content"]), h_artifact_create,

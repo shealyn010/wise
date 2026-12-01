@@ -149,7 +149,7 @@ function renderBanner() {
 $("#approval-banner").onclick = () => openDrawer("approvals");
 
 // ------------------------------------------------------------------ router
-const views = { chat: viewChat, goals: viewGoals, feed: viewFeed, ideas: viewIdeas, library: viewLibrary, connections: viewConnections, settings: viewSettings };
+const views = { chat: viewChat, goals: viewGoals, workflows: viewWorkflows, feed: viewFeed, ideas: viewIdeas, library: viewLibrary, connections: viewConnections, settings: viewSettings };
 async function route() {
   const [, name = "chat", arg] = location.hash.replace(/^#/, "").split("/");
   if (name === "soul" || name === "memory") {  // the desktop menu's Soul / Memory entries
@@ -296,7 +296,9 @@ async function hydrateWorkflowCard(box) {
 async function renderWorkflows() {
   const box = $("#wf-list");
   if (!box) return;
+  const revision = renderWorkflows.revision = (renderWorkflows.revision || 0) + 1;
   const list = await GET("/api/workflows").catch(() => []);
+  if (revision !== renderWorkflows.revision || !box.isConnected) return;
   box.textContent = "";
   if (!list.length) {
     const e = document.createElement("div"); e.className = "empty";
@@ -440,6 +442,13 @@ function closeModal() { $("#modal").hidden = true; $("#modal-card").innerHTML = 
 $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal" && S.profile?.onboarded) closeModal(); });
 
 // ------------------------------------------------------------------ goals
+async function viewWorkflows() {
+  $("#view").innerHTML = `<div class="page"><div class="page-head"><h1>Workflows</h1></div><div id="wf-list"></div></div>`;
+  $("#view").onclick = e => { const b = e.target.closest('button'); if (b) onWorkflowClick(b); };
+  $("#view").onchange = null;
+  await renderWorkflows();
+}
+
 async function viewGoals() {
   const goals = await GET("/api/goals");
   const active = goals.filter((g) => g.status === "active"), done = goals.filter((g) => g.status === "done");
@@ -451,10 +460,7 @@ async function viewGoals() {
     ${active.length ? cats.map((c) => `<h2 class="cat">${esc(c)}</h2>${active.filter((g) => g.category === c).map(goalHTML).join("")}`).join("")
       : `<div class="empty">No goals yet. Try “Help me save $2,000 by summer” in chat, or add one above.</div>`}
     ${done.length ? `<details class="section"><summary>Completed (${done.length})</summary>${done.map(goalHTML).join("")}</details>` : ""}
-    <h2 class="cat">Workflows</h2><div id="wf-list"></div>
   </div>`;
-  renderWorkflows();
-  $("#wf-list").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) onWorkflowClick(b); });
   $("#add-goal").onsubmit = async (e) => {
     e.preventDefault();
     const title = $("#goal-title").value.trim();
@@ -916,7 +922,7 @@ function connectEvents() {
         break;
       case "goals": if (S.view === "goals") viewGoals(); break;
       case "workflows":
-        if (S.view === "goals") { clearTimeout(connectEvents._wf); connectEvents._wf = setTimeout(renderWorkflows, 200); }
+        if (S.view === "workflows") { clearTimeout(connectEvents._wf); connectEvents._wf = setTimeout(renderWorkflows, 200); }
         else if (S.view === "chat") document.querySelectorAll(`[data-wf-card="${Number(e.id)}"]`).forEach(hydrateWorkflowCard);
         break;
       case "ideas": refreshState(); if (S.view === "ideas") viewIdeas(); break;

@@ -12,7 +12,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import uuid
+from contextlib import AsyncExitStack
 from pathlib import Path
 
 from .brain import (ACCEPT_PROMPT, SUMMARIZER_PROMPT, SUMMARIZER_UNTRUSTED_NOTE, SUMMARY_CHARS, Brain, BrainReply,
@@ -503,9 +505,12 @@ class Agent:
         self.set_status(STATUS_LABELS.get(name, f"Using {name}"))
         self.db.log("tool", activity_line(name, args), ctx.run_id, tool=name, args=describe_args(args))
         try:
+            write_path = None
             problem = tool.validate(args) if tool.validate else None
             if not problem and tool.check:
                 problem = tool.check(ctx, args)
+            if not problem and tool.write_path:
+                write_path = tool.write_path(ctx, args).resolve()
         except Exception as e:  # a malformed argument must not take the whole run down
             problem = f"invalid arguments ({e})"
         if problem:
@@ -578,22 +583,32 @@ class Agent:
             raise WorkflowStopped(why)  # approval may have arrived after cancellation / budget exhaustion
         if action is not None and decision.verdict == "ask" and self.sentinel.evaluate(action).verdict == "deny":
             return "DENIED: the action is no longer allowed by your policy"
-        if key:
-            wid, nid = ctx.workflow
-            # Write intent BEFORE dispatch: a crash after the external action but before the receipt must
-            # never make a retry perform it again. Older success-only receipts migrate as status='done'.
-            inserted = self.db.execute(
-                "INSERT OR IGNORE INTO side_effects(key, workflow_id, node_id, tool, result, ts, status) "
-                "VALUES (?,?,?,?,?,?,?)", (key, wid, nid, name, "", self.db.clock.now(), "pending"))
-            if not inserted.rowcount:
-                raise uncertain_effect(self.db, name)
-        result = await self._run_handler(ctx, tool, name, args)
-        if key:
-            success = not result.startswith(("ERROR", "DENIED"))
-            self.db.execute("UPDATE side_effects SET result=?, status=? WHERE key=?",
-                            (result[:4000], "done" if success else "uncertain", key))
-            if not success:
-                raise uncertain_effect(self.db, name, result[:300])
+        async with AsyncExitStack() as held:
+            if ctx.workflow is not None and write_path is not None:
+                # Per-operation locks are separate from declared node resources, so a node that already
+                # holds file:<path> cannot deadlock itself. Canonical paths also cover aliases and case.
+                await held.enter_async_context(self.workflows._lock("write:" + os.path.normcase(str(write_path))))
+                if ctx.stop_check is not None and (why := ctx.stop_check()):
+                    raise WorkflowStopped(why)
+                if tool.write_path(ctx, args).resolve() != write_path:
+                    return "ERROR: the file path changed while waiting; try again"
+                if action is not None and self.sentinel.evaluate(action).verdict == "deny":
+                    return "DENIED: the action is no longer allowed by your policy"
+            if key:
+                wid, nid = ctx.workflow
+                # The intent is written after acquiring the lock, immediately before dispatch.
+                inserted = self.db.execute(
+                    "INSERT OR IGNORE INTO side_effects(key, workflow_id, node_id, tool, result, ts, status) "
+                    "VALUES (?,?,?,?,?,?,?)", (key, wid, nid, name, "", self.db.clock.now(), "pending"))
+                if not inserted.rowcount:
+                    raise uncertain_effect(self.db, name)
+            result = await self._run_handler(ctx, tool, name, args)
+            if key:
+                success = not result.startswith(("ERROR", "DENIED"))
+                self.db.execute("UPDATE side_effects SET result=?, status=? WHERE key=?",
+                                (result[:4000], "done" if success else "uncertain", key))
+                if not success:
+                    raise uncertain_effect(self.db, name, result[:300])
         if ctx.stop_check is not None and (why := ctx.stop_check()):
             raise WorkflowStopped(why)
         return result
