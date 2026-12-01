@@ -41,6 +41,15 @@ def cfg(tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def free_desktop():
+    """The desktop lease is process-wide: every test starts with a free desktop."""
+    from wisp import computer
+    computer._lease.update(owner=None, label="", last=0.0)
+    yield
+    computer._lease.update(owner=None, label="", last=0.0)
+
+
+@pytest.fixture(autouse=True)
 def no_quiet_hours(monkeypatch):
     """Tests run at any wall-clock time; window and check-in tests set the push window / check-in times explicitly."""
     from wisp import proactive

@@ -498,3 +498,33 @@ async def test_background_computer_steps_are_one_at_a_time(cfg):
     for owner in ({"task_id": 4}, {"goal_id": 5}):
         d = s.sentinel.evaluate(act(**owner))
         assert d.verdict == "ask" and d.options == ["once"]
+
+
+async def test_one_desktop_one_run_at_a_time(monkeypatch):
+    from wisp import computer as CMP
+    monkeypatch.setitem(CMP._lease, "owner", None)
+    assert await CMP.acquire_desktop("run-a", "a chat")
+    assert await CMP.acquire_desktop("run-a")  # the holder keeps going
+    assert not await CMP.acquire_desktop("run-b", wait=0.3)  # another run waits, then gives up
+    assert CMP.desktop_holder() == "a chat"
+    CMP.release_desktop("run-b")  # only the holder can release
+    assert CMP._lease["owner"] == "run-a"
+    CMP.release_desktop("run-a")
+    assert await CMP.acquire_desktop("run-b", wait=0.3)
+    CMP._lease["last"] -= CMP.LEASE_IDLE + 1  # the holder went idle: the desktop is free again
+    assert await CMP.acquire_desktop("run-c", wait=0.3)
+    CMP.release_desktop("run-c")
+
+
+async def test_busy_desktop_is_reported_to_the_model(cfg, monkeypatch):
+    from wisp import computer as CMP
+    from wisp import tools as T
+    from conftest import Stack
+    s = Stack(cfg)
+    monkeypatch.setitem(CMP._lease, "owner", "someone-else")
+    monkeypatch.setitem(CMP._lease, "label", "“PortWatch”")
+    monkeypatch.setitem(CMP._lease, "last", __import__("time").monotonic())
+    monkeypatch.setattr(CMP, "LEASE_WAIT", 0.2)
+    ctx = T.RunContext(s.db, s.bus, s.sentinel, cfg.workspace, "run-x", s.main)
+    out = await T.h_computer_look(ctx, {"question": "x"})
+    assert out.startswith("ERROR: the desktop is in use by “PortWatch”")

@@ -482,8 +482,16 @@ async def _computer_elements(ctx: RunContext) -> tuple[str, str]:
     return found["window"], format_items(found["items"])
 
 
+def _desktop_label(ctx) -> str:
+    task = ctx.db.get("tasks", ctx.task_id) if ctx.task_id else None
+    goal = ctx.db.get("goals", ctx.goal_id) if ctx.goal_id else None
+    return f"“{(task or goal or {}).get('title')}”" if (task or goal) else "a chat"
+
+
 async def h_computer_look(ctx, a):
     import asyncio
+    if not await computer.acquire_desktop(ctx.run_id, _desktop_label(ctx)):
+        return f"ERROR: the desktop is in use by {computer.desktop_holder()}; wait for it to finish, then try again"
     try:
         png = await asyncio.to_thread(vision.capture_screen)
     except RuntimeError as e:
@@ -510,6 +518,8 @@ async def h_computer_act(ctx, a):
     from .sentinel import COMPUTER_STOPPED
     if ctx.sentinel.computer_stopped():  # the emergency stop may have come while the approval card was open
         return f"DENIED: {COMPUTER_STOPPED}"
+    if not await computer.acquire_desktop(ctx.run_id, _desktop_label(ctx)):
+        return f"ERROR: the desktop is in use by {computer.desktop_holder()}; wait for it to finish, then try again"
     try:
         plan = computer_plan(ctx, a)
     except ValueError as e:

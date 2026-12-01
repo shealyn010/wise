@@ -18,7 +18,7 @@ from .brain import (ACCEPT_PROMPT, SUMMARIZER_PROMPT, SUMMARIZER_UNTRUSTED_NOTE,
                     ToolCall)
 from .config import Config
 from .db import DB
-from . import habits
+from . import computer, habits
 from .lang import say
 from .events import EventBus
 from .guard import detect_injection, wrap_untrusted
@@ -392,6 +392,7 @@ class Agent:
                               untrusted=ctx.untrusted_seen or None)
         finally:
             self._active -= 1
+            computer.release_desktop(ctx.run_id)  # one desktop: let the next run have it
             self.set_status("Idle" if self._active == 0 else "Working")
             self.bus.publish("run", thread_id=thread_id, running=False)
 
@@ -658,6 +659,7 @@ class Agent:
             raise
         finally:
             self._active -= 1
+            computer.release_desktop(ctx.run_id)  # one desktop: let the next run have it
             self.set_status("Idle" if self._active == 0 else "Working")
 
 

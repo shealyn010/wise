@@ -471,3 +471,37 @@ def scroll(amount, *, hwnd=0, pid=0, x=None, y=None) -> None:
 def open_app(name: str) -> None:
     script, env = open_job(name)
     _run(script, env)
+
+
+# -- one desktop, one user at a time ------------------------------------------------------------------------------
+# Mouse, keyboard and focus are shared: two runs clicking and typing at once would scramble each other. A run takes
+# the desktop with its first look or step and keeps it until it ends (release) or has been idle for LEASE_IDLE
+# seconds; any other run waits up to LEASE_WAIT seconds and then gets a "desktop busy" error to report.
+LEASE_IDLE = 60
+LEASE_WAIT = 30
+_lease = {"owner": None, "label": "", "last": 0.0}
+
+
+async def acquire_desktop(owner: str, label: str = "", wait: float | None = None) -> bool:
+    import asyncio
+    import time
+    deadline = time.monotonic() + (LEASE_WAIT if wait is None else wait)
+    while True:
+        now = time.monotonic()
+        if _lease["owner"] in (None, owner) or now - _lease["last"] > LEASE_IDLE:
+            if _lease["owner"] != owner or label:
+                _lease["label"] = label
+            _lease.update(owner=owner, last=now)
+            return True
+        if now >= deadline:
+            return False
+        await asyncio.sleep(0.25)
+
+
+def desktop_holder() -> str:
+    return _lease["label"] or "another task"
+
+
+def release_desktop(owner: str) -> None:
+    if _lease["owner"] == owner:
+        _lease.update(owner=None, label="", last=0.0)
