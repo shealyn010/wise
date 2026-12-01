@@ -245,6 +245,8 @@ class DemoBrain(Brain):
         self._system = system
         if not tools and system.startswith(SUMMARIZER_PROMPT[:40]):
             return self._summarize(messages[-1]["content"])
+        if not tools and system.startswith("You describe what is in an image"):  # offline vision
+            return BrainReply("（演示）屏幕上是一个打开的窗口，看不清更多细节。")
         if not tools and system.startswith("HABIT REFLECTION"):  # offline: each correction becomes one candidate
             body = messages[-1]["content"]
             known = body.split("Signals:", 1)[0]
@@ -439,6 +441,14 @@ class DemoBrain(Brain):
             if not results:
                 return call("todo_list")
             return BrainReply("Your to-dos:\n" + results[-1][1])
+
+        if re.search(r"(看|瞧|识别).{0,4}(我的)?屏幕|屏幕上|look at my screen|what's on my screen", low):
+            if not results:
+                return call("screen_look", question=text)
+            r = results[-1][1]
+            if r.startswith(("DENIED", "ERROR")):
+                return BrainReply("我没能看到你的屏幕：" + r.split(":", 1)[-1].strip())
+            return BrainReply(r.split("\n", 1)[-1])
 
         use = re.search(r"(?:use|switch to|activate)\s+avatar\s*#(\d+)|(?:用|换成|启用)\s*#(\d+)\s*(?:号)?(?:当|做|作为)?头像", low)
         if use:

@@ -55,6 +55,7 @@ I am {name}, a personal agent. My purpose is to make my user's life better.
 class Agent:
     def __init__(self, cfg: Config, db: DB, bus: EventBus, sentinel: Sentinel, brain: Brain):
         self.cfg, self.db, self.bus, self.sentinel, self.brain = cfg, db, bus, sentinel, brain
+        db.brain = brain  # tools that need a model of their own (vision) reach it here
         self.tools = TOOLS
         self.runs: dict[int, asyncio.Task] = {}
         self.parked: dict[asyncio.Task, tuple[int | None, int]] = {}  # task -> (thread_id, approval_id)

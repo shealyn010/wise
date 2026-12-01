@@ -13,6 +13,7 @@ from . import connectors as C
 from .db import DB
 from .events import EventBus
 from . import avatar as AV
+from . import vision
 from .guard import filter_sensitive_email, wrap_untrusted
 from .sentinel import SURROGATE_RE, Action, Sentinel
 
@@ -315,6 +316,27 @@ async def h_proactive_prefs(ctx, a):
     s = proactive.put(ctx.db, change)
     ctx.db.log("settings", "Updated proactive preferences", ctx.run_id)
     return f"Saved. Wants: {s['likes'] or '-'} | Doesn't want: {s['dislikes'] or '-'} | Look-back: {s['lookback']}"
+
+
+async def h_screen_look(ctx, a):
+    import asyncio
+    try:
+        png = await asyncio.to_thread(vision.capture_screen)
+    except RuntimeError as e:
+        return f"ERROR: {e}"
+    brain = getattr(ctx.db, "brain", None)
+    if brain is None:
+        return "ERROR: no vision model is configured"
+    try:
+        answer, usage = await vision.describe(brain, png, str(a.get("question", "")))
+    except Exception as e:
+        return f"ERROR: the vision model failed ({type(e).__name__})"
+    ctx.db.insert("brain_usage", ts=ctx.db.clock.now(), run_id=ctx.run_id, thread_id=ctx.thread_id, role="vision",
+                  brain=getattr(brain, "label", getattr(brain, "name", "brain")),
+                  prompt_tokens=int(usage.get("prompt_tokens", 0)), completion_tokens=int(usage.get("completion_tokens", 0)),
+                  reason="screen_look")
+    ctx.db.log("tool", "Looked at your screen", ctx.run_id)
+    return f"(what the screen shows, described by the vision model)\n{answer}" if answer else "ERROR: no answer about the image"
 
 
 async def h_avatar_get(ctx, a):
@@ -794,6 +816,12 @@ def build_tools() -> dict[str, Tool]:
              _act("self", "proactive_prefs", "write", "proactive",
                   lambda a: "Update what I bring up on my own: "
                             + "; ".join(f"{k}: {a[k]}" for k in ("likes", "dislikes", "lookback") if a.get(k) is not None))),
+        Tool("screen_look", "Look at the user's screen: takes a screenshot (the user must approve each time) and "
+             "answers a question about what is visible. Use when the user asks about something on their screen.",
+             _obj({"question": S}), h_screen_look,
+             _act("screen", "capture", "read", "screen",
+                  lambda a: f"Take a screenshot and look at: {str(a.get('question') or 'your screen')[:150]}"),
+             reads_user_data=True, untrusted=True),
         Tool("avatar_get", "Your own avatar: the active one and recent candidates; with id, that avatar's SVG source.",
              _obj({"id": I}), h_avatar_get),
         Tool("avatar_create", "Draw a new avatar for yourself as a square SVG (basic shapes and gradients only; "

@@ -557,9 +557,16 @@
     "confirm must be true/false": "确认值必须是对或不对",
     "Confirmed a learned habit": "确认了一条学到的习惯",
     "Rejected a learned habit": "否定了一条学到的习惯",
-    "I think I learned a few things. Right?": "我学到了几件事，对吗？"
+    "I think I learned a few things. Right?": "我学到了几件事，对吗？",
+    "Screen": "屏幕",
+    "this takes a screenshot of your screen and sends it to the vision model": "这会给你的屏幕截图，并发给看图模型识别",
+    "Looked at your screen": "看了一眼你的屏幕"
   },
   "patterns": [
+    [
+      "Take a screenshot and look at: (.+)",
+      "截屏并查看：$1"
+    ],
     [
       "(\\d+) new — confirm them in the chat",
       "学到 $1 条新的，请在聊天里确认"

@@ -42,8 +42,9 @@ CONNECTORS = {
     "web": {"label": "Web browsing", "classes": ["egress"]},
     # The agent's own persistent state: memory files, scheduled tasks, artifacts.
     "self": {"label": "Agent memory & tasks", "classes": ["write"]},
+    "screen": {"label": "Screen", "classes": ["read"]},
 }
-ALWAYS_ON = {"web", "self"}
+ALWAYS_ON = {"web", "self", "screen"}
 # Stand-in for a malicious-site list.
 BLOCKED_HOSTS = {"malware.test", "phishing.example", "evil.example"}
 SURROGATE_RE = re.compile(r"wsp_sur_[0-9a-f]{16}")
@@ -191,6 +192,11 @@ class Sentinel:
                 return Decision("ask", "this changes how your agent looks everywhere", ["once"])
         if self._matching_grant(action):
             return Decision("allow", "matches an existing grant")
+        if action.connector == "screen":
+            # A screenshot can show anything private and leaves the machine (to the vision model): always the
+            # user's call; at most "for 1 hour", never "always".
+            return Decision("ask", "this takes a screenshot of your screen and sends it to the vision model",
+                            ["once", "hour"])
         if action.action_class == "purchase":
             return Decision("ask", "every purchase needs your approval", ["once"])
         if action.connector == "self":
