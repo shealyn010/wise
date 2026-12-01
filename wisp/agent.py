@@ -34,6 +34,7 @@ STATUS_LABELS = {
     "mail_list": "Checking your inbox", "mail_read": "Reading an email", "mail_send": "Sending an email",
     "calendar_list": "Looking at your calendar", "calendar_create": "Updating your calendar",
     "web_fetch": "Browsing the web", "shop_search": "Searching stores", "shop_buy": "Checking out",
+    "weather": "Checking the weather",
     "artifact_create": "Building an artifact", "artifact_update": "Updating an artifact",
     "goal_create": "Planning your goal", "task_schedule": "Scheduling background work",
     "memory_write": "Updating memory", "memory_read": "Recalling memory", "file_write": "Writing a file",
@@ -562,6 +563,7 @@ class Agent:
         return fixed.content.strip() if fixed.content and not fixed.tool_calls else candidate
 
     async def execute_tool(self, ctx: RunContext, name: str, args: dict, approval_thread: int | None) -> str:
+        ctx.call_tool = lambda tool_name, tool_args: self.execute_tool(ctx, tool_name, tool_args, approval_thread)
         tool = self.tools.get(name)
         if tool is None:
             ctx.escalate = f"unknown tool {name!r}"

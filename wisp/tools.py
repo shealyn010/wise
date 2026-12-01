@@ -16,6 +16,7 @@ from .events import EventBus
 from . import avatar as AV
 from . import computer
 from . import vision
+from . import weather
 from .guard import filter_sensitive_email, wrap_untrusted
 from .sentinel import SURROGATE_RE, Action, Sentinel
 
@@ -67,6 +68,7 @@ class RunContext:
     effect_counts: dict[str, int] = field(default_factory=dict)
     workflow_accounted_tokens: int = 0
     request: str = ''
+    call_tool: Callable[[str, dict], Awaitable[str]] | None = None  # guarded nested requests, bound by Agent
 
     @property
     def files_dir(self) -> Path:
@@ -1163,6 +1165,11 @@ def build_tools() -> dict[str, Tool]:
              _obj({"title": S, "start": S, "end": S, "location": S}, ["title", "start"]), h_calendar_create,
              _act("calendar", "create", "write", "",
                   lambda a: f"Add “{a.get('title')}” to your calendar at {a.get('start')}"), validate=_need_iso),
+        Tool("weather", "Get a city's weather using Open-Meteo (no key). Returns 1..7 local dates starting today, "
+             "with conditions, temperatures and rain probabilities. Prefer this to trying weather websites. "
+             "For ambiguous names include the country or region; inspect the resolved location.",
+             _obj({"city": S, "days": {"type": "integer", "minimum": 1, "maximum": 7}}, ["city"]),
+             weather.lookup, None, untrusted=True, validate=weather.validate),
         Tool("web_fetch", "Fetch a web page or call a web API. Use surrogate tokens from secret_list in headers.",
              _obj({"url": S, "method": S, "headers": {"type": "object"}, "body": S}, ["url"]), h_web_fetch,
              None, untrusted=True, validate=_need_safe_url),

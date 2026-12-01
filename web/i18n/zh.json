@@ -1,5 +1,6 @@
 {
   "strings": {
+    "Checking the weather": "查询天气",
     "Mailboxes": "邮箱列表",
     "Speaking up on its own": "主动推送",
     "Background work is checked against what's true now before it reaches you: if the reason is gone or you already know, it stays quiet. Things it may do without asking are your standing permissions under Permissions.": "后台做好的东西发给你之前，会先对照现在的实际情况再核对一遍：理由已经不成立、或者你已经知道了，就不发。哪些事可以不问就做，看下面「权限」里的长期授权。",
