@@ -270,6 +270,8 @@ function renderMessage(m) {
       <button data-avatar-use="${id}" ${live ? "disabled" : ""}>${live ? "In use" : "Use this avatar"}</button></div></div>`;
   }
   if (m.kind === "options") return `<div class="options"><span>${esc(m.content)}</span><div class="row">${(m.meta.options || []).map((o) => `<button data-option="${esc(o)}">${esc(o)}</button>`).join("")}</div></div>`;
+  // A reminder is the user's own words at the time they chose: one plain line, no "from your task" label or feedback.
+  if (m.kind === "proactive" && m.meta.origin === "reminder") return `<div class="msg proactive"><div class="md">${md(m.content)}</div></div>`;
   if (m.kind === "proactive") {
     const via = { lookback: "From looking back at our chat", look: "From my check-in", goal: "From your goal" }[m.meta.origin];
     // Feedback is a habit-learning signal: the user's own click (👎 / "don't send this kind" teach what not to push).
@@ -816,14 +818,23 @@ async function renderDrawer() {
     body.innerHTML = acts.length ? acts.map((a) => `<div class="act k-${a.kind}"><time>${agoText(a.ts)}</time><span>${esc(a.summary)}</span></div>`).join("")
       : `<div class="empty">Nothing yet. Everything ${esc(S.profile.name)} does will be logged here.</div>`;
   } else if (S.drawerTab === "upcoming") {
-    const tasks = await GET("/api/tasks");
-    body.innerHTML = tasks.length ? tasks.map((t) => `<div class="task" data-task="${t.id}">
+    const [tasks, rems] = await Promise.all([GET("/api/tasks"), GET("/api/reminders").catch(() => [])]);
+    const remHTML = rems.length ? `<h3 class="cat">Reminders</h3>` + rems.map((r) => `<div class="task" data-reminder="${Number(r.id)}">
+      <div class="row" style="justify-content:space-between"><b data-no-i18n>${esc(r.text)}</b><span class="faint" data-no-i18n>${esc(r.when)}</span></div>
+      <div class="row" style="margin-top:6px"><button class="link" data-r="cancel" style="color:var(--deny)">Cancel</button></div></div>`).join("") : "";
+    body.innerHTML = remHTML + (tasks.length ? tasks.map((t) => `<div class="task" data-task="${t.id}">
       <div class="row" style="justify-content:space-between"><b>${esc(t.title)}</b><span class="faint">${every(t.interval_minutes)}</span></div>
       <div class="faint">${t.enabled ? `Next run ${until(t.next_run)}` : "Paused"}</div>
       <div class="row" style="margin-top:6px">${t.running ? `<button class="ghost" data-t="stop">Stop</button>` : `<button class="ghost" data-t="run">Run now</button>`}<button class="link" data-t="toggle">${t.enabled ? "Pause" : "Resume"}</button><button class="link" data-t="delete" style="color:var(--deny)">Delete</button></div>
       ${t.runs.length ? `<details class="runs"><summary>Recent runs</summary>${t.runs.map((r) => `<p>${agoText(r.started)}${r.surfaced ? ", told you" : ", kept quiet"}: ${esc(r.summary.slice(0, 200))}</p>`).join("")}</details>` : ""}
-    </div>`).join("") : `<div class="empty">No background tasks. Ask something like “Monitor my inbox every hour”.</div>`;
+    </div>`).join("") : `<div class="empty">No background tasks. Ask something like “Monitor my inbox every hour”.</div>`);
     body.onclick = async (e) => {
+      const rb = e.target.closest("[data-r]");
+      if (rb) {
+        try { await api("DELETE", `/api/reminders/${Number(rb.closest("[data-reminder]").dataset.reminder)}`); }
+        catch (err) { toast(err.message); }
+        return renderDrawer();
+      }
       const b = e.target.closest("[data-t]");
       if (!b) return;
       const id = b.closest("[data-task]").dataset.task;
@@ -951,7 +962,7 @@ function connectEvents() {
       case "tasks": refreshState(); break;
       case "computer": if (S.view === "settings") viewSettings(); break;
     }
-    if (!$("#drawer").hidden && ["activity", "upcoming"].includes(S.drawerTab) && ["status", "tasks", "approval", "run"].includes(e.type)) {
+    if (!$("#drawer").hidden && ["activity", "upcoming"].includes(S.drawerTab) && ["status", "tasks", "approval", "run", "reminders"].includes(e.type)) {
       clearTimeout(connectEvents._d); connectEvents._d = setTimeout(renderDrawer, 300);
     }
   };

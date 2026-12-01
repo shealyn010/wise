@@ -156,6 +156,11 @@ CREATE TABLE IF NOT EXISTS todos (
     id INTEGER PRIMARY KEY, text TEXT NOT NULL, due TEXT NOT NULL DEFAULT '', done INTEGER NOT NULL DEFAULT 0,
     source TEXT NOT NULL DEFAULT 'user', untrusted INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, done_at REAL
 );
+-- One-time reminders (wisp/reminders.py): pushed as written at `due`; untrusted: set after outside content was read.
+CREATE TABLE IF NOT EXISTS reminders (
+    id INTEGER PRIMARY KEY, text TEXT NOT NULL, due REAL NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+    created REAL NOT NULL, sent REAL, untrusted INTEGER NOT NULL DEFAULT 0, thread_id INTEGER
+);
 -- Workflows (LangGraph engine, wisp/workflows.py): one row per workflow, one per node, and the side effects done
 -- inside nodes (idempotency: a retried node never repeats a write, purchase or computer action).
 CREATE TABLE IF NOT EXISTS workflows (

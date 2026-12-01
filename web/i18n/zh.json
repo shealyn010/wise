@@ -620,7 +620,8 @@
     "Cancelled": "已取消",
     "Skipped": "已跳过",
     "Not found": "找不到了",
-    "No workflows yet. Ask for something with several parts (e.g. compare three options) and it runs them in parallel.": "还没有工作流。提一个包含几部分的请求（比如对比三个选项），它会并行去做。"
+    "No workflows yet. Ask for something with several parts (e.g. compare three options) and it runs them in parallel.": "还没有工作流。提一个包含几部分的请求（比如对比三个选项），它会并行去做。",
+    "Reminders": "提醒"
   },
   "patterns": [
     ["Give (.+) something to do", "给 $!1 安排一件事"],

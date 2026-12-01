@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import re
 
-from . import habits, handoff, proactive
+from . import habits, handoff, proactive, reminders
 from .agent import Agent
 from .connectors import mail_matches
 from .db import DB
@@ -99,6 +99,7 @@ class Scheduler:
         """Start every due task and goal wake-up. They run independently, so one waiting for approval
         blocks no other."""
         now = now or self.db.clock.now()
+        await reminders.fire_due(self.agent, now)  # instant, no model run: before anything slower
         self.process_events(now)
         if self.db.one("SELECT 1 FROM handoffs WHERE status IN ('waiting','pending') LIMIT 1") and (
                 proactive.in_window(self.db) or self.db.one("SELECT 1 FROM handoffs WHERE status='pending' LIMIT 1")):

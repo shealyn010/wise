@@ -826,6 +826,20 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         await agent.send(tid, f"Let's talk about my goal “{g['title']}” (goal #{gid}). Review progress on goal #{gid}.")
         return db.get("threads", tid)
 
+    # ---------------------------------------------------------------- one-time reminders
+    @app.get("/api/reminders")
+    def list_reminders():
+        from . import reminders
+        return [{**r, "when": reminders.when_text(db, r["due"])} for r in reminders.pending(db)]
+
+    @app.delete("/api/reminders/{rid}")
+    def cancel_reminder(rid: int):
+        from . import reminders
+        if not reminders.cancel(db, rid):
+            raise HTTPException(404, "no such pending reminder")
+        bus.publish("reminders")
+        return {"ok": True}
+
     # ---------------------------------------------------------------- tasks (upcoming)
     @app.get("/api/tasks")
     def tasks():

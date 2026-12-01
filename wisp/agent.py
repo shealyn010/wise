@@ -177,6 +177,8 @@ class Agent:
             "(the user's own; use it for every date and time you mention).",
             "Use tools to actually do things. Return results in chat when they can be explained there. Create files, "
             "artifacts or to-dos only when the user's task explicitly needs them; structured output alone is not a reason.",
+            "One-off reminders ('remind me in 10 minutes / at 18:30 to …'): call remind with a short text in the "
+            "user's words, then confirm in one line. Only recurring work is a scheduled task.",
             "Finish the user's goal yourself. When the next step is clearly useful and cheap to undo (looking "
             "something up, reading, comparing, organising or drafting), do it now in this same turn "
             "instead of offering it; never end a reply with offers like 'want me to…?' / '要不要我…？'. Ask only when "

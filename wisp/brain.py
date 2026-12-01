@@ -265,7 +265,7 @@ class DemoBrain(Brain):
         if not tools and system.startswith(ACCEPT_PROMPT[:40]):
             open_steps = re.findall(r"^\[\d+\] ○ ", messages[-1]["content"], re.M)
             return BrainReply("REJECT: steps are still open" if open_steps else "ACCEPT")
-        flow = self._workflow(messages, tools)
+        flow = self._workflow(messages, tools) or self._reminder(messages, tools)
         if flow is not None:
             return flow
         chinese = "简体中文" in system  # Chinese mode: the agent's system prompt asks for Simplified Chinese
@@ -289,6 +289,34 @@ class DemoBrain(Brain):
         text = messages[i]["content"]
         results = [(m.get("name", ""), m["content"]) for m in messages[i + 1:] if m["role"] == "tool"]
         return self._answer(text, results, chinese)
+
+    def _reminder(self, messages: list[dict], tools: list[dict]) -> BrainReply | None:
+        """Offline one-time reminders: "remind me in 10 minutes to X" / "两分钟后提醒我X" -> remind."""
+        if "remind" not in {t["function"]["name"] for t in tools}:
+            return None
+        i = _last_user_index(messages)
+        if i < 0:
+            return None
+        text = messages[i]["content"].strip()
+        nums = {"一": 1, "两": 2, "二": 2, "三": 3, "四": 4, "五": 5, "十": 10, "半": 0.5}
+        m = re.match(r"^remind me in (\d+) (minutes?|hours?) to (.+?)[.!]?$", text, re.I)
+        z = re.match(r"^(\d+|[一两二三四五十半])\s*(?:个)?(分钟|小时)后提醒我(.+?)[。.!！]?$", text)
+        if m:
+            when, what, zh_ = f"+{m.group(1)}{m.group(2)[0].lower()}", m.group(3), False
+        elif z:
+            n = z.group(1)
+            n = n if n.isdigit() else str(nums[n]) if nums[n] >= 1 else "30"
+            unit = "m" if z.group(2) == "分钟" or z.group(1) == "半" else "h"
+            when, what, zh_ = f"+{n}{unit}", z.group(3).strip(), True
+        else:
+            return None
+        results = [x for x in messages[i + 1:] if x["role"] == "tool"]
+        if not results:
+            return BrainReply(tool_calls=[ToolCall("remind", {"text": what, "when": when})])
+        out = results[-1]["content"]
+        if out.startswith(("ERROR", "DENIED")):
+            return BrainReply(out)
+        return BrainReply(("好的，到时提醒你：" if zh_ else "Okay, I'll remind you: ") + what)
 
     def _workflow(self, messages: list[dict], tools: list[dict]) -> BrainReply | None:
         """Offline workflows: "对比一下 A、B、C" / "compare A, B and C" -> one parallel step per item plus a summary
