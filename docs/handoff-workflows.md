@@ -15,11 +15,19 @@ LangGraph 已装在 `.venv`：langgraph 1.2.24、langgraph-checkpoint-sqlite 3.1
 - [x] 7. `web/app.js`：工作流列表在"目标"页底部（renderWorkflows），聊天里的计划确认卡片（kind `workflow_plan`，hydrateWorkflowCard），`workflows` SSE 实时刷新；`web/i18n/zh.json` 中文；审批卡来源文案在 `web/approval-text.js`
 - [x] 8. `wisp/brain.py` DemoBrain 离线路由（`_workflow`）
 - [x] 9. `tests/test_workflows.py`（30 个，全过；全量 Python 测试 585+ 全过，JS 6 个文件全过）
-- [x] 10. README 一节 + `docs/engineering-notes.md` 第 18 节 + 更新记录；提交并推送
+- [x] 10. README 一节 + `docs/engineering-notes.md` 第 18 节 + 更新记录；已提交并推送（08ab162）
 - [ ] 11. 安全/正确性审查并修复（见文末清单）—— 还没做。建议重点看：`_heartbeat` 里 call_soon 中止工作流的时序；`_abort` 和节点 CancelledError 分支之间 token 是否重复计数；幂等检查放在 Sentinel deny 之后、ask 之前是否合适；恢复时 review=2 的工作流卡片不重复发
 - [ ] 12. 在真实 Wise 里实测（"对比一下 A、B、C"），需要重启桌面端加载新代码；看计划卡片（6 个以上步骤或用到桌面时出现）、"目标"页工作流列表是否实时刷新、中文是否完整
 
 已知未做 / 可改进：工作流视图是放在"目标"页底部的一个区块，没有单独导航项；文件写锁只是资源名互斥（`file:<path>`），没有接到 file_write 工具上自动推断。
+
+## 我（Claude）已做的自查
+- 修了：工作流节点里的鼠标键盘操作原来能选"整个回复/1 小时"，现在和后台任务一样只给"仅此一次"（`sentinel.py` 的 computer 规则看 `action.source`），有测试。
+- 看过没问题：取消时 token 不会重复计数（节点 CancelledError 分支先结算并移出 live，`_abort` 只补剩下的）；计划确认只能通过 API（需要 X-Wisp 头）resume，没有工具能做。
+- 留给审查：`_matching_grant` 在 computer 规则之前，聊天里给过的"1 小时"电脑授权会放行工作流节点的电脑操作——这和现有后台任务一样（不是新回归），要不要收紧由你判断。
+
+## 给 Codex 的一句话
+读 `docs/handoff-workflows.md`，从第 11 项开始：按文末清单审查 LangGraph 工作流引擎（`wisp/workflows.py` 和 `wisp/agent.py`、`wisp/tools.py`、`wisp/sentinel.py`、`web/app.js` 里的相关改动，提交 a661afc..08ab162），修真问题并各加测试，全部测试通过后提交推送并在 `docs/engineering-notes.md` 第 18 节补"审查修复"；然后做第 12 项实测。
 
 ## 硬规则（不能破坏）
 
