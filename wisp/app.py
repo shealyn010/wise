@@ -490,6 +490,25 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         db.log("settings", f"Set {c} {cls} to {mode}")
         return permissions()
 
+    # Emergency stop for computer control: Ctrl+Alt+End (desktop app), the tray menu or Settings.
+    @app.get("/api/computer")
+    def computer_state():
+        return {"stopped": sentinel.computer_stopped()}
+
+    @app.post("/api/computer/stop")
+    async def computer_stop():  # on the event loop: it resolves the waiting approvals
+        denied = sentinel.set_computer_stopped(True)
+        db.log("settings", "Computer control stopped (emergency stop)")
+        bus.publish("computer", stopped=True)
+        return {**computer_state(), "denied": denied}
+
+    @app.post("/api/computer/resume")
+    def computer_resume():
+        sentinel.set_computer_stopped(False)
+        db.log("settings", "Computer control turned back on")
+        bus.publish("computer", stopped=False)
+        return computer_state()
+
     @app.delete("/api/grants/{gid}")
     def revoke(gid: int):
         need(db.get("grants", gid), "grant")

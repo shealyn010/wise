@@ -24,9 +24,13 @@ function iconBitmap(hex = '#7c5cff', size = 32) {
 
 const LABELS = {
   en: { soul: 'Soul (personality)', memory: 'Memory', open: 'Open Wisp', goals: 'Goals', pause: 'Pause proactive messages', show: 'Show pet', hide: 'Hide pet',
-        showBoard: 'Show to-do board', hideBoard: 'Hide to-do board', login: 'Start with Windows', quit: 'Quit Wisp', tip: 'Wisp' },
+        showBoard: 'Show to-do board', hideBoard: 'Hide to-do board', login: 'Start with Windows', quit: 'Quit Wisp', tip: 'Wisp',
+        stopComputer: 'Stop computer control (Ctrl+Alt+End)', computerStopped: 'Stopped controlling the computer',
+        computerStopFailed: 'Could not reach Wisp to stop computer control' },
   zh: { soul: '灵魂（性格与指令）', memory: '记忆', open: '打开 Wisp', goals: '目标', pause: '暂停主动消息', show: '显示桌宠', hide: '隐藏桌宠',
-        showBoard: '显示待办挂件', hideBoard: '隐藏待办挂件', login: '开机启动', quit: '退出 Wisp', tip: 'Wisp' },
+        showBoard: '显示待办挂件', hideBoard: '隐藏待办挂件', login: '开机启动', quit: '退出 Wisp', tip: 'Wisp',
+        stopComputer: '停止操作电脑（Ctrl+Alt+End）', computerStopped: '已停止操作电脑',
+        computerStopFailed: '联系不上 Wisp，没能停止操作电脑' },
 };
 
 // Menu template (plain data). `act` names an action main.js carries out.
@@ -42,6 +46,8 @@ function menuTemplate({ language = 'en', paused = false, petVisible = true, boar
     { label: boardVisible ? t.hideBoard : t.showBoard, act: 'toggle-board' },
     { label: t.pause, type: 'checkbox', checked: paused, act: 'pause' },
     { label: t.login, type: 'checkbox', checked: openAtLogin, act: 'login' },
+    { type: 'separator' },
+    { label: t.stopComputer, act: 'stop-computer' },
     { type: 'separator' },
     { label: t.quit, act: 'quit' },
   ];

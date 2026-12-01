@@ -16,7 +16,8 @@ test('tray icon is the spirit in the profile colour', () => {
 
 test('menu follows language and current state', () => {
   const en = menuTemplate({ language: 'en', paused: true, petVisible: true, openAtLogin: false });
-  assert.deepEqual(en.filter(i => i.act).map(i => i.act), ['open', 'goals', 'soul', 'memory', 'toggle-pet', 'toggle-board', 'pause', 'login', 'quit']);
+  assert.deepEqual(en.filter(i => i.act).map(i => i.act), ['open', 'goals', 'soul', 'memory', 'toggle-pet', 'toggle-board', 'pause', 'login', 'stop-computer', 'quit']);
+  assert.equal(en.find(i => i.act === 'stop-computer').label, 'Stop computer control (Ctrl+Alt+End)');
   assert.equal(en.find(i => i.act === 'toggle-pet').label, 'Hide pet');
   assert.equal(en.find(i => i.act === 'pause').checked, true);
   assert.equal(en.find(i => i.act === 'login').checked, false);
@@ -25,6 +26,13 @@ test('menu follows language and current state', () => {
   assert.equal(zh.find(i => i.act === 'toggle-board').label, '显示待办挂件');
   assert.equal(zh.find(i => i.act === 'login').label, '开机启动');
   assert.equal(zh.find(i => i.act === 'memory').label, '记忆');
+  assert.equal(zh.find(i => i.act === 'stop-computer').label, '停止操作电脑（Ctrl+Alt+End）');
   assert.equal(zh.find(i => i.act === 'login').checked, true);
   assert.equal(menuTemplate({ language: 'fr' })[0].label, 'Open Wisp');
+});
+
+test('the emergency stop has its notification text in both languages', () => {
+  const { LABELS } = require('../../desktop/tray.cjs');
+  assert.equal(LABELS.zh.computerStopped, '已停止操作电脑');
+  assert.ok(LABELS.en.computerStopped && LABELS.en.computerStopFailed && LABELS.zh.computerStopFailed);
 });

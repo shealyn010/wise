@@ -45,7 +45,7 @@ def test_onboarding_sets_identity_connectors_tasks_and_ideas(client):
     p = onboard(client)
     assert p["name"] == "Nova" and p["onboarded"] == 1
     conns = {c["id"]: c["connected"] for c in client.get("/api/connections").json()}
-    assert conns == {"mail": True, "calendar": True, "shop": True, "web": True, "screen": True}
+    assert conns == {"mail": True, "calendar": True, "shop": True, "web": True, "screen": True, "computer": True}
     tasks = client.get("/api/tasks").json()
     assert [t["title"] for t in tasks] == ["Watch my inbox"]
     assert client.get("/api/ideas").json()

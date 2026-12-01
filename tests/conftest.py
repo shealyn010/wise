@@ -49,6 +49,18 @@ def no_quiet_hours(monkeypatch):
     monkeypatch.setitem(proactive.DEFAULTS, "habits", False)  # the nightly reflection is tested explicitly
 
 
+@pytest.fixture(autouse=True)
+def no_real_desktop(monkeypatch):
+    """No test may move the real mouse, type on the real desktop or read its windows: every PowerShell call made by
+    wisp.computer fails unless a test replaces the desktop functions itself."""
+    from wisp import computer
+
+    def refuse(*a, **k):
+        raise RuntimeError("the real desktop is off limits in tests")
+    monkeypatch.setattr(computer, "_run", refuse)
+    monkeypatch.setattr("wisp.tools.COMPUTER_SETTLE", 0)
+
+
 class Stack:
     def __init__(self, cfg, brain=None, resolver=None, clock=None):
         self.cfg = cfg

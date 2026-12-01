@@ -406,6 +406,18 @@ class DemoBrain(Brain):
                 "in the background, build little apps (trackers, planners), browse the web and shop — and I'll "
                 "always check with you before anything hard to undo.")
 
+        notepad = re.match(r"^open notepad and type (.+)$", text.strip(), re.I | re.S)
+        if notepad:  # computer control, offline: open the app, type into the focused window, report
+            done = [r for n, r in results if n == "computer_act"]
+            failed = next((r for r in done if r.startswith(("DENIED", "ERROR"))), None)
+            if failed:
+                return BrainReply("I couldn't do that on your computer: " + failed.split(":", 1)[-1].strip())
+            if not done:
+                return call("computer_act", action="open_app", app="notepad")
+            if len(done) == 1:
+                return call("computer_act", action="type", text=notepad.group(1).strip())
+            return BrainReply(f"Opened Notepad and typed “{notepad.group(1).strip()}”.")
+
         if low.startswith("remember") or low.startswith("note that"):
             fact = re.sub(r"^(remember|note)( that)?\s*", "", text.strip(), flags=re.I).rstrip(".")
             if not results:

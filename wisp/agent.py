@@ -32,6 +32,8 @@ STATUS_LABELS = {
     "artifact_create": "Building an artifact", "artifact_update": "Updating an artifact",
     "goal_create": "Planning your goal", "task_schedule": "Scheduling background work",
     "memory_write": "Updating memory", "memory_read": "Recalling memory", "file_write": "Writing a file",
+    "screen_look": "Looking at your screen", "computer_look": "Looking at your screen",
+    "computer_act": "Using your computer",
 }
 # Context compression (P2): past COMPRESS_AT messages (or COMPRESS_CHARS characters) since the last summary,
 # older messages are folded into a rolling per-thread summary and only the latest KEEP_RECENT stay verbatim.
@@ -170,6 +172,10 @@ class Agent:
             "Sentinel enforces permissions. If a tool returns DENIED, accept it and tell the user briefly.",
             "Never ask for passwords or card numbers; credentials are stored securely and exposed to you only as "
             "surrogate tokens (see secret_list).",
+            "Operating the user's computer: call computer_look first, then computer_act one step at a time, targeting "
+            "controls by their [id] from the latest list rather than by x,y. After every step check the refreshed list "
+            "(or look again) that it did what you meant. If something is blocked, unexpected or denied, stop and tell "
+            "the user. Never type passwords; payments, sign-ins and confirming file deletions stay with the user.",
         ]
         remembered = self.memory_text() if memory else ""
         if remembered:
@@ -471,6 +477,8 @@ class Agent:
         self.db.log("tool", activity_line(name, args), ctx.run_id, tool=name, args=describe_args(args))
         try:
             problem = tool.validate(args) if tool.validate else None
+            if not problem and tool.check:
+                problem = tool.check(ctx, args)
         except Exception as e:  # a malformed argument must not take the whole run down
             problem = f"invalid arguments ({e})"
         if problem:
@@ -502,6 +510,11 @@ class Agent:
                         # The conversation isn't turn-based: if the user says something new while we wait,
                         # park this action (it finishes by itself once approved) and keep talking.
                         if ctx.has_new_message and ctx.has_new_message():
+                            if action.connector == "computer":
+                                # Never run a mouse/keyboard step later, on a screen that has moved on.
+                                self.sentinel.expire(approval["id"])
+                                return ("ERROR: the user sent a new message, so this computer action was cancelled. "
+                                        "Read their message first; look at the screen again before acting.")
                             self._park(waiter, ctx, tool, args, approval)
                             return (f"PENDING: waiting for the user's approval (request #{approval['id']}). "
                                     "It will run automatically if they approve and they'll see the outcome. "

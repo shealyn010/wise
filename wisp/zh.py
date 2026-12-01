@@ -42,6 +42,8 @@ _REPLY_PATTERNS = [
     (re.compile(r"^Created the space “(.*)”\..*", re.S), r"空间「\1」建好了，在侧栏里。空间里的对话都会遵循它的说明。"),
     (re.compile(r"^Okay — I didn't create the space\.$", re.S), "好的，没有创建空间。"),
     (re.compile(r"^Next step: (.*)$", re.S), r"下一步：\1"),
+    (re.compile(r"^Opened Notepad and typed “(.*)”\.$", re.S), r"已打开记事本，并输入了「\1」。"),
+    (re.compile(r"^I couldn't do that on your computer: (.*)$", re.S), r"没能在电脑上完成：\1"),
     (re.compile(r"^All steps are done — time to celebrate!$", re.S), "所有步骤都完成了，庆祝一下吧！"),
     (re.compile(r"^Here's what's new in your inbox:\n(.*)$", re.S), None),
     (re.compile(r"^Inbox zero — nothing unread\.$", re.S), "收件箱清空了，没有未读邮件。"),
@@ -78,6 +80,11 @@ def to_english(text: str) -> str:
             msg = msg.strip("：:，,; ")
             return f"Email {addr}: {msg}"
         return f"Email {addr}"
+
+    # b2. computer control: open Notepad and type something
+    m = re.match(r"^(?:请)?(?:帮我)?打开记事本[，,、。\s]*(?:然后|并且|并|再)?[\s，,]*(?:写上|写|输入|打上|打)[\s：:]*(.+)$", s, re.S)
+    if m:
+        return f"Open notepad and type {m.group(1).strip()}"
 
     # c. URL
     if "http://" in s or "https://" in s:

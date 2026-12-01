@@ -13,6 +13,7 @@ from . import connectors as C
 from .db import DB
 from .events import EventBus
 from . import avatar as AV
+from . import computer
 from . import vision
 from .guard import filter_sensitive_email, wrap_untrusted
 from .sentinel import SURROGATE_RE, Action, Sentinel
@@ -49,6 +50,10 @@ class RunContext:
     call_sigs: set = field(default_factory=set)
     cap_escalated: bool = False
     force_planner: bool = False  # the user asked for the stronger model for this request ("/pro ...")
+    # Computer control: the latest numbered element list (computer_look / computer_act) and actions taken this run.
+    screen_items: list | None = None
+    screen_window: str = ""
+    computer_actions: int = 0
 
     @property
     def files_dir(self) -> Path:
@@ -69,6 +74,7 @@ class Tool:
     reads_user_data: bool = False
     untrusted: bool = False  # output comes from outside and must be labelled
     validate: Callable[[dict], str | None] | None = None  # argument check run before asking Sentinel
+    check: Callable[[RunContext, dict], str | None] | None = None  # like validate, but sees the run (before Sentinel)
 
     def schema(self) -> dict:
         return {"type": "function", "function": {"name": self.name, "description": self.description,
@@ -337,6 +343,175 @@ async def h_screen_look(ctx, a):
                   reason="screen_look")
     ctx.db.log("tool", "Looked at your screen", ctx.run_id)
     return f"(what the screen shows, described by the vision model)\n{answer}" if answer else "ERROR: no answer about the image"
+
+
+# -- computer control -------------------------------------------------------------------
+COMPUTER_ACTIONS = ("click", "double_click", "right_click", "type", "key", "scroll", "open_app")
+COMPUTER_CAP = 40  # computer actions per run
+COMPUTER_SETTLE = 0.6  # seconds for the window to react before reading it again
+CLICKS = {"click": ("left", False, "click"), "double_click": ("left", True, "double-click"),
+          "right_click": ("right", False, "right-click")}
+
+
+def _q(text: str, limit: int = 60) -> str:
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def format_items(items: list[dict]) -> str:
+    if not items:
+        return "(no clickable or editable controls found in this window)"
+    out = []
+    for it in items:
+        extra = (" (password field)" if it.get("password") else "") + ("" if it.get("enabled", True) else " (disabled)")
+        out.append(f"[{it['id']}] {it['type']} “{it['name']}” at {it['x']},{it['y']}{extra}")
+    return "\n".join(out)
+
+
+def computer_plan(ctx: RunContext, a: dict) -> dict:
+    """Resolve a computer_act call into what will happen. Raises ValueError with a message for the model."""
+    act = a.get("action")
+    if act not in COMPUTER_ACTIONS:
+        raise ValueError(f"action must be one of {', '.join(COMPUTER_ACTIONS)}")
+    win = ctx.screen_window
+    el = None
+    if a.get("element") is not None:
+        try:
+            eid = int(a["element"])
+        except (TypeError, ValueError):
+            raise ValueError("element must be a number from the computer_look list")
+        el = next((it for it in ctx.screen_items or [] if it["id"] == eid), None)
+        if el is None:
+            raise ValueError(f"unknown element {eid}: call computer_look first")
+    where = f"“{_q(el['name'])}” ({el['type']}) in “{_q(win)}”" if el else ""
+    plan = {"action": act, "element": el, "password": bool(el and el.get("password")), "x": None, "y": None}
+    if act in CLICKS:
+        if el is None:
+            try:
+                plan["x"], plan["y"] = int(a.get("x")), int(a.get("y"))
+            except (TypeError, ValueError):
+                raise ValueError("give an element id from computer_look (or x and y)")
+            where = f"the point {plan['x']},{plan['y']}" + (f" in “{_q(win)}”" if win else "")
+        else:
+            plan["x"], plan["y"] = el["x"], el["y"]
+        computer.click_script(plan["x"], plan["y"])  # range check
+        plan["desc"] = f"{CLICKS[act][2]} {where}"
+    elif act == "type":
+        plan["text"] = computer.check_text(a.get("text"))
+        if el is not None:
+            plan["x"], plan["y"] = el["x"], el["y"]
+        plan["desc"] = f"type “{_q(plan['text'], 80)}” into {where or 'the focused window'}"
+    elif act == "key":
+        computer.key_codes(a.get("keys"))
+        plan["keys"] = str(a["keys"]).strip().lower()
+        plan["desc"] = f"press {plan['keys']}"
+    elif act == "scroll":
+        try:
+            n = int(a.get("amount"))
+        except (TypeError, ValueError):
+            raise ValueError("amount must be a whole number (positive scrolls up)")
+        computer.scroll_script(n)  # range check
+        plan["amount"] = n
+        plan["desc"] = f"scroll {'up' if n > 0 else 'down'} {abs(n)} in “{_q(win) or 'the focused window'}”"
+    else:
+        plan["app"] = computer.check_app(a.get("app"))
+        plan["desc"] = f"open the program “{plan['app']}”"
+    return plan
+
+
+def _computer_check(ctx: RunContext, a: dict) -> str | None:
+    if ctx.computer_actions >= COMPUTER_CAP:
+        return (f"you have used {COMPUTER_CAP} computer actions in this run, the limit. Stop now and tell the user "
+                "what you did and what is left.")
+    try:
+        computer_plan(ctx, a)
+    except ValueError as e:
+        return str(e)
+    return None
+
+
+def computer_action(ctx: RunContext, a: dict) -> Action:
+    try:
+        plan = computer_plan(ctx, a)
+    except ValueError as e:  # _computer_check stops this before Sentinel; keep the request readable anyway
+        plan = {"desc": f"{a.get('action')} ({e})", "password": False}
+    params = dict(a)
+    if plan["password"]:
+        params["password"] = True
+    return Action("computer", str(a.get("action")), "write", target=plan["desc"],
+                  purpose=plan["desc"][:1].upper() + plan["desc"][1:], params=params, tainted=ctx.tainted,
+                  run_id=ctx.run_id, task_id=ctx.task_id, untrusted_seen=ctx.untrusted_seen, goal_id=ctx.goal_id)
+
+
+async def _computer_elements(ctx: RunContext) -> tuple[str, str]:
+    """(window, numbered list) for the foreground window; remembered on the run for computer_act."""
+    import asyncio
+    try:
+        found = await asyncio.to_thread(computer.elements)
+    except (RuntimeError, ValueError) as e:
+        ctx.screen_items, ctx.screen_window = [], ""
+        return "", f"(couldn't list the window's controls: {e})"
+    ctx.screen_items, ctx.screen_window = found["items"], found["window"]
+    return found["window"], format_items(found["items"])
+
+
+async def h_computer_look(ctx, a):
+    import asyncio
+    try:
+        png = await asyncio.to_thread(vision.capture_screen)
+    except RuntimeError as e:
+        return f"ERROR: {e}"
+    window, listing = await _computer_elements(ctx)
+    answer = ""
+    brain = getattr(ctx.db, "brain", None)
+    if brain is not None:
+        try:
+            answer, usage = await vision.describe(brain, png, str(a.get("question") or ""))
+            ctx.db.insert("brain_usage", ts=ctx.db.clock.now(), run_id=ctx.run_id, thread_id=ctx.thread_id,
+                          role="vision", brain=getattr(brain, "label", getattr(brain, "name", "brain")),
+                          prompt_tokens=int(usage.get("prompt_tokens", 0)),
+                          completion_tokens=int(usage.get("completion_tokens", 0)), reason="computer_look")
+        except Exception as e:
+            answer = f"(the vision model failed: {type(e).__name__})"
+    ctx.db.log("tool", "Looked at your screen", ctx.run_id)
+    return (f"(what the screen shows, described by the vision model)\n{answer or '(no description)'}\n\n"
+            f"Foreground window: “{window}”\nControls (use the [id] as element in computer_act):\n{listing}")
+
+
+async def h_computer_act(ctx, a):
+    import asyncio
+    from .sentinel import COMPUTER_STOPPED
+    if ctx.sentinel.computer_stopped():  # the emergency stop may have come while the approval card was open
+        return f"DENIED: {COMPUTER_STOPPED}"
+    try:
+        plan = computer_plan(ctx, a)
+    except ValueError as e:
+        return f"ERROR: {e}"
+    act = plan["action"]
+    ctx.computer_actions += 1
+    try:
+        if act in CLICKS:
+            button, double, _ = CLICKS[act]
+            await asyncio.to_thread(computer.click, plan["x"], plan["y"], button, double)
+        elif act == "type":
+            if plan["x"] is not None:  # focus the field first
+                await asyncio.to_thread(computer.click, plan["x"], plan["y"])
+            await asyncio.to_thread(computer.type_text, plan["text"])
+        elif act == "key":
+            await asyncio.to_thread(computer.press, plan["keys"])
+        elif act == "scroll":
+            await asyncio.to_thread(computer.scroll, plan["amount"])
+        else:
+            await asyncio.to_thread(computer.open_app, plan["app"])
+    except computer.PasswordFieldError:
+        return "DENIED: type passwords yourself (the focused field is a password field)"
+    except (RuntimeError, ValueError) as e:
+        return f"ERROR: {e}"
+    ctx.db.log("tool", f"Computer: {plan['desc']}", ctx.run_id)
+    await asyncio.sleep(COMPUTER_SETTLE)
+    window, listing = await _computer_elements(ctx)
+    return (f"Done: {plan['desc']}. Check the result before the next step.\n\nForeground window now: “{window}”\n"
+            f"Controls (use the [id] as element in computer_act):\n{listing}")
 
 
 async def h_avatar_get(ctx, a):
@@ -822,6 +997,21 @@ def build_tools() -> dict[str, Tool]:
              _act("screen", "capture", "read", "screen",
                   lambda a: f"Take a screenshot and look at: {str(a.get('question') or 'your screen')[:150]}"),
              reads_user_data=True, untrusted=True),
+        Tool("computer_look", "Look at the user's computer before operating it: a screenshot answered by the vision "
+             "model (the user must approve) plus a numbered list of the foreground window's buttons, fields and menu "
+             "items with screen coordinates. Use the numbers as element in computer_act.",
+             _obj({"question": S}), h_computer_look,
+             _act("screen", "capture", "read", "screen",
+                  lambda a: f"Take a screenshot and look at: {str(a.get('question') or 'your screen')[:150]}"),
+             reads_user_data=True, untrusted=True),
+        Tool("computer_act", "Operate the user's computer, one step at a time (each step needs the user's OK): "
+             "click / double_click / right_click an element (id from computer_look; x,y only as a fallback), "
+             "type text (into the element, or into the focused window), key (e.g. enter, ctrl+s, alt+tab), "
+             "scroll (amount, positive = up) or open_app (a plain program name like notepad). Returns the refreshed "
+             "control list; check it before the next step.",
+             _obj({"action": {"type": "string", "enum": list(COMPUTER_ACTIONS)}, "element": I, "x": I, "y": I,
+                   "text": S, "keys": S, "app": S, "amount": I}, ["action"]),
+             h_computer_act, computer_action, reads_user_data=True, untrusted=True, check=_computer_check),
         Tool("avatar_get", "Your own avatar: the active one and recent candidates; with id, that avatar's SVG source.",
              _obj({"id": I}), h_avatar_get),
         Tool("avatar_create", "Draw a new avatar for yourself as a square SVG (basic shapes and gradients only; "

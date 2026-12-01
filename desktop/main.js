@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Tray, Notification, nativeImage, ipcMain, screen, shell, dialog } = require('electron');
+const { app, BrowserWindow, Menu, Tray, Notification, nativeImage, ipcMain, screen, shell, dialog, globalShortcut } = require('electron');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -117,9 +117,21 @@ async function buildMenu() {
     pause: () => fetch(`${origin()}/api/profile`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Wisp': '1' },
       body: JSON.stringify({ proactivity: p.proactivity === 'off' ? 'normal' : 'off' }) }).catch(() => {}),
     login: () => loginItem(!loginItem()),
+    'stop-computer': stopComputer,
     quit: () => app.quit(),
   };
   return Menu.buildFromTemplate(template.map(({ act, ...item }) => (act ? { ...item, click: run[act] } : item)));
+}
+// Emergency stop for computer control: Sentinel then denies every mouse/keyboard action until resumed in Settings.
+async function stopComputer() {
+  let ok = false;
+  try {
+    const r = await fetch(`${origin()}/api/computer/stop`, { method: 'POST', headers: { 'X-Wisp': '1' }, signal: AbortSignal.timeout(3000) });
+    ok = r.ok;
+  } catch {}
+  const p = ok ? await profile() : {};
+  const t = LABELS[p.language === 'zh' ? 'zh' : (ok ? 'en' : 'zh')];
+  if (Notification.isSupported()) new Notification({ title: 'Wisp', body: ok ? t.computerStopped : t.computerStopFailed }).show();
 }
 async function refreshTray() {
   const p = await profile();
@@ -185,6 +197,7 @@ if (primary) app.whenReady().then(async () => {
   tray.on('click', togglePet);
   tray.on('right-click', async () => { if (stopping) return; const menu = await buildMenu(); if (!tray.isDestroyed()) tray.popUpContextMenu(menu); });
   refreshTray();
+  globalShortcut.register('Control+Alt+End', () => { stopComputer(); });  // false if another app owns it: tray still works
   // Drag from the real cursor position: window = start window + (cursor - start cursor). Summing per-event
   // deltas drifted toward the bottom-right on scaled displays (rounding on every move).
   let dragFrom = null;
@@ -219,6 +232,7 @@ if (primary) app.whenReady().then(async () => {
   });
 }).catch(e => { dialog.showErrorBox('Wisp could not start', e.message); app.quit(); });
 app.on('window-all-closed', () => { /* resident in the tray; quit from the tray or pet menu */ });
+app.on('will-quit', () => globalShortcut.unregisterAll());
 app.on('before-quit', e => {
   if (stopping) return;
   e.preventDefault(); stopping = true;

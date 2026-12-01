@@ -560,9 +560,81 @@
     "I think I learned a few things. Right?": "我学到了几件事，对吗？",
     "Screen": "屏幕",
     "this takes a screenshot of your screen and sends it to the vision model": "这会给你的屏幕截图，并发给看图模型识别",
-    "Looked at your screen": "看了一眼你的屏幕"
+    "Looked at your screen": "看了一眼你的屏幕",
+    "Computer control": "操作电脑",
+    "Computer control write": "操作电脑权限",
+    "computer control is stopped (emergency stop) — turn it back on in Settings": "操作电脑已被紧急停止，可以在设置里重新打开",
+    "type passwords yourself": "密码请你自己输入",
+    "type passwords yourself (the focused field is a password field)": "密码请你自己输入（当前光标在密码框里）",
+    "this conversation has read outside content (screen, email or web), so every computer action needs your OK, one at a time": "这段对话读过外部内容（屏幕、邮件或网页），所以每一步操作电脑都要你逐一同意",
+    "this uses your mouse and keyboard": "这会使用你的鼠标和键盘",
+    "computer control always needs approval": "操作电脑每次都需要你批准",
+    "Looking at your screen": "正在看你的屏幕",
+    "Using your computer": "正在操作你的电脑",
+    "Computer control stopped (emergency stop)": "已紧急停止操作电脑",
+    "Computer control turned back on": "已重新开启操作电脑",
+    "Your agent can use your mouse and keyboard when you ask it to. Every step asks you first, and it never types passwords. Press Ctrl+Alt+End anywhere to stop it at once.": "你让它操作电脑时，它可以使用你的鼠标和键盘。每一步都会先问你，而且绝不替你输入密码。任何时候按 Ctrl+Alt+End 都能立刻停止。",
+    "On — every step asks you first": "已开启：每一步都会先问你",
+    "Stopped (emergency stop)": "已紧急停止",
+    "Stop now": "立即停止",
+    "Turn back on": "重新开启",
+    "Computer control stopped": "已停止操作电脑",
+    "Computer control is back on": "已重新开启操作电脑",
+    "the focused window": "当前窗口"
   },
   "patterns": [
+    [
+      "Computer control: (.+)",
+      "操作电脑：$1"
+    ],
+    [
+      "Computer: (.+)",
+      "操作电脑：$1"
+    ],
+    [
+      "(?:C|c)lick (.+)",
+      "点击 $1"
+    ],
+    [
+      "(?:D|d)ouble-click (.+)",
+      "双击 $1"
+    ],
+    [
+      "(?:R|r)ight-click (.+)",
+      "右键点击 $1"
+    ],
+    [
+      "(?:T|t)ype “(.*)” into (.+)",
+      "在 $2 输入“$1”"
+    ],
+    [
+      "(?:P|p)ress ([a-z0-9+=\\-,./;'`\\\\\\[\\]]+)",
+      "按下 $1"
+    ],
+    [
+      "(?:S|s)croll up (\\d+) in “(.*)”",
+      "在“$2”里向上滚动 $1 格"
+    ],
+    [
+      "(?:S|s)croll down (\\d+) in “(.*)”",
+      "在“$2”里向下滚动 $1 格"
+    ],
+    [
+      "(?:O|o)pen the program “(.+)”",
+      "打开程序“$1”"
+    ],
+    [
+      "“(.*)” \\((Button|Edit|Document|MenuItem|ListItem|Hyperlink|TabItem|CheckBox|ComboBox|RadioButton|TreeItem)\\) in “(.*)”",
+      "窗口“$3”里的“$1”（$2）"
+    ],
+    [
+      "the point (-?\\d+),(-?\\d+) in “(.*)”",
+      "窗口“$3”里的位置 $1,$2"
+    ],
+    [
+      "the point (-?\\d+),(-?\\d+)",
+      "屏幕位置 $1,$2"
+    ],
     [
       "Take a screenshot and look at: (.+)",
       "截屏并查看：$1"
@@ -1084,7 +1156,7 @@
       "颜色 $1"
     ],
     [
-      "(Mail|Calendar|Shopping|Web browsing|Agent memory & tasks) (read|write|egress|purchase)",
+      "(Mail|Calendar|Shopping|Web browsing|Agent memory & tasks|Screen|Computer control) (read|write|egress|purchase)",
       "$1 $2 权限"
     ],
     [
@@ -1140,11 +1212,11 @@
       "追加到记忆文件 $1"
     ],
     [
-      "(Mail|Calendar|Shopping|Web browsing|Agent memory & tasks), (read|write|network|purchase) access, to (.+)",
+      "(Mail|Calendar|Shopping|Web browsing|Agent memory & tasks|Screen|Computer control), (read|write|network|purchase) access, to (.+)",
       "$1，$2权限，目标：$3"
     ],
     [
-      "(Mail|Calendar|Shopping|Web browsing|Agent memory & tasks), (read|write|network|purchase) access",
+      "(Mail|Calendar|Shopping|Web browsing|Agent memory & tasks|Screen|Computer control), (read|write|network|purchase) access",
       "$1，$2权限"
     ],
     [

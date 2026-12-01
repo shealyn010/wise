@@ -20,7 +20,7 @@ const POST = (u, b = {}) => api("POST", u, b);
 
 const S = { state: null, profile: null, approvals: {}, view: "chat", threadId: null, drawerTab: "activity", scopeLabels: {} };
 const SCOPE_LABELS = { once: "Allow once", run: "Allow for this conversation turn", task: "Allow for this task", goal: "Allow for this goal", hour: "Allow for 1 hour", always: "Always allow" };
-const CONNECTOR_LABEL = { mail: "Mail", calendar: "Calendar", shop: "Shopping", web: "Web browsing", self: "Agent memory & tasks" };
+const CONNECTOR_LABEL = { mail: "Mail", calendar: "Calendar", shop: "Shopping", web: "Web browsing", self: "Agent memory & tasks", screen: "Screen", computer: "Computer control" };
 const CLASS_LABEL = { read: "read", write: "write", egress: "network", purchase: "purchase" };
 
 function toast(text) {
@@ -598,10 +598,10 @@ async function viewConnections() {
 // ------------------------------------------------------------------ settings
 const COLORS = ["#5b4bff", "#e0457b", "#0f9d8a", "#f07b16", "#2f7de1", "#8a4fd8", "#3f8f2f"];
 async function viewSettings() {
-  const [perm, secrets] = await Promise.all([GET("/api/permissions"), GET("/api/secrets")]);
+  const [perm, secrets, cu] = await Promise.all([GET("/api/permissions"), GET("/api/secrets"), GET("/api/computer")]);
   const p = S.profile;
   const sel = (c, cls, mode) => `<select data-perm="${c}" data-cls="${cls}" aria-label="${CONNECTOR_LABEL[c]} ${cls}">
-      ${["allow", "ask", "deny"].filter((m) => !(cls === "purchase" && m === "allow")).map((m) => `<option ${m === mode ? "selected" : ""} value="${m}">${{ allow: "Allow", ask: "Ask me", deny: "Never" }[m]}</option>`).join("")}</select>`;
+      ${["allow", "ask", "deny"].filter((m) => !((cls === "purchase" || c === "computer") && m === "allow")).map((m) => `<option ${m === mode ? "selected" : ""} value="${m}">${{ allow: "Allow", ask: "Ask me", deny: "Never" }[m]}</option>`).join("")}</select>`;
   $("#view").innerHTML = `<div class="page">
     <div class="page-head"><div><h1>Settings</h1></div></div>
     <section class="section"><h2>Your agent</h2><p>How ${esc(p.name)} looks, sounds and how often it speaks up on its own.</p>
@@ -624,9 +624,12 @@ async function viewSettings() {
         <span><b>Read web pages without asking, even after private data was read</b><br>
         <span class="faint">Normally, once a chat or task has read your mail or memory, every web page it opens asks you first, so nothing private can leave inside a web address. Turning this on skips that check for page reads, in chats and background tasks. Saved credentials still only go to their own site, sending or posting anything still asks, and blocked or local addresses stay blocked.</span></span></label>
       <h3 style="margin:20px 0 8px">Standing permissions</h3>
-      ${perm.grants.length ? `<div class="list">${perm.grants.map((g) => `<div class="item"><span>${esc(CONNECTOR_LABEL[g.connector] || g.connector)} ${esc(g.method)}${g.target !== "*" ? ` to ${esc(g.target)}` : ""}<br>
+      ${perm.grants.length ? `<div class="list">${perm.grants.map((g) => `<div class="item"><span>${g.connector === "computer" ? `${esc(CONNECTOR_LABEL.computer)}: ${esc(g.target)}` : `${esc(CONNECTOR_LABEL[g.connector] || g.connector)} ${esc(g.method)}${g.target !== "*" ? ` to ${esc(g.target)}` : ""}`}<br>
         <span class="faint">${esc(SCOPE_LABELS[g.scope])}${g.expires ? `, until ${new Date(g.expires * 1000).toLocaleTimeString([], tzOpt())}` : ""}</span></span><button class="danger" data-revoke="${g.id}">Revoke</button></div>`).join("")}</div>`
         : `<p class="faint">None. When you approve something with a longer scope it shows up here.</p>`}</section>
+    <section class="section" id="computer-section"><h2>Computer control</h2><p>Your agent can use your mouse and keyboard when you ask it to. Every step asks you first, and it never types passwords. Press Ctrl+Alt+End anywhere to stop it at once.</p>
+      <div class="row"><span id="cu-state">${cu.stopped ? "Stopped (emergency stop)" : "On — every step asks you first"}</span>
+        <button class="${cu.stopped ? "primary" : "danger"}" id="cu-toggle">${cu.stopped ? "Turn back on" : "Stop now"}</button></div></section>
     <section class="section"><h2>Secure storage</h2><p>API keys and passwords for ${esc(p.name)} to use. It only ever sees a stand-in token; the real value is swapped in at the network boundary, and only for the site you name.</p>
       <form class="form-grid" id="secret-form">
         <label for="sc-name">Name</label><input id="sc-name" placeholder="e.g. weather-api">
@@ -681,6 +684,12 @@ async function viewSettings() {
     if (!b) return;
     if (b.dataset.revoke) { await api("DELETE", `/api/grants/${b.dataset.revoke}`); viewSettings(); }
     if (b.dataset.delsecret) { await api("DELETE", `/api/secrets/${encodeURIComponent(b.dataset.delsecret)}`); viewSettings(); }
+    if (b.id === "cu-toggle") {
+      const r = await POST(cu.stopped ? "/api/computer/resume" : "/api/computer/stop");
+      toast(r.stopped ? "Computer control stopped" : "Computer control is back on");
+      viewSettings();
+      return;
+    }
     if (b.id === "sim-mail") { await POST("/api/dev/incoming-mail", {}); toast("A new email arrived in the demo inbox"); }
     if (b.id === "clear-demo") {
       const n = await api("GET", "/api/demo");
@@ -848,6 +857,7 @@ function connectEvents() {
       case "artifact": if (S.view === "library") viewLibrary(); break;
       case "threads": case "profile": refreshState(); break;
       case "tasks": refreshState(); break;
+      case "computer": if (S.view === "settings") viewSettings(); break;
     }
     if (!$("#drawer").hidden && ["activity", "upcoming"].includes(S.drawerTab) && ["status", "tasks", "approval", "run"].includes(e.type)) {
       clearTimeout(connectEvents._d); connectEvents._d = setTimeout(renderDrawer, 300);

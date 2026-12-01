@@ -43,8 +43,11 @@ CONNECTORS = {
     # The agent's own persistent state: memory files, scheduled tasks, artifacts.
     "self": {"label": "Agent memory & tasks", "classes": ["write"]},
     "screen": {"label": "Screen", "classes": ["read"]},
+    # Mouse and keyboard on the user's own desktop (wisp/computer.py). Every action is the user's call.
+    "computer": {"label": "Computer control", "classes": ["write"]},
 }
-ALWAYS_ON = {"web", "self", "screen"}
+ALWAYS_ON = {"web", "self", "screen", "computer"}
+COMPUTER_STOPPED = "computer control is stopped (emergency stop) — turn it back on in Settings"
 # Stand-in for a malicious-site list.
 BLOCKED_HOSTS = {"malware.test", "phishing.example", "evil.example"}
 SURROGATE_RE = re.compile(r"wsp_sur_[0-9a-f]{16}")
@@ -109,11 +112,35 @@ class Sentinel:
         self.db.execute("INSERT OR REPLACE INTO policies (connector, action_class, mode) VALUES (?, ?, ?)",
                         (*self.BROWSE_KEY, "allow" if on else "ask"))
 
+    # Emergency stop for computer control (Ctrl+Alt+End, the tray menu or Settings). Persisted: stays stopped
+    # across restarts until the user turns it back on.
+    STOP_KEY = ("computer", "emergency_stop")
+
+    def computer_stopped(self) -> bool:
+        row = self.db.one("SELECT mode FROM policies WHERE connector=? AND action_class=?", self.STOP_KEY)
+        return bool(row and row["mode"] == "deny")
+
+    def set_computer_stopped(self, stopped: bool) -> int:
+        """Returns how many waiting computer approvals were denied by stopping."""
+        self.db.execute("INSERT OR REPLACE INTO policies (connector, action_class, mode) VALUES (?, ?, ?)",
+                        (*self.STOP_KEY, "deny" if stopped else "allow"))
+        denied = 0
+        if stopped:
+            for row in self.db.all("SELECT id FROM approvals WHERE status='pending' AND connector='computer'"):
+                try:
+                    self.decide(row["id"], False)
+                    denied += 1
+                except (KeyError, ValueError):
+                    pass
+        return denied
+
     def set_mode(self, connector: str, action_class: str, mode: str) -> None:
         if mode not in {"allow", "ask", "deny"}:
             raise ValueError("mode must be allow, ask or deny")
         if action_class == "purchase" and mode == "allow":
             raise ValueError("purchases always need approval")
+        if connector == "computer" and mode == "allow":
+            raise ValueError("computer control always needs approval")
         self.db.execute(
             "INSERT INTO policies (connector, action_class, mode) VALUES (?, ?, ?) "
             "ON CONFLICT(connector, action_class) DO UPDATE SET mode=excluded.mode",
@@ -190,6 +217,15 @@ class Sentinel:
             if action.method == "avatar_set":
                 # Every switch is the user's call (the target is one constant, so a grant would cover any candidate).
                 return Decision("ask", "this changes how your agent looks everywhere", ["once"])
+        if action.connector == "computer":  # checked before grants: no earlier grant can get past these
+            if self.computer_stopped():
+                return Decision("deny", COMPUTER_STOPPED)
+            if action.params.get("password"):
+                return Decision("deny", "type passwords yourself")
+            if action.untrusted_seen:
+                # What the model proposes may come from text it read on screen or in mail/web pages.
+                return Decision("ask", "this conversation has read outside content (screen, email or web), so "
+                                       "every computer action needs your OK, one at a time", ["once"])
         if self._matching_grant(action):
             return Decision("allow", "matches an existing grant")
         if action.connector == "screen":
@@ -197,6 +233,9 @@ class Sentinel:
             # user's call; at most "for 1 hour", never "always".
             return Decision("ask", "this takes a screenshot of your screen and sends it to the vision model",
                             ["once", "hour"])
+        if action.connector == "computer":
+            # Mouse and keyboard can do anything the user can: always asked, never "always".
+            return Decision("ask", "this uses your mouse and keyboard", self._options(action)[:3])
         if action.action_class == "purchase":
             return Decision("ask", "every purchase needs your approval", ["once"])
         if action.connector == "self":
