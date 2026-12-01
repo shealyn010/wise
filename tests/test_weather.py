@@ -27,6 +27,9 @@ def weather_server(monkeypatch):
                 'daily':{'time':[f'2026-12-{i+1:02d}' for i in range(days)], 'weather_code':[61]*days,
                          'temperature_2m_max':[12]*days, 'temperature_2m_min':[4]*days,
                          'precipitation_probability_max':[70]*days}})
+            if path == '/geo' and state.get('echo_city'):
+                payload = json.loads(json.dumps(payload))
+                payload['results'][0]['name'] = query['name'][0]
             body = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
             self.send_response(state['status']); self.send_header('Content-Type', 'application/json')
             self.end_headers(); self.wfile.write(body.encode())

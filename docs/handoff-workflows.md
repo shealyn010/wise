@@ -180,4 +180,14 @@ README 加一节"工作流（LangGraph）"；`docs/engineering-notes.md` 加一�
 - [x] 2. 工具回复、多步回复和工作流结果审查；Python 648 项、JS 38 项通过。
 - [x] 3. 减少模型多余提议，保持 Sentinel 原规则；Python 660 项、JS 38 项通过。
 - [x] 4. Open-Meteo 天气工具与本地假服务器测试；Python 680 项、JS 38 项通过。
-- [ ] 5. 隔离实测及测试进程清理（保护端口 55440）。
+- [x] 5. 隔离实测及测试进程清理；Python 681 项、JS 38 项通过，55440 原实例保持运行。
+
+### 第三轮隔离实测（2026-12-01）
+
+第 1–4 项分别提交推送为 3f89840、faee599、7f528d3、23f4534。验收使用真实 ASGI 应用的 TestClient、ScriptedBrain 和本地 HTTP 假天气服务；不使用真实 DeepSeek、外部账号或外网天气，不声称验证真实模型的回答质量。独立数据在 data/third-round-review/acceptance，验收报告 acceptance.xml；可重复的验收代码在 tests/test_round3_acceptance.py。
+
+完整请求链路已通过：个人助理定位及可选工作流提示；三城两天模拟预报只请求六次，planner 审查后仅补一轮，结尾提议被删除；四节点工作流的原始请求和不可信标签保留，只有读外部内容后创建工作流的必要审批，没有额外 file_write／artifact_create；具体城市歧义问题保留；补做邮件仍要求审批，拒绝后不发送、不继续提议。所有审查调用的工具列表为空，天气状态中文资源加载正确。
+
+已核实并关闭旧 data/workflow-review/native 的两个 Electron 主进程（36844、38328）及其子进程。55440 的监听进程 14708 及其 Wise.exe 进程树保持原样，没有向现用实例发送请求、重启或打包覆盖。回收记录在 data/third-round-review/cleanup.json；本轮没有新开 Electron，TestClient 与假 HTTP 服务由验收退出流程关闭。
+
+最终全量回归：Python 681 项、JavaScript 38 项全部通过，Python 报告在 data/third-round-review/full-suite.xml。测试结束后再次检查，三个测试目录下无 Python／Electron／Node 残留进程，55440 仍由原进程 14708 监听。第三轮第 1–5 项全部完成；真实模型的自然语言执行质量没有在本轮重新测试，仍以 Claude 前述实测为背景。现用安装版仍需用户自行重启或重新打包后才加载新代码，本轮未代为操作。
