@@ -215,7 +215,9 @@ async def h_files_list(ctx, a):
 
 
 async def h_files_read(ctx, a):
-    return ctx.db.file_access.read(a['folder'], a['path'])
+    # Successful file data can itself begin with ERROR:/DENIED:. Keep it distinguishable from handler
+    # failures so the common execution layer always applies untrusted marking and injection detection.
+    return f"[file:{a['path']}]\n" + ctx.db.file_access.read(a['folder'], a['path'])
 
 
 async def h_files_search(ctx, a):
