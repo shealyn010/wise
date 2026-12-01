@@ -66,6 +66,7 @@ class RunContext:
     stop_check: Callable[[], str | None] | None = None
     effect_counts: dict[str, int] = field(default_factory=dict)
     workflow_accounted_tokens: int = 0
+    request: str = ''
 
     @property
     def files_dir(self) -> Path:
@@ -381,7 +382,7 @@ async def h_workflow_create(ctx, a):
     eng = ctx.db.workflows
     try:
         wid = eng.create(a.get("title", ""), a.get("nodes"), a.get("budget_tokens"), thread_id=ctx.thread_id,
-                         tainted=ctx.tainted, untrusted=ctx.untrusted_seen)
+                         tainted=ctx.tainted, untrusted=ctx.untrusted_seen, request=ctx.request or None)
     except ValueError as e:
         return f"ERROR: {e}"
     wf = eng.get(wid)

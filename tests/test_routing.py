@@ -118,7 +118,7 @@ async def test_repeated_identical_call_escalates(cfg):
     await s.agent.send(s.main, "list my goals")
     await s.idle()
     assert s.db.one("SELECT COUNT(*) n FROM activity WHERE kind='tool'")["n"] == 1  # the repeat never ran
-    last = usage(s)[-1]
+    last = usage(s)[-2]  # the final planner call now checks the result without tools
     assert (last["role"], last["escalated"]) == ("planner", 1) and "repeated identical call" in last["reason"]
 
 
@@ -129,7 +129,8 @@ async def test_invalid_arguments_send_the_next_step_to_the_planner(cfg):
     await s.agent.send(s.main, "email Dana")
     await s.idle()
     assert tool_results(planner, 0)[0].startswith("ERROR: a valid recipient")
-    assert usage(s)[-1]["reason"] == "invalid arguments for mail_send"
+    assert usage(s)[-2]["reason"] == "invalid arguments for mail_send"
+    assert usage(s)[-1]['reason'] == 'result review'
     assert s.agent_texts()[-1] == "Which address should I use?"
 
 
@@ -141,7 +142,8 @@ async def test_step_limit_gives_the_planner_a_last_step(cfg):
     await s.agent.send(s.main, "keep going")
     await s.idle()
     assert s.agent_texts()[-1] == "Stopping here: summary of what I found."
-    assert usage(s)[-1]["reason"] == "step limit reached"
+    assert usage(s)[-2]["reason"] == "step limit reached"
+    assert usage(s)[-1]['reason'] == 'result review'
 
 
 async def test_step_limit_without_tiers_still_pauses(cfg):
@@ -202,7 +204,9 @@ async def test_single_brain_records_usage_without_escalation(cfg):
     await s.agent.send(s.main, "What's on my calendar this week?")
     await s.idle()
     rows = usage(s)
-    assert rows and all(r["role"] == "single" and r["escalated"] == 0 and r["brain"] == "demo" for r in rows)
+    assert rows and all(r["escalated"] == 0 and r["brain"] == "demo" for r in rows)
+    assert all(r['role'] == 'single' for r in rows[:-1])
+    assert rows[-1]['role'] == 'planner' and rows[-1]['reason'] == 'result review'
     assert all(r["prompt_tokens"] > 0 for r in rows)
 
 
@@ -226,7 +230,8 @@ async def test_pro_prefix_runs_the_whole_request_on_the_planner(cfg):
     assert s.agent_texts()[-1] == "pro answer"
     assert planner.seen[0][-1] == {"role": "user", "content": "think hard about my goals"}  # prefix stripped
     rows = usage(s)
-    assert [r["role"] for r in rows] == ["planner", "planner"] and rows[0]["reason"] == "user asked for /pro"
+    assert [r["role"] for r in rows] == ["planner", "planner", "planner"] and rows[0]["reason"] == "user asked for /pro"
+    assert rows[-1]['reason'] == 'result review'
     assert rows[0]["escalated"] == 0  # the user's choice, not a failure
     await s.agent.send(s.main, "and now something simple")
     await s.idle()

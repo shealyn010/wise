@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 
 from . import zh
+from .result_review import REVIEW_PROMPT
 
 
 @dataclass
@@ -243,6 +244,8 @@ class DemoBrain(Brain):
     async def _complete(self, messages: list[dict], tools: list[dict]) -> BrainReply:
         system = (messages[0].get("content") or "") if messages and messages[0].get("role") == "system" else ""
         self._system = system
+        if not tools and system.startswith(REVIEW_PROMPT):
+            return BrainReply('ACCEPT')
         if not tools and system.startswith(SUMMARIZER_PROMPT[:40]):
             return self._summarize(messages[-1]["content"])
         if not tools and system.startswith("You describe what is in an image"):  # offline vision

@@ -28,6 +28,9 @@ class StepBrain:
         self.tools: dict[str, list[str]] = {}
 
     async def complete(self, messages, tools):
+        from wisp.result_review import REVIEW_PROMPT
+        if messages[0].get('content', '').startswith(REVIEW_PROMPT):
+            return BrainReply('ACCEPT')
         task = next((m["content"] for m in messages if m["role"] == "user"), "")
         m = STEP.search(task)
         if not m:

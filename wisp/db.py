@@ -162,7 +162,8 @@ CREATE TABLE IF NOT EXISTS workflows (
     id INTEGER PRIMARY KEY, title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'running', thread_id INTEGER,
     created REAL NOT NULL, finished REAL, budget_tokens INTEGER NOT NULL DEFAULT 200000,
     tokens_used INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '', review INTEGER NOT NULL DEFAULT 0,
-    untrusted INTEGER NOT NULL DEFAULT 0, tainted INTEGER NOT NULL DEFAULT 0
+    untrusted INTEGER NOT NULL DEFAULT 0, tainted INTEGER NOT NULL DEFAULT 0,
+    request TEXT NOT NULL DEFAULT '', final_result TEXT NOT NULL DEFAULT '', review_tokens INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS wf_nodes (
     id INTEGER PRIMARY KEY, workflow_id INTEGER NOT NULL, node_id TEXT NOT NULL, task TEXT NOT NULL,
@@ -210,6 +211,9 @@ class DB:
         with self._lock:
             self._conn.executescript(SCHEMA)
             for ddl in ("ALTER TABLE threads ADD COLUMN tainted INTEGER NOT NULL DEFAULT 0",
+                        "ALTER TABLE workflows ADD COLUMN request TEXT NOT NULL DEFAULT ''",
+                        "ALTER TABLE workflows ADD COLUMN final_result TEXT NOT NULL DEFAULT ''",
+                        "ALTER TABLE workflows ADD COLUMN review_tokens INTEGER NOT NULL DEFAULT 0",
                         "ALTER TABLE side_effects ADD COLUMN status TEXT NOT NULL DEFAULT 'done'",
                         "ALTER TABLE threads ADD COLUMN untrusted INTEGER NOT NULL DEFAULT 0",
                         "ALTER TABLE approvals ADD COLUMN reason TEXT NOT NULL DEFAULT ''",

@@ -177,7 +177,7 @@ class WorkflowEngine:
 
     # -- create / drive ----------------------------------------------------------------------------
     def create(self, title: str, nodes: list[dict], budget_tokens: int | None = None, thread_id: int | None = None,
-               tainted: bool = False, untrusted: bool = False) -> int:
+               tainted: bool = False, untrusted: bool = False, request: str | None = None) -> int:
         clean, err = validate(nodes)
         if err:
             raise ValueError(err)
@@ -186,6 +186,7 @@ class WorkflowEngine:
         wid = self.db.insert("workflows", title=str(title).strip()[:120] or "Workflow", status="running",
                              thread_id=thread_id, created=self.db.clock.now(), budget_tokens=budget,
                              review=int(review), untrusted=int(bool(untrusted)), tainted=int(bool(tainted)))
+        self.db.update('workflows', wid, request=request or title + '\n' + '\n'.join(n['task'] for n in clean))
         for n in clean:
             self.db.insert("wf_nodes", workflow_id=wid, node_id=n["id"], task=n["task"], depends_on=n["depends_on"],
                            resources=n["resources"], status="pending")
@@ -291,7 +292,7 @@ class WorkflowEngine:
         node's own status); a node that was running starts over (its side effects are deduplicated)."""
         for wf in self.db.all("SELECT * FROM workflows WHERE status IN ('running','waiting')"):
             # Node usage is durable after every model response, including an attempt cut off by a crash.
-            self._set(wf["id"], tokens_used=sum(n["tokens"] for n in self.nodes(wf["id"])))
+            self._set(wf["id"], tokens_used=sum(n["tokens"] for n in self.nodes(wf["id"])) + wf['review_tokens'])
             self.db.execute("UPDATE wf_nodes SET status='pending' WHERE workflow_id=? AND status='running'",
                             (wf["id"],))
             self.db.log("workflow", f"Resuming workflow #{wf['id']} after a restart", None, workflow_id=wf["id"])
@@ -317,7 +318,10 @@ class WorkflowEngine:
             return
         delta = ctx.tokens - ctx.workflow_accounted_tokens
         if delta:
-            self.db.execute("UPDATE wf_nodes SET tokens=tokens+? WHERE workflow_id=? AND node_id=?", (delta, wid, nid))
+            if nid == '_review':
+                self.db.execute('UPDATE workflows SET review_tokens=review_tokens+? WHERE id=?', (delta, wid))
+            else:
+                self.db.execute("UPDATE wf_nodes SET tokens=tokens+? WHERE workflow_id=? AND node_id=?", (delta, wid, nid))
             self.db.execute("UPDATE workflows SET tokens_used=tokens_used+? WHERE id=?", (delta, wid))
             ctx.workflow_accounted_tokens = ctx.tokens
 
@@ -487,7 +491,21 @@ class WorkflowEngine:
             err = "; ".join(f"{n['node_id']}: {n['error'] or n['status']}" for n in bad)[:500]
             self._set(wid, status="failed", error=err, finished=self.db.clock.now(), **labels)
         else:
-            self._set(wid, status="done", finished=self.db.clock.now(), **labels)
+            from .tools import RunContext
+            ctx = RunContext(self.db, self.bus, self.agent.sentinel, self.agent.cfg.workspace, f'wf{wid}-review', None,
+                             tainted=bool(labels['tainted']), untrusted_seen=bool(labels['untrusted']))
+            ctx.stop_check = lambda: self._heartbeat(wid, '_review')
+            self.live.setdefault(wid, {})['_review'] = ctx
+            candidate = '\n\n'.join(n['result'] for n in self.leaves(wid))
+            try:
+                final = await self.agent.checked_synthesis(ctx, wf['request'] or wf['title'], nodes, candidate)
+            finally:
+                self._account(wid, '_review', ctx)
+                self.live.get(wid, {}).pop('_review', None)
+            if why := self.stop_reason(wid):
+                await self._abort(wid, 'failed', why)
+                return
+            self._set(wid, status="done", finished=self.db.clock.now(), final_result=final if final != candidate else '', **labels)
         self.db.log("workflow", f"Workflow #{wid} {self.get(wid)['status']}", None, workflow_id=wid)
         await self._deliver(wid)
 
@@ -527,6 +545,14 @@ class WorkflowEngine:
         if wrap and (self.get(wid)["untrusted"] or any(n["untrusted"] for n in self.nodes(wid))):
             status = wrap_untrusted(f"workflow:{wid}:status", status)
         parts = [status]
+        wf = self.get(wid)
+        if wf['final_result']:
+            leaves = self.leaves(wid)
+            label = leaves[0]['node_id'] if len(leaves) == 1 else 'workflow'
+            body = wf['final_result']
+            parts.append(f'Result of {label}:\n' + (wrap_untrusted(f'workflow:{wid}:review', body)
+                                                   if wrap and wf['untrusted'] else body))
+            return '\n\n'.join(parts)
         for n in self.leaves(wid):
             if n["status"] == "done":
                 body = n["result"]

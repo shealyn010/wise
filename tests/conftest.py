@@ -12,6 +12,7 @@ from wisp.db import DB
 from wisp.events import EventBus
 from wisp.scheduler import Scheduler
 from wisp.sentinel import Sentinel
+from wisp.result_review import REVIEW_PROMPT
 
 
 class ScriptedBrain:
@@ -19,11 +20,16 @@ class ScriptedBrain:
 
     name = "scripted"
 
-    def __init__(self, replies):
+    def __init__(self, replies, reviews=()):
         self.replies = list(replies)
+        self.reviews = list(reviews)
+        self.review_seen, self.review_tools = [], []
         self.seen: list[list[dict]] = []
 
     async def complete(self, messages, tools):
+        if messages[0].get('content', '').startswith(REVIEW_PROMPT):
+            self.review_seen.append([dict(m) for m in messages]); self.review_tools.append(tools)
+            return self.reviews.pop(0) if self.reviews else BrainReply('ACCEPT')
         self.seen.append([dict(m) for m in messages])
         if not self.replies:
             return BrainReply("done")
