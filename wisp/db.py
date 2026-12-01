@@ -156,9 +156,28 @@ CREATE TABLE IF NOT EXISTS todos (
     id INTEGER PRIMARY KEY, text TEXT NOT NULL, due TEXT NOT NULL DEFAULT '', done INTEGER NOT NULL DEFAULT 0,
     source TEXT NOT NULL DEFAULT 'user', untrusted INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, done_at REAL
 );
+-- Workflows (LangGraph engine, wisp/workflows.py): one row per workflow, one per node, and the side effects done
+-- inside nodes (idempotency: a retried node never repeats a write, purchase or computer action).
+CREATE TABLE IF NOT EXISTS workflows (
+    id INTEGER PRIMARY KEY, title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'running', thread_id INTEGER,
+    created REAL NOT NULL, finished REAL, budget_tokens INTEGER NOT NULL DEFAULT 200000,
+    tokens_used INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '', review INTEGER NOT NULL DEFAULT 0,
+    untrusted INTEGER NOT NULL DEFAULT 0, tainted INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS wf_nodes (
+    id INTEGER PRIMARY KEY, workflow_id INTEGER NOT NULL, node_id TEXT NOT NULL, task TEXT NOT NULL,
+    depends_on TEXT NOT NULL DEFAULT '[]', resources TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'pending',
+    result TEXT NOT NULL DEFAULT '', untrusted INTEGER NOT NULL DEFAULT 0, tainted INTEGER NOT NULL DEFAULT 0,
+    tokens INTEGER NOT NULL DEFAULT 0, started REAL, finished REAL, heartbeat REAL, error TEXT NOT NULL DEFAULT '',
+    run_id TEXT NOT NULL DEFAULT '', UNIQUE(workflow_id, node_id)
+);
+CREATE TABLE IF NOT EXISTS side_effects (
+    id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, workflow_id INTEGER NOT NULL, node_id TEXT NOT NULL,
+    tool TEXT NOT NULL, result TEXT NOT NULL, ts REAL NOT NULL
+);
 """
 
-JSON_COLUMNS = {"meta", "detail", "params", "options", "refs"}
+JSON_COLUMNS = {"meta", "detail", "params", "options", "refs", "depends_on", "resources"}
 
 
 def _decode(row: sqlite3.Row | None) -> dict[str, Any] | None:

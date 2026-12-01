@@ -59,6 +59,11 @@ class RunContext:
     screen_pid: int = 0
     screen_seen: float = 0.0  # when it was listed (_clock); steps on an old look are refused
     computer_actions: int = 0
+    # Workflows: (workflow id, node id) when this run is one node of a workflow; who is asking (approval cards);
+    # a check called before every tool call that says why the run must stop (cancelled, over budget), if it must.
+    workflow: tuple | None = None
+    source: str = ""
+    stop_check: Callable[[], str | None] | None = None
 
     @property
     def files_dir(self) -> Path:
@@ -109,7 +114,7 @@ def _act(connector: str, method: str, cls: str, target: Callable[[dict], str] | 
                       target=target(a) if callable(target) else target,
                       purpose=purpose(a) if callable(purpose) else purpose,
                       params=a, tainted=ctx.tainted, run_id=ctx.run_id, task_id=ctx.task_id,
-                      untrusted_seen=ctx.untrusted_seen, goal_id=ctx.goal_id)
+                      untrusted_seen=ctx.untrusted_seen, goal_id=ctx.goal_id, source=ctx.source)
     return build
 
 
@@ -283,6 +288,95 @@ async def h_memory_write(ctx, a):
     ctx.db.log("memory", f"Updated memory file {name}", ctx.run_id)
     ctx.bus.publish("memory", file=name)
     return f"Saved to memory ({name})."
+
+
+# -- workflows (wisp/workflows.py) -------------------------------------------------------------------
+def _wf(ctx, a) -> tuple[Any, dict | None]:
+    eng = ctx.db.workflows
+    try:
+        return eng, eng.get(int(a.get("id")))
+    except (TypeError, ValueError):
+        return eng, None
+
+
+def _wf_label(ctx, untrusted: bool, tainted: bool) -> None:
+    """Results of workflow steps carry their labels into the run (and thread) that reads them."""
+    if untrusted:
+        ctx.untrusted_seen = True
+    if tainted:
+        ctx.tainted = True
+    if ctx.thread_id is not None and (untrusted or tainted):
+        ctx.db.update("threads", ctx.thread_id, **({"untrusted": 1} if untrusted else {}),
+                      **({"tainted": 1} if tainted else {}))
+
+
+def _wf_nodes_problem(a: dict) -> str | None:
+    from .workflows import validate
+    if not str(a.get("title") or "").strip():
+        return "a workflow needs a title"
+    return validate(a.get("nodes"))[1]
+
+
+async def h_workflow_create(ctx, a):
+    eng = ctx.db.workflows
+    try:
+        wid = eng.create(a.get("title", ""), a.get("nodes"), a.get("budget_tokens"), thread_id=ctx.thread_id,
+                         tainted=ctx.tainted, untrusted=ctx.untrusted_seen)
+    except ValueError as e:
+        return f"ERROR: {e}"
+    wf = eng.get(wid)
+    head = f"Started workflow #{wid}."
+    if wf["review"]:
+        head += " It waits for the user to approve the plan (a card in the chat) before any step runs."
+    return head + "\n" + eng.status_text(wid)
+
+
+async def h_workflow_status(ctx, a):
+    eng, wf = _wf(ctx, a)
+    if not wf:
+        return "ERROR: no such workflow"
+    return eng.status_text(wf["id"])
+
+
+async def h_workflow_wait(ctx, a):
+    eng, wf = _wf(ctx, a)
+    if not wf:
+        return "ERROR: no such workflow"
+    try:
+        t = min(max(float(a.get("timeout", 60)), 0.0), 120.0)
+    except (TypeError, ValueError):
+        t = 60.0
+    wf = await eng.wait(wf["id"], t)
+    if wf["status"] == "waiting":
+        return eng.status_text(wf["id"]) + "\nTell the user to approve or cancel the plan card in the chat."
+    if wf["status"] not in ("done", "failed", "cancelled"):
+        return (f"Still running after {int(t)}s; it keeps going in the background and the user gets the result "
+                f"when it finishes.\n" + eng.status_text(wf["id"]))
+    leaves = eng.leaves(wf["id"])
+    _wf_label(ctx, any(n["untrusted"] for n in leaves if n["status"] == "done"),
+              any(n["tainted"] for n in leaves if n["status"] == "done"))
+    return eng.report(wf["id"])
+
+
+async def h_workflow_result(ctx, a):
+    eng, wf = _wf(ctx, a)
+    if not wf:
+        return "ERROR: no such workflow"
+    n = eng.node(wf["id"], str(a.get("node", "")))
+    if not n:
+        return "ERROR: no such step in this workflow"
+    if n["status"] != "done":
+        return f"Step {n['node_id']} is {n['status']}" + (f": {n['error']}" if n["error"] else "")
+    _wf_label(ctx, bool(n["untrusted"]), bool(n["tainted"]))
+    return wrap_untrusted(f"workflow:{wf['id']}:{n['node_id']}", n["result"]) if n["untrusted"] else n["result"]
+
+
+async def h_workflow_cancel(ctx, a):
+    eng, wf = _wf(ctx, a)
+    if not wf:
+        return "ERROR: no such workflow"
+    await eng.cancel(wf["id"])
+    return eng.status_text(wf["id"])
 
 
 async def h_todo_list(ctx, a):
@@ -1030,6 +1124,31 @@ def build_tools() -> dict[str, Tool]:
                   lambda a: f"Replace the content of artifact #{a.get('id')}")),
         Tool("todo_list", "List the user's to-dos (shown on their desktop board).",
              _obj({"include_done": {"type": "boolean"}}), h_todo_list, reads_user_data=True),
+        Tool("workflow_create", "Split a request into steps that run in parallel in the background (a DAG). nodes: "
+             "[{id, task, depends_on?: [ids], resources?: ['desktop' | 'file:<path>']}], at most 12. Each task must be "
+             "self-contained: the step sees only its task and the results of the steps it depends on. Use a final step "
+             "that depends on the others to combine their results. Steps that use the mouse/keyboard need "
+             "resources ['desktop'] (they never run at the same time).",
+             _obj({"title": S, "nodes": {"type": "array", "items": _obj(
+                 {"id": S, "task": S, "depends_on": {"type": "array", "items": S},
+                  "resources": {"type": "array", "items": S}}, ["id", "task"])},
+                   "budget_tokens": I}, ["title", "nodes"]), h_workflow_create,
+             _act("self", "workflow_create", "write", lambda a: f"workflow:{str(a.get('title', ''))[:80]}",
+                  lambda a: f"Start the workflow “{str(a.get('title', ''))[:80]}” with "
+                            f"{len(a.get('nodes') or [])} steps: "
+                            + "; ".join(f"{n.get('id')}: {str(n.get('task', ''))[:80]}"
+                                        for n in (a.get("nodes") or [])[:12] if isinstance(n, dict))),
+             validate=_wf_nodes_problem),
+        Tool("workflow_status", "Status of a workflow and each of its steps.", _obj({"id": I}, ["id"]),
+             h_workflow_status),
+        Tool("workflow_wait", "Wait (up to timeout seconds, max 120) for a workflow to finish; returns its status and "
+             "the results of its final steps.", _obj({"id": I, "timeout": I}, ["id"]), h_workflow_wait),
+        Tool("workflow_result", "The result of one step of a workflow.", _obj({"id": I, "node": S}, ["id", "node"]),
+             h_workflow_result),
+        Tool("workflow_cancel", "Cancel a workflow: running steps stop and the rest don't start.",
+             _obj({"id": I}, ["id"]), h_workflow_cancel,
+             _act("self", "workflow_cancel", "write", lambda a: f"workflow:{a.get('id')}",
+                  lambda a: f"Cancel workflow #{a.get('id')}")),
         Tool("todo_add", "Add a to-do for the user (appears on their desktop board). due: optional YYYY-MM-DD.",
              _obj({"text": S, "due": S}, ["text"]), h_todo_add,
              _act("self", "todo_add", "write", "todos",

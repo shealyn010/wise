@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import uuid
 from pathlib import Path
@@ -24,6 +25,7 @@ from .events import EventBus
 from .guard import detect_injection, wrap_untrusted
 from .sentinel import Sentinel
 from .tools import TOOLS, RunContext, describe_args
+from .workflows import WORKFLOW_TOOLS, WorkflowStopped
 
 STATUS_LABELS = {
     "mail_list": "Checking your inbox", "mail_read": "Reading an email", "mail_send": "Sending an email",
@@ -68,6 +70,9 @@ class Agent:
         from .proactive import gate
         self.deliverer = Deliverer(self)  # background pieces are checked against current facts before they're sent
         self.deliverer.gate = gate(db)  # ...and only inside the user's push window
+        from .workflows import WorkflowEngine
+        self.workflows = WorkflowEngine(self)
+        db.workflows = self.workflows  # the workflow_* tools reach the engine here
         (cfg.workspace / "files").mkdir(parents=True, exist_ok=True)
         mem = cfg.workspace / "memory"
         mem.mkdir(parents=True, exist_ok=True)
@@ -177,6 +182,12 @@ class Agent:
             "(or look again) that it did what you meant. If something is blocked, unexpected or denied, stop and tell "
             "the user. Never type passwords; payments, sign-ins and confirming file deletions stay with the user.",
         ]
+        if not background:  # workflow steps run in the background and can't start workflows
+            lines.append("When a request has several independent parts (look into several options, compare things, a "
+                         "plan with separate pieces), use workflow_create: parallel steps plus a final step that "
+                         "depends on them and combines their results. If the answer is wanted now, workflow_wait and "
+                         "answer from its result; otherwise tell the user it runs in the background and they'll get "
+                         "the result. Simple requests don't need a workflow.")
         remembered = self.memory_text() if memory else ""
         if remembered:
             lines.append("When the user tells you a durable fact or preference about themselves, save it right away "
@@ -433,7 +444,10 @@ class Agent:
                      role: str = "single", reason: str = "", escalated: bool = False,
                      no_tools: bool = False) -> BrainReply:
         # Goal bookkeeping tools only make sense (and only pass Sentinel) inside a goal run.
-        tools = [] if no_tools else [t.schema() for n, t in self.tools.items() if goal_run or n not in GOAL_RUN_ONLY]
+        # A workflow step can't start or steer workflows (no nesting): it never even sees those tools.
+        nested = ctx is not None and ctx.workflow is not None
+        tools = [] if no_tools else [t.schema() for n, t in self.tools.items()
+                                     if (goal_run or n not in GOAL_RUN_ONLY) and not (nested and n in WORKFLOW_TOOLS)]
         brain = self.brain.pick(role) if role in ("planner", "executor") else self.brain
         reply = await brain.complete(messages, tools)
         if ctx is not None:
@@ -474,6 +488,10 @@ class Agent:
         if not isinstance(args, dict):
             ctx.escalate = f"arguments for {name} were not an object"
             return f"ERROR: arguments for {name} must be an object"
+        if ctx.workflow is not None and name in WORKFLOW_TOOLS:  # enforced here too, not only by hiding the tool
+            return "DENIED: a workflow step can't start or control workflows"
+        if ctx.stop_check is not None and (why := ctx.stop_check()):
+            raise WorkflowStopped(why)  # cancelled or over budget: no further tool call from this run
         self.set_status(STATUS_LABELS.get(name, f"Using {name}"))
         self.db.log("tool", activity_line(name, args), ctx.run_id, tool=name, args=describe_args(args))
         try:
@@ -492,6 +510,12 @@ class Agent:
                 self.db.log("denied", f"Sentinel blocked {action.connector}.{action.method}: {decision.reason}",
                             ctx.run_id)
                 return f"DENIED: {decision.reason}"
+            action.source = action.source or ctx.source
+            key = side_effect_key(ctx, name, action)
+            if key and (done := self.db.one("SELECT result FROM side_effects WHERE key=?", (key,))):
+                # A retried workflow step (after a crash or restart) never repeats a write, purchase or click.
+                self.db.log("idempotent", f"Skipped repeating {name}: already done in an earlier attempt", ctx.run_id)
+                return "(already done in an earlier attempt) " + done["result"]
             if decision.verdict == "ask":
                 thread = approval_thread or self.db.main_thread_id
                 dup = self.sentinel.find_pending(action, thread)
@@ -534,7 +558,12 @@ class Agent:
                 self.db.log("acceptance", f"Acceptance check rejected completing goal #{ctx.goal_id}: {why}",
                             ctx.run_id, goal_id=ctx.goal_id)
                 return f"ERROR: acceptance check failed: {why}"
-        return await self._run_handler(ctx, tool, name, args)
+        result = await self._run_handler(ctx, tool, name, args)
+        if action is not None and (key := side_effect_key(ctx, name, action))                 and not result.startswith(("ERROR", "DENIED")):
+            wid, nid = ctx.workflow
+            self.db.execute("INSERT OR IGNORE INTO side_effects(key, workflow_id, node_id, tool, result, ts) "
+                            "VALUES (?,?,?,?,?,?)", (key, wid, nid, name, result[:4000], self.db.clock.now()))
+        return result
 
     async def _run_handler(self, ctx: RunContext, tool, name: str, args: dict) -> str:
         try:
@@ -664,6 +693,20 @@ class Agent:
 
 
 PRO_PREFIXES = ("/pro", "／pro")
+
+
+def side_effect_key(ctx: RunContext, name: str, action) -> str | None:
+    """Idempotency key for an action with side effects inside a workflow step: same workflow, step, tool and
+    arguments -> same key. None outside workflows and for reads."""
+    if ctx.workflow is None:
+        return None
+    effect = action.action_class in ("write", "purchase") or action.connector == "computer" or (
+        action.action_class == "egress" and action.http_method != "GET")
+    if not effect:
+        return None
+    wid, nid = ctx.workflow
+    blob = json.dumps([wid, nid, name, action.params], sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
 def split_pro(text: str) -> tuple[str, bool]:

@@ -152,8 +152,10 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
             if cfg.scheduler_enabled:
                 await mail.start()
                 scheduler.start()
+            await agent.workflows.resume_all()  # workflows a restart cut off continue from their checkpoint
             yield
         finally:
+            await agent.workflows.close()
             await channels.stop()
             await mail.stop()
             await scheduler.stop()
@@ -278,6 +280,37 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         if proactive.in_window(db, s):
             await agent.deliverer.flush()  # a widened window releases what was waiting
         return s
+
+    # ---------------------------------------------------------------- workflows
+    def _wf_view(wf: dict) -> dict:
+        eng = agent.workflows
+        return {**wf, "tokens_used": eng.used_tokens(wf["id"]), "nodes": eng.nodes(wf["id"])}
+
+    @app.get("/api/workflows")
+    def list_workflows():
+        return [_wf_view(w) for w in db.all("SELECT * FROM workflows ORDER BY id DESC LIMIT 30")]
+
+    @app.get("/api/workflows/{wid}")
+    def get_workflow(wid: int):
+        wf = agent.workflows.get(wid)
+        if not wf:
+            raise HTTPException(404, "no such workflow")
+        return _wf_view(wf)
+
+    @app.post("/api/workflows/{wid}/cancel")
+    async def cancel_workflow(wid: int):
+        if not agent.workflows.get(wid):
+            raise HTTPException(404, "no such workflow")
+        return _wf_view(await agent.workflows.cancel(wid))
+
+    @app.post("/api/workflows/{wid}/resume")
+    async def resume_workflow(wid: int, data: dict = Body(...)):
+        """The user's answer to a plan review (the only way a waiting workflow continues)."""
+        if not agent.workflows.get(wid):
+            raise HTTPException(404, "no such workflow")
+        if not isinstance(data.get("approve"), bool):
+            raise HTTPException(400, "approve must be true or false")
+        return _wf_view(await agent.workflows.resume(wid, data["approve"]))
 
     # ---------------------------------------------------------------- to-dos / desktop board
     @app.get("/api/board")

@@ -6,12 +6,12 @@ LangGraph 已装在 `.venv`：langgraph 1.2.24、langgraph-checkpoint-sqlite 3.1
 
 ## 进度（最新在最上）
 
-- [ ] 1. 提交依赖改动（`pyproject.toml`、`uv.lock`，`uv add langgraph langgraph-checkpoint-sqlite` 改的）
-- [ ] 2. `wisp/db.py`：新表 workflows / wf_nodes / side_effects
-- [ ] 3. `wisp/workflows.py`：校验 + 引擎（StateGraph、检查点、interrupt、预算、取消、资源锁）
-- [ ] 4. `wisp/agent.py`：execute_tool 里的取消检查和幂等键；系统提示加工作流用法；节点不给 workflow_* 工具
-- [ ] 5. `wisp/tools.py`：5 个工具 + Sentinel 规则
-- [ ] 6. `wisp/app.py`：API + 启动时恢复未完成的工作流
+- [x] 1. 提交依赖改动（a661afc）（`pyproject.toml`、`uv.lock`，`uv add langgraph langgraph-checkpoint-sqlite` 改的）
+- [x] 2. `wisp/db.py`：新表 workflows / wf_nodes / side_effects
+- [x] 3. `wisp/workflows.py`：校验 + 引擎（StateGraph、检查点、interrupt、预算、取消、资源锁）
+- [x] 4. `wisp/agent.py`：execute_tool 里的取消检查和幂等键；系统提示加工作流用法；节点不给 workflow_* 工具
+- [x] 5. `wisp/tools.py`：5 个工具 + Sentinel 规则
+- [x] 6. `wisp/app.py`：API + 启动时恢复未完成的工作流
 - [ ] 7. `web/app.js`：工作流视图、计划确认卡片、SSE 实时更新；`web/i18n/zh.json` 中文
 - [ ] 8. `wisp/brain.py` DemoBrain 离线路由
 - [ ] 9. `tests/test_workflows.py`

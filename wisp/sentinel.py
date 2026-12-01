@@ -76,6 +76,7 @@ class Action:
     credentials: list[str] = field(default_factory=list)  # names of stored secrets the request carries
     untrusted_seen: bool = False  # the run has ingested outside content (mail, web) this run
     goal_id: int | None = None  # set when the run is advancing a goal (Goal Runner)
+    source: str = ""  # who is asking when it isn't a task or goal (a workflow step)
 
 
 @dataclass
@@ -363,7 +364,7 @@ class Sentinel:
             (self.db.get("goals", action.goal_id) if action.goal_id else None)
         aid = self.db.insert(
             "approvals", created=self.db.clock.now(), run_id=action.run_id, task_id=action.task_id, thread_id=thread_id,
-            goal_id=action.goal_id, source=(owner or {}).get("title", "")[:120],
+            goal_id=action.goal_id, source=((owner or {}).get("title", "") or action.source)[:120],
             connector=action.connector, method=action.method, action_class=action.action_class,
             target=action.target, purpose=action.purpose or decision.reason, reason=decision.reason,
             params=action.params,
