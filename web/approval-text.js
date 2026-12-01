@@ -22,8 +22,10 @@ export function scopeLabel(scope, a) {
 
 // A background task asks again on every run unless it is allowed for the task, so that is the preselected
 // choice there (still only for this one task, and only this site for web requests). Everything else: once.
+// Mouse and keyboard steps are always preselected "once": a longer choice must be the user's deliberate pick.
 export function defaultScope(a) {
   const opts = a.options || ["once"];
+  if (a.connector === "computer") return "once";
   if (a.task_id && opts.includes("task")) return "task";
   if (a.goal_id && opts.includes("goal")) return "goal";
   return "once";

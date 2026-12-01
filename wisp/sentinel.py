@@ -234,8 +234,11 @@ class Sentinel:
             return Decision("ask", "this takes a screenshot of your screen and sends it to the vision model",
                             ["once", "hour"])
         if action.connector == "computer":
-            # Mouse and keyboard can do anything the user can: always asked, never "always".
-            return Decision("ask", "this uses your mouse and keyboard", self._options(action)[:3])
+            # Mouse and keyboard can do anything the user can: always asked, never "always". In background tasks and
+            # goals nobody is watching the screen when a later run would reuse a grant, so there it's one at a time.
+            if action.task_id or action.goal_id:
+                return Decision("ask", "this uses your mouse and keyboard", ["once"])
+            return Decision("ask", "this uses your mouse and keyboard", ["once", "run", "hour"])
         if action.action_class == "purchase":
             return Decision("ask", "every purchase needs your approval", ["once"])
         if action.connector == "self":

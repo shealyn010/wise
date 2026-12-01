@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from datetime import datetime
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -53,6 +54,10 @@ class RunContext:
     # Computer control: the latest numbered element list (computer_look / computer_act) and actions taken this run.
     screen_items: list | None = None
     screen_window: str = ""
+    # The window that list belongs to (handle + process id): every step is sent there and nowhere else.
+    screen_hwnd: int = 0
+    screen_pid: int = 0
+    screen_seen: float = 0.0  # when it was listed (_clock); steps on an old look are refused
     computer_actions: int = 0
 
     @property
@@ -349,8 +354,11 @@ async def h_screen_look(ctx, a):
 COMPUTER_ACTIONS = ("click", "double_click", "right_click", "type", "key", "scroll", "open_app")
 COMPUTER_CAP = 40  # computer actions per run
 COMPUTER_SETTLE = 0.6  # seconds for the window to react before reading it again
+COMPUTER_OPEN_WAIT = 5  # after open_app, read the screen up to this many times until the new window is there
+COMPUTER_FRESH = 600  # seconds a look stays good for acting on (a background approval may come hours later)
 CLICKS = {"click": ("left", False, "click"), "double_click": ("left", True, "double-click"),
           "right_click": ("right", False, "right-click")}
+_clock = time.monotonic
 
 
 def _q(text: str, limit: int = 60) -> str:
@@ -383,39 +391,53 @@ def computer_plan(ctx: RunContext, a: dict) -> dict:
         el = next((it for it in ctx.screen_items or [] if it["id"] == eid), None)
         if el is None:
             raise ValueError(f"unknown element {eid}: call computer_look first")
-    where = f"“{_q(el['name'])}” ({el['type']}) in “{_q(win)}”" if el else ""
-    plan = {"action": act, "element": el, "password": bool(el and el.get("password")), "x": None, "y": None}
+    plan = {"action": act, "element": el, "password": bool(el and el.get("password")), "x": None, "y": None,
+            "hwnd": ctx.screen_hwnd, "pid": ctx.screen_pid}
+    if act == "open_app":
+        plan["app"] = computer.check_app(a.get("app"))
+        plan["desc"] = f"open the program “{plan['app']}”"
+        return plan
+    # Everything else goes to the window the last look listed, so the card can name it and the step can't land
+    # anywhere else (least of all on Wisp, which is in front right after the user clicks Allow).
+    if not ctx.screen_hwnd or not ctx.screen_pid:
+        raise ValueError("no window to act on yet: call computer_look first")
+    age = _clock() - ctx.screen_seen
+    if age > COMPUTER_FRESH:
+        raise ValueError(f"the last look was {int(age // 60)} minutes ago and the screen may have changed: "
+                         "call computer_look again")
+    window = f"the window “{_q(win) or '(untitled)'}”"
+    where = f"“{_q(el['name'])}” ({el['type']}) in “{_q(win)}”" if el else window
+    if el is not None:
+        plan["x"], plan["y"] = el["x"], el["y"]
     if act in CLICKS:
         if el is None:
             try:
                 plan["x"], plan["y"] = int(a.get("x")), int(a.get("y"))
             except (TypeError, ValueError):
                 raise ValueError("give an element id from computer_look (or x and y)")
-            where = f"the point {plan['x']},{plan['y']}" + (f" in “{_q(win)}”" if win else "")
-        else:
-            plan["x"], plan["y"] = el["x"], el["y"]
-        computer.click_script(plan["x"], plan["y"])  # range check
+            where = f"the point {plan['x']},{plan['y']} in {window}"
+        computer.click_script(plan["x"], plan["y"], hwnd=plan["hwnd"], pid=plan["pid"], own=[])  # range check
         plan["desc"] = f"{CLICKS[act][2]} {where}"
     elif act == "type":
+        # The card shows every character that will be typed, with Enter/Tab presses made visible, and the
+        # grant target is this full text: a grant never covers different text that merely starts the same way.
         plan["text"] = computer.check_text(a.get("text"))
-        if el is not None:
-            plan["x"], plan["y"] = el["x"], el["y"]
-        plan["desc"] = f"type “{_q(plan['text'], 80)}” into {where or 'the focused window'}"
+        shown = computer.shown_text(plan["text"])
+        notes = [f"{mark} presses {key}: {shown.count(mark)}"
+                 for mark, key in ((computer.ENTER_MARK, "Enter"), (computer.TAB_MARK, "Tab")) if mark in shown]
+        plan["desc"] = f"type “{shown}” into {where}" + (f" ({', '.join(notes)})" if notes else "")
     elif act == "key":
         computer.key_codes(a.get("keys"))
         plan["keys"] = str(a["keys"]).strip().lower()
-        plan["desc"] = f"press {plan['keys']}"
-    elif act == "scroll":
+        plan["desc"] = f"press {plan['keys']} in {window}"
+    else:
         try:
             n = int(a.get("amount"))
         except (TypeError, ValueError):
             raise ValueError("amount must be a whole number (positive scrolls up)")
-        computer.scroll_script(n)  # range check
+        computer.scroll_script(n, hwnd=plan["hwnd"], pid=plan["pid"], own=[])  # range check
         plan["amount"] = n
-        plan["desc"] = f"scroll {'up' if n > 0 else 'down'} {abs(n)} in “{_q(win) or 'the focused window'}”"
-    else:
-        plan["app"] = computer.check_app(a.get("app"))
-        plan["desc"] = f"open the program “{plan['app']}”"
+        plan["desc"] = f"scroll {'up' if n > 0 else 'down'} {abs(n)} in {where}"
     return plan
 
 
@@ -444,14 +466,19 @@ def computer_action(ctx: RunContext, a: dict) -> Action:
 
 
 async def _computer_elements(ctx: RunContext) -> tuple[str, str]:
-    """(window, numbered list) for the foreground window; remembered on the run for computer_act."""
+    """(window, numbered list) for the window to operate (the foreground one, never Wisp's own); remembered on the
+    run for computer_act together with its handle and process id."""
     import asyncio
+    ctx.screen_items, ctx.screen_window, ctx.screen_hwnd, ctx.screen_pid = [], "", 0, 0
     try:
         found = await asyncio.to_thread(computer.elements)
     except (RuntimeError, ValueError) as e:
-        ctx.screen_items, ctx.screen_window = [], ""
         return "", f"(couldn't list the window's controls: {e})"
+    if not found.get("hwnd") or not found.get("pid"):
+        return "", ("(no window to operate: only Wisp's own windows are open. Use open_app, or ask the user to open "
+                    "the program)")
     ctx.screen_items, ctx.screen_window = found["items"], found["window"]
+    ctx.screen_hwnd, ctx.screen_pid, ctx.screen_seen = int(found["hwnd"]), int(found["pid"]), _clock()
     return found["window"], format_items(found["items"])
 
 
@@ -475,7 +502,7 @@ async def h_computer_look(ctx, a):
             answer = f"(the vision model failed: {type(e).__name__})"
     ctx.db.log("tool", "Looked at your screen", ctx.run_id)
     return (f"(what the screen shows, described by the vision model)\n{answer or '(no description)'}\n\n"
-            f"Foreground window: “{window}”\nControls (use the [id] as element in computer_act):\n{listing}")
+            f"Window your steps go to: “{window}”\nControls (use the [id] as element in computer_act):\n{listing}")
 
 
 async def h_computer_act(ctx, a):
@@ -487,31 +514,48 @@ async def h_computer_act(ctx, a):
         plan = computer_plan(ctx, a)
     except ValueError as e:
         return f"ERROR: {e}"
-    act = plan["action"]
+    act, el = plan["action"], plan["element"]
+    win = {"hwnd": plan["hwnd"], "pid": plan["pid"]}
+    # A listed control is re-checked at its spot right before the click (same type and name), so a page that swaps
+    # a different button in after the look gets nothing.
+    target = {"name": el["name"], "kind": el["type"]} if el else {}
     ctx.computer_actions += 1
     try:
         if act in CLICKS:
             button, double, _ = CLICKS[act]
-            await asyncio.to_thread(computer.click, plan["x"], plan["y"], button, double)
+            await asyncio.to_thread(computer.click, plan["x"], plan["y"], button, double, **win, **target)
         elif act == "type":
-            if plan["x"] is not None:  # focus the field first
-                await asyncio.to_thread(computer.click, plan["x"], plan["y"])
-            await asyncio.to_thread(computer.type_text, plan["text"])
+            if el is not None:  # focus the field first
+                await asyncio.to_thread(computer.click, plan["x"], plan["y"], **win, **target)
+            await asyncio.to_thread(computer.type_text, plan["text"], **win)
         elif act == "key":
-            await asyncio.to_thread(computer.press, plan["keys"])
+            await asyncio.to_thread(computer.press, plan["keys"], **win)
         elif act == "scroll":
-            await asyncio.to_thread(computer.scroll, plan["amount"])
+            await asyncio.to_thread(computer.scroll, plan["amount"], **win, x=plan["x"], y=plan["y"])
         else:
+            if not plan["hwnd"]:  # no look yet: note what is in front now, to tell when the new window appears
+                await _computer_elements(ctx)
+                plan["hwnd"] = ctx.screen_hwnd
             await asyncio.to_thread(computer.open_app, plan["app"])
     except computer.PasswordFieldError:
         return "DENIED: type passwords yourself (the focused field is a password field)"
+    except computer.OwnWindowError as e:
+        ctx.screen_hwnd = 0
+        return f"DENIED: Wisp never operates its own windows ({e}). Nothing was done."
+    except computer.ScreenChangedError as e:
+        ctx.screen_hwnd = 0
+        return f"ERROR: {e}. Nothing was done; call computer_look again."
     except (RuntimeError, ValueError) as e:
         return f"ERROR: {e}"
     ctx.db.log("tool", f"Computer: {plan['desc']}", ctx.run_id)
-    await asyncio.sleep(COMPUTER_SETTLE)
-    window, listing = await _computer_elements(ctx)
-    return (f"Done: {plan['desc']}. Check the result before the next step.\n\nForeground window now: “{window}”\n"
-            f"Controls (use the [id] as element in computer_act):\n{listing}")
+    before = plan["hwnd"]
+    for _ in range(COMPUTER_OPEN_WAIT if act == "open_app" else 1):
+        await asyncio.sleep(COMPUTER_SETTLE)
+        window, listing = await _computer_elements(ctx)
+        if act != "open_app" or (ctx.screen_hwnd and ctx.screen_hwnd != before):
+            break  # a program that was just opened can take a moment to show its window
+    return (f"Done: {plan['desc']}. Check the result before the next step.\n\nWindow your steps go to now: "
+            f"“{window}”\nControls (use the [id] as element in computer_act):\n{listing}")
 
 
 async def h_avatar_get(ctx, a):
@@ -1006,9 +1050,10 @@ def build_tools() -> dict[str, Tool]:
              reads_user_data=True, untrusted=True),
         Tool("computer_act", "Operate the user's computer, one step at a time (each step needs the user's OK): "
              "click / double_click / right_click an element (id from computer_look; x,y only as a fallback), "
-             "type text (into the element, or into the focused window), key (e.g. enter, ctrl+s, alt+tab), "
-             "scroll (amount, positive = up) or open_app (a plain program name like notepad). Returns the refreshed "
-             "control list; check it before the next step.",
+             "type text (into the element, or into the window from the latest look), key (e.g. enter, ctrl+s, "
+             "alt+tab), scroll (amount, positive = up; over the element, or the window's middle) or open_app (a plain "
+             "program name like notepad). Every step except open_app goes to the window the latest look listed. "
+             "Returns the refreshed control list; check it before the next step.",
              _obj({"action": {"type": "string", "enum": list(COMPUTER_ACTIONS)}, "element": I, "x": I, "y": I,
                    "text": S, "keys": S, "app": S, "amount": I}, ["action"]),
              h_computer_act, computer_action, reads_user_data=True, untrusted=True, check=_computer_check),

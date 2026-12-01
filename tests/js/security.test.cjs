@@ -52,3 +52,9 @@ test('with a key and no explicit choice: Flash for everyday, Pro as planner', ()
   assert.equal(pinned.WISP_EXECUTOR, undefined);  // an explicit single brain stays single
   assert.equal(backendEnv({ DEEPSEEK_API_KEY: 'k', WISP_EXECUTOR_MODEL: 'x' }).WISP_EXECUTOR_MODEL, 'x');
 });
+
+test('the backend learns which process owns the app windows (computer control never touches them)', () => {
+  const { backendEnv } = require('../../desktop/security.cjs');
+  assert.equal(backendEnv({}).WISP_DESKTOP_PID, String(process.pid));
+  assert.equal(backendEnv({ WISP_DESKTOP_PID: '1' }, 4242).WISP_DESKTOP_PID, '4242');  // not taken from outside
+});

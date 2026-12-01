@@ -31,8 +31,10 @@ function grow(bounds, width, height) {
 // (or no key) keeps the user's choice / the offline demo brain. The key itself is only passed through.
 // With a key and no explicit choice: everyday messages go to the cheap, fast Flash model; Pro (the planner) steps in
 // when Flash fumbles, for goal planning/acceptance, or when the user starts a message with /pro.
-function backendEnv(env) {
-  const out = { ...env };
+// WISP_DESKTOP_PID tells the backend which process owns the pet and the app windows, so computer control never
+// clicks or types into them (the backend runs through the venv launcher, so its parent isn't this process).
+function backendEnv(env, pid = process.pid) {
+  const out = { ...env, WISP_DESKTOP_PID: String(pid) };
   const explicit = out.WISP_BRAIN || out.WISP_PLANNER || out.WISP_EXECUTOR;
   if (!explicit && out.DEEPSEEK_API_KEY) {
     Object.assign(out, { WISP_BRAIN: 'deepseek', WISP_PLANNER: 'deepseek', WISP_EXECUTOR: 'deepseek' });

@@ -77,15 +77,19 @@ def test_static_files_revalidate(cfg):
 
 
 def _tr(text, depth=0):
-    """Same algorithm as web/i18n.js: exact entry, else first pattern; captures are translated recursively."""
+    """Same algorithm as web/i18n.js: exact entry, else first pattern; captures are translated recursively, except
+    $!N captures, which are kept exactly as they are."""
     key = text.strip()
     if key in ZH["strings"]:
         return ZH["strings"][key]
-    if depth < 3:
+    if depth < 4:
         for pat, rep in ZH["patterns"]:
             m = re.fullmatch(pat, key)
             if m:
-                return re.sub(r"\$(\d)", lambda g: _tr(m.group(int(g.group(1))) or "", depth + 1), rep)
+                def fill(g):
+                    v = m.group(int(g.group(2))) or ""
+                    return v if g.group(1) else _tr(v, depth + 1)
+                return re.sub(r"\$(!?)(\d)", fill, rep)
     return text
 
 

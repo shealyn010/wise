@@ -132,7 +132,7 @@ textarea { resize: vertical; }
 
 /* approval ticket: the deterministic control */
 .ticket { align-self: stretch; max-width: 560px; background: var(--needs-soft); border: 1px solid color-mix(in srgb, var(--needs) 55%, transparent); border-left: 5px solid var(--needs); border-radius: var(--r-m); padding: 14px 16px; display: grid; gap: 8px; }
-.ticket .what { font-weight: 700; font-size: 17px; }
+.ticket .what { font-weight: 700; font-size: 17px; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
 .ticket .why { color: var(--ink-2); font-size: 14px; }
 .ticket .meta { font-size: 13px; color: var(--ink-3); }
 .ticket.decided { background: var(--paper); border-color: var(--line); border-left-color: var(--line); }

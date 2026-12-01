@@ -19,6 +19,13 @@ test('background tasks preselect "this task from now on"; chats preselect once',
   assert.equal(defaultScope({ ...web, options: ['once'] }), 'once');  // "ask once" rules stay once
 });
 
+test('mouse and keyboard steps always preselect once, even in background tasks and goals', () => {
+  const cu = { connector: 'computer', method: 'key', target: 'press enter in the window “记事本”' };
+  assert.equal(defaultScope({ ...cu, task_id: 3, options: ['once', 'task', 'hour'] }), 'once');
+  assert.equal(defaultScope({ ...cu, goal_id: 2, options: ['once', 'goal', 'hour'] }), 'once');
+  assert.equal(defaultScope({ ...cu, options: ['once', 'run', 'hour'] }), 'once');
+});
+
 test('the card says who asks and what in plain words', () => {
   assert.equal(headline(web, true), 'Your background task “PortWatch VI 突破监听” needs your OK');
   assert.equal(describe(web), 'Read the web page https://portwatch-vi.xyz/data/tracker.json');
