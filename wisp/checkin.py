@@ -45,11 +45,11 @@ class CheckIn:
         """The check-in time that is due now (as a timestamp), or None."""
         if self.running or self.db.profile()["proactivity"] == "off":
             return None
-        today = datetime.fromtimestamp(now).replace(second=0, microsecond=0)
+        today = self.db.clock.local(now).replace(second=0, microsecond=0)
         last = self._last()
         for hhmm in sorted(proactive.get(self.db)["looks"], reverse=True):
             h, m = map(int, hhmm.split(":"))
-            slot = today.replace(hour=h, minute=m).timestamp()
+            slot = self.db.clock.stamp(today.replace(hour=h, minute=m))
             if slot <= now:
                 return slot if now - slot <= LATE and last < slot else None
         return None
@@ -66,7 +66,7 @@ class CheckIn:
             for m in mail:
                 cues[f"mail:{m['id']}"] = [m["subject"][:24], handoff._addr(m["sender"])]
             untrusted = True
-        start = datetime.fromtimestamp(now)
+        start = self.db.clock.local(now)
         events = self.db.all("SELECT * FROM calendar WHERE start>=? AND start<=? ORDER BY start",
                              (start.isoformat(timespec="minutes"), (start + HORIZON).isoformat(timespec="minutes")))
         if events:
@@ -74,7 +74,7 @@ class CheckIn:
                 f"[event {e['id']}] {e['start'].replace('T', ' ')} {e['title']}" + (f" @ {e['location']}" if e["location"] else "")
                 for e in events))
             cues.update({f"event:{e['id']}": [e["title"]] for e in events})
-        first_today = datetime.fromtimestamp(since).date() < start.date()  # due to-dos: once a day, not every check-in
+        first_today = self.db.clock.local(since).date() < start.date()  # due to-dos: once a day, not every check-in
         due = self.db.all("SELECT id, text, due FROM todos WHERE done=0 AND due!='' AND due<=? ORDER BY due LIMIT 10",
                           (start.date().isoformat(),)) if first_today else []
         if due:

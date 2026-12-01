@@ -36,8 +36,10 @@ goal until they answer, so don't keep waking up to check. If something outside y
 (and the user can't answer it either), call goal_mark_blocked instead of checking back again and again."""
 
 
-def _fmt(ts: float | None) -> str:
-    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M") if ts else "—"
+def _fmt(ts: float | None, clock=None) -> str:
+    if not ts:
+        return "—"
+    return (clock.local(ts) if clock else datetime.fromtimestamp(ts)).strftime("%Y-%m-%d %H:%M")
 
 
 class GoalRunner:
@@ -93,7 +95,7 @@ class GoalRunner:
         if not log:
             lines.append("(empty: this is the first run)")
         for e in log:
-            entry = f"- {_fmt(e['ts'])} {e['kind']}: {e['text']}"
+            entry = f"- {_fmt(e['ts'], self.db.clock)} {e['kind']}: {e['text']}"
             lines.append(wrap_untrusted("goal-log", entry) if e["untrusted"] else entry)
         return "\n".join(lines), untrusted
 

@@ -9,6 +9,7 @@ export async function proactiveSettings(after) {
     return r.json();
   };
   const s = await api("/api/proactive");
+  setTimeZone((await api("/api/timezones")).current);
   const section = document.createElement("section"); section.className = "section";
   section.innerHTML = `<h2>Speaking up on its own</h2>
     <p>Background work is checked against what's true now before it reaches you: if the reason is gone or you already know, it stays quiet. Things it may do without asking are your standing permissions under Permissions.</p>
@@ -60,11 +61,15 @@ export const KIND = { checkin: "Check-in", lookback: "Look-back", task: "Backgro
                       waiting: "Waiting", quiet: "Kept quiet" };
 
 // Two compact lines: "time  kind  title" and a one-line detail (full text on hover).
+// The user's time zone (Settings) for displayed times; set by whoever loads the profile.
+let timeZone = "";
+export function setTimeZone(tz) { timeZone = tz || ""; }
+
 export function recentItem(r) {
   const li = document.createElement("li");
   const head = document.createElement("div"); head.className = "recent-head";
   const when = document.createElement("span"); when.className = "when";
-  when.textContent = new Date(r.ts * 1000).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  when.textContent = new Date(r.ts * 1000).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", ...(timeZone ? { timeZone } : {}) });
   const kind = document.createElement("span"); kind.className = "kind"; kind.textContent = t(KIND[r.kind] || r.kind);
   const title = document.createElement("span"); title.className = "title"; title.textContent = t(r.title || "");
   head.append(when, kind, title);

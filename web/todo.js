@@ -1,6 +1,6 @@
 // Desktop to-do board. Every dynamic string goes through textContent (to-dos can be written by the agent).
 import { setLang, t } from './i18n.js';
-import { recentItem } from './proactive-settings.js';
+import { recentItem, setTimeZone } from './proactive-settings.js';
 const $ = (s) => document.querySelector(s);
 async function api(path, method = 'GET', body) {
   const r = await fetch(path, { method, headers: { 'X-Wisp': '1', 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -61,7 +61,8 @@ async function boot() {
   const state = await api('/api/state');
   await setLang(state.profile.language);
   if (/^#[\da-f]{3,8}$/i.test(state.profile.color)) document.documentElement.style.setProperty('--agent', state.profile.color);
-  $('#date').textContent = new Date().toLocaleDateString(state.profile.language === 'zh' ? 'zh-CN' : undefined, { month: 'short', day: 'numeric', weekday: 'short' });
+  setTimeZone(state.profile.timezone);
+  $('#date').textContent = new Date().toLocaleDateString(state.profile.language === 'zh' ? 'zh-CN' : undefined, { month: 'short', day: 'numeric', weekday: 'short', ...(state.profile.timezone ? { timeZone: state.profile.timezone } : {}) });
   await render();
   const events = new EventSource('/api/events');
   events.onopen = () => render().catch(fail);

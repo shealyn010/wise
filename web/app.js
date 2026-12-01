@@ -401,7 +401,9 @@ const GOAL_STATE = { active: "Autopilot on", waiting_user: "Waiting for you", bl
 const LOG_KIND = { progress: "Progress", step_done: "Step done", wake_scheduled: "Wake-up", blocked: "Blocked", need_user: "Question",
   user_reply: "Your answer", summary: "Run summary", done: "Done", system: "Note" };
 const OUTSIDE = `<span class="tag outside" title="Written after reading email or web content. Fed back to the agent as data, never as instructions.">⚠ outside content</span>`;
-function stamp(ts) { return new Date(ts * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }); }
+// Times are shown in the user's time zone (Settings), not the computer's.
+const tzOpt = () => (S.profile?.timezone ? { timeZone: S.profile.timezone } : {});
+function stamp(ts) { return new Date(ts * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", ...tzOpt() }); }
 function goalRunnerHTML(g) {
   const state = g.running ? "Working now" : g.autopilot ? GOAL_STATE[g.run_state] || g.run_state : "Autopilot off";
   const cls = g.running ? "working" : g.autopilot ? g.run_state : "off";
@@ -568,6 +570,7 @@ async function viewSettings() {
         <span>Avatar</span><div class="avatar-gallery" id="pf-avatars"></div>
         <span>Colour</span><div class="swatches" id="pf-colors">${COLORS.map((c) => `<button type="button" style="background:${c}" data-color="${c}" class="${c === p.color ? "on" : ""}" aria-label="Colour ${c}"></button>`).join("")}</div>
         <label for="pf-vibe">Style</label><textarea id="pf-vibe" rows="2">${esc(p.vibe)}</textarea>
+        <label for="pf-tz">Time zone</label><select id="pf-tz"></select>
         <span>Speaks up</span><div class="seg" id="pf-pro">${["off", "low", "normal", "high"].map((x) => `<button type="button" data-pro="${x}" class="${x === p.proactivity ? "on" : ""}">${{ off: "Never", low: "Only urgent", normal: "When useful", high: "Often" }[x]}</button>`).join("")}</div>
         <span></span><div><button class="primary">Save</button></div>
       </form></section>
@@ -581,7 +584,7 @@ async function viewSettings() {
         <span class="faint">Normally, once a chat or task has read your mail or memory, every web page it opens asks you first, so nothing private can leave inside a web address. Turning this on skips that check for page reads, in chats and background tasks. Saved credentials still only go to their own site, sending or posting anything still asks, and blocked or local addresses stay blocked.</span></span></label>
       <h3 style="margin:20px 0 8px">Standing permissions</h3>
       ${perm.grants.length ? `<div class="list">${perm.grants.map((g) => `<div class="item"><span>${esc(CONNECTOR_LABEL[g.connector] || g.connector)} ${esc(g.method)}${g.target !== "*" ? ` to ${esc(g.target)}` : ""}<br>
-        <span class="faint">${esc(SCOPE_LABELS[g.scope])}${g.expires ? `, until ${new Date(g.expires * 1000).toLocaleTimeString()}` : ""}</span></span><button class="danger" data-revoke="${g.id}">Revoke</button></div>`).join("")}</div>`
+        <span class="faint">${esc(SCOPE_LABELS[g.scope])}${g.expires ? `, until ${new Date(g.expires * 1000).toLocaleTimeString([], tzOpt())}` : ""}</span></span><button class="danger" data-revoke="${g.id}">Revoke</button></div>`).join("")}</div>`
         : `<p class="faint">None. When you approve something with a longer scope it shows up here.</p>`}</section>
     <section class="section"><h2>Secure storage</h2><p>API keys and passwords for ${esc(p.name)} to use. It only ever sees a stand-in token; the real value is swapped in at the network boundary, and only for the site you name.</p>
       <form class="form-grid" id="secret-form">
@@ -601,12 +604,19 @@ async function viewSettings() {
   const { channelSettings } = await import('./channel-settings.js');
   await channelSettings($("#view .page"));
   await avatarGallery($("#pf-avatars"));
+  const tzs = await GET("/api/timezones");
+  const ZONE_NAMES = { "Asia/Shanghai": "Beijing time (UTC+8)", "Asia/Hong_Kong": "Hong Kong (UTC+8)", "Asia/Taipei": "Taipei (UTC+8)",
+    "Asia/Singapore": "Singapore (UTC+8)", "Asia/Tokyo": "Tokyo (UTC+9)", "Asia/Seoul": "Seoul (UTC+9)", "Asia/Kolkata": "India (UTC+5:30)",
+    "Asia/Dubai": "Dubai (UTC+4)", "Europe/London": "London", "Europe/Paris": "Paris", "America/New_York": "New York",
+    "America/Los_Angeles": "Los Angeles", "UTC": "UTC" };
+  $("#pf-tz").innerHTML = `<option value="">Same as this computer</option>` +
+    tzs.zones.map((z) => `<option value="${esc(z)}" ${z === tzs.current ? "selected" : ""}>${esc(ZONE_NAMES[z] || z)}</option>`).join("");
   let color = p.color, pro = p.proactivity;
   $("#pf-colors").onclick = (e) => { const b = e.target.closest("[data-color]"); if (!b) return; color = b.dataset.color; $$("#pf-colors button").forEach((x) => x.classList.toggle("on", x === b)); };
   $("#pf-pro").onclick = (e) => { const b = e.target.closest("[data-pro]"); if (!b) return; pro = b.dataset.pro; $$("#pf-pro button").forEach((x) => x.classList.toggle("on", x === b)); };
   $("#profile-form").onsubmit = async (e) => {
     e.preventDefault();
-    applyProfile(await api("PUT", "/api/profile", { name: $("#pf-name").value.trim() || p.name, avatar: $("#pf-avatar").value || p.avatar, color, vibe: $("#pf-vibe").value, proactivity: pro }));
+    applyProfile(await api("PUT", "/api/profile", { name: $("#pf-name").value.trim() || p.name, avatar: $("#pf-avatar").value || p.avatar, color, vibe: $("#pf-vibe").value, proactivity: pro, timezone: $("#pf-tz").value }));
     toast("Saved");
   };
   $("#secret-form").onsubmit = async (e) => {

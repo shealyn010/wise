@@ -516,7 +516,22 @@
     "Web pages will ask again": "打开网页会重新询问",
     "Web pages: no longer asking after private data was read": "网页：读过私人数据后不再询问",
     "Web pages: asking again after private data was read": "网页：读过私人数据后重新询问",
-    "on must be true/false": "开关值必须是开或关"
+    "on must be true/false": "开关值必须是开或关",
+    "Time zone": "时区",
+    "Same as this computer": "跟随这台电脑",
+    "Beijing time (UTC+8)": "北京时间（UTC+8）",
+    "Hong Kong (UTC+8)": "香港（UTC+8）",
+    "Taipei (UTC+8)": "台北（UTC+8）",
+    "Singapore (UTC+8)": "新加坡（UTC+8）",
+    "Tokyo (UTC+9)": "东京（UTC+9）",
+    "Seoul (UTC+9)": "首尔（UTC+9）",
+    "India (UTC+5:30)": "印度（UTC+5:30）",
+    "Dubai (UTC+4)": "迪拜（UTC+4）",
+    "London": "伦敦",
+    "Paris": "巴黎",
+    "New York": "纽约",
+    "Los Angeles": "洛杉矶",
+    "unknown time zone": "不认识这个时区"
   },
   "patterns": [
     [

@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from . import avatar, connectors, feed, handoff, ideas, proactive, todos
 from .agent import Agent, workspace_listing
 from .brain import Brain, DemoBrain, OpenAIBrain, RoutedBrain
-from .clock import Clock
+from .clock import Clock, available_zones, resolve_tz
 from .channels.service import Channels
 from .mailservice import MailService
 from .config import Config
@@ -239,8 +239,19 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
             raise HTTPException(400, "language must be 'en' or 'zh'")
         if "color" in allowed and not COLOR.match(allowed["color"]):
             raise HTTPException(400, "color must be a hex colour like #5b4bff")
+        if "timezone" in data:
+            tz = data["timezone"] if isinstance(data["timezone"], str) else None
+            try:
+                resolve_tz(tz)
+            except ValueError:
+                tz = None
+            if tz is None:
+                raise HTTPException(400, "unknown time zone")
+            allowed["timezone"] = tz
         changed_language = "language" in allowed and allowed["language"] != db.profile().get("language")
         db.update("profile", 1, **allowed)
+        if "timezone" in allowed:
+            db.apply_timezone()  # every 'today' / 'now' (prompt, check-ins, push window, board) follows it
         if changed_language:
             connectors.relocalize_demo(db)  # untouched sample mail/events follow the language
             feed.localize_prompt(db)
@@ -248,6 +259,10 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
             bus.publish("ideas")
         bus.publish("profile")
         return db.profile()
+
+    @app.get("/api/timezones")
+    def timezones():
+        return {"current": db.profile().get("timezone", ""), "zones": available_zones(), "label": db.clock.zone_label()}
 
     @app.get("/api/proactive")
     def get_proactive():

@@ -520,14 +520,18 @@ WHEN_RE = re.compile(r"^\+?\s*(\d+(?:\.\d+)?)\s*(m|mins?|minutes?|h|hrs?|hours?|
 UNIT_SECONDS = {"m": 60, "h": 3600, "d": 86400, "w": 604800}
 
 
-def parse_when(when: str, now: float) -> float:
-    """'+30m', '+2h', '3d', '1 week' or an ISO date/time -> epoch seconds. Raises ValueError if unusable."""
+def parse_when(when: str, now: float, tz=None) -> float:
+    """'+30m', '+2h', '3d', '1 week' or an ISO date/time (in the user's time zone `tz`) -> epoch seconds.
+    Raises ValueError if unusable."""
     w = str(when).strip()
     m = WHEN_RE.match(w)
     try:
         if m:
             return now + float(m.group(1)) * UNIT_SECONDS[m.group(2)[0].lower()]
-        return datetime.fromisoformat(w).timestamp()
+        dt = datetime.fromisoformat(w)
+        if dt.tzinfo is None and tz is not None:
+            dt = dt.replace(tzinfo=tz)
+        return dt.timestamp()
     except (OSError, OverflowError) as e:  # e.g. dates before 1970 on Windows
         raise ValueError(f"unusable time {w!r}") from e
 
@@ -584,7 +588,7 @@ async def h_goal_schedule_wake(ctx, a):
         return "ERROR: goal_schedule_wake only works while advancing a goal"
     now = ctx.db.clock.now()
     try:
-        at = parse_when(a["when"], now)
+        at = parse_when(a["when"], now, ctx.db.clock.tz)
     except (ValueError, TypeError):
         return "ERROR: when must look like '+2h', '+3d' or an ISO time like 2030-01-05T09:00"
     note = ""
@@ -592,7 +596,7 @@ async def h_goal_schedule_wake(ctx, a):
         at, note = now + GOAL_MIN_WAKE, f" (moved to the minimum gap of {GOAL_MIN_WAKE // 60} minutes)"
     elif at > now + GOAL_MAX_HORIZON:
         at, note = now + GOAL_MAX_HORIZON, f" (capped at {GOAL_MAX_HORIZON // 86400} days ahead)"
-    when = datetime.fromtimestamp(at).isoformat(timespec="minutes")
+    when = ctx.db.clock.local(at).isoformat(timespec="minutes")
     _mark_state(ctx, goal, next_wake_at=at)
     goal_log(ctx.db, goal["id"], "wake_scheduled", f"Next look at {when}: {str(a.get('reason') or '').strip()}",
              ctx.run_id, ctx.untrusted_seen)

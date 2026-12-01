@@ -219,7 +219,9 @@ class DB:
                         # 0 once the user cleared the sample mail/events: never seed them again.
                         "ALTER TABLE profile ADD COLUMN demo_data INTEGER NOT NULL DEFAULT 1",
                         # the background task / goal that asked (shown on the approval card)
-                        "ALTER TABLE approvals ADD COLUMN source TEXT NOT NULL DEFAULT ''"):
+                        "ALTER TABLE approvals ADD COLUMN source TEXT NOT NULL DEFAULT ''",
+                        # the user's time zone (IANA name); '' = the computer's own
+                        "ALTER TABLE profile ADD COLUMN timezone TEXT NOT NULL DEFAULT ''"):
                 try:  # upgrade databases created by older versions
                     self._conn.execute(ddl)
                 except sqlite3.OperationalError:
@@ -243,6 +245,15 @@ class DB:
             self._conn.execute("INSERT OR IGNORE INTO profile (id) VALUES (1)")
             if not self.one("SELECT id FROM threads WHERE kind='main'"):
                 self.insert("threads", title="Main", kind="main", created=self.clock.now())
+            self.apply_timezone()
+
+    def apply_timezone(self) -> None:
+        """Use the user's time zone (Settings) for every 'today' / 'now' instead of the computer's."""
+        from .clock import resolve_tz
+        try:
+            self.clock.tz = resolve_tz(self.profile().get("timezone", ""))
+        except ValueError:
+            self.clock.tz = None
 
     # -- primitives ---------------------------------------------------------
     def execute(self, sql: str, params: tuple | list = ()) -> sqlite3.Cursor:
