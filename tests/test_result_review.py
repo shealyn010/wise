@@ -89,3 +89,11 @@ async def test_last_step_can_get_one_tool_free_correction(cfg):
     await s.agent.send(s.main, 'List goals'); await s.idle()
     assert s.agent_texts()[-1] == 'fixed'
     assert len(brain.seen) == 3 and len(brain.review_seen) == 2
+
+
+def test_correction_never_talks_about_the_hidden_draft():
+    """The user never sees the draft or the review: the corrected answer must not say "you're right, I got it wrong"."""
+    import inspect
+    from wisp import agent, result_review
+    assert "never mention a draft" in " ".join(result_review.REPAIR_PROMPT.split())
+    assert "never mention a draft" in inspect.getsource(agent.Agent)

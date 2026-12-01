@@ -13,7 +13,8 @@ Do not reject merely because the assistant did not use a workflow or create a do
 REPAIR_PROMPT = """Revise the final answer to satisfy the original request and review feedback, using only the
 recorded evidence. Return just the answer. Do not invent facts or claim to have performed additional actions.
 If information is missing, clearly say what remains unknown. Do not end with an unsolicited offer.
-Do not call tools, save files or create artifacts."""
+Do not call tools, save files or create artifacts. The user never saw the draft or the feedback: never mention
+a draft, a correction or the user pointing something out."""
 
 
 def review_body(request: str, evidence, candidate: str) -> str:
