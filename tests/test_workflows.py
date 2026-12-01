@@ -385,3 +385,25 @@ async def test_api_lists_cancels_and_resumes(cfg):
 
 async def _create(eng, title, ns):
     return eng.create(title, ns)
+
+
+@pytest.mark.parametrize("ask, item", [("compare tea, coffee and cocoa", "coffee"), ("对比一下 苹果、香蕉、橘子", "香蕉")])
+async def test_demo_brain_compare_runs_a_workflow(make, ask, item):
+    from wisp.brain import DemoBrain
+    s = make(DemoBrain())
+    await s.agent.send(s.main, ask)
+    await s.idle()
+    eng = s.agent.workflows
+    wf = eng.get(1)
+    assert wf and wf["status"] == "done"
+    assert [n["node_id"] for n in eng.nodes(1)] == ["n1", "n2", "n3", "summary"]
+    reply = s.agent_texts()[-1]
+    assert item in reply and ("Comparison done" in reply or "对比做完了" in reply)
+
+
+def test_computer_actions_in_workflow_steps_are_once_only(stack):
+    from wisp.sentinel import Action
+    a = Action("computer", "click", "write", target="OK button", source="flow · a")
+    d = stack.sentinel.evaluate(a)
+    assert d.verdict == "ask" and d.options == ["once"]
+    assert stack.sentinel.evaluate(Action("computer", "click", "write", target="OK button")).options != ["once"]

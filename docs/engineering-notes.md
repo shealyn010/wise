@@ -205,9 +205,40 @@
 
 ---
 
+## 18. 工作流引擎（LangGraph）
+
+**问题**：一个请求里常有几块互不相干的活（"对比 A、B、C"、"查三家再给结论"），一个 Agent 串着做又慢、上下文又越堆越长。用户要的是主 Agent 能自己把请求拆成 DAG 并行跑、能看进度、能取消、崩了能接着跑。
+
+**为什么用 LangGraph 而不是自研调度**：状态图（StateGraph）、并行节点、汇合（`add_edge([a,b,c], join)` 等全部上游）、检查点（AsyncSqliteSaver）和人工确认（`interrupt()` / `Command(resume=...)`）都是现成且经过大量使用的；面试里也是常被问的框架。自研 DAG 调度要自己处理汇合、持久化和恢复，容易出错。
+
+**做法**：
+- 主 Agent 有 5 个工具：`workflow_create` / `workflow_status` / `workflow_wait` / `workflow_result` / `workflow_cancel`。create 时先校验（≤12 个节点、id 唯一、依赖存在、Kahn 算法判环），再按节点动态建 StateGraph；`max_concurrency=3`。
+- 每个节点就是一次现有的干净上下文后台运行 `agent.background()`，所以节点里的每次工具调用照样过 Sentinel 审批。审批卡写明来源"工作流标题 · 步骤 id"。
+- 状态写在自己的表里（workflows / wf_nodes / side_effects），LangGraph 检查点放在 `data/workflows.sqlite`，thread_id = `wf-<id>`。
+
+**LangGraph 没有、Wise 自己补的**：
+| 问题 | 方案 |
+|---|---|
+| 子任务权限越界 | 节点运行拿不到 workflow_* 工具（不给模型看 + execute_tool 里再拒一次），其余照常过 Sentinel |
+| 外部内容沿依赖扩散 | 污点沿边传播：上游读过网页/邮件 → 下游开局就是 untrusted，上游结果用 `<untrusted>` 包起来；创建者的标签也带进每个节点 |
+| 重试重复副作用 | 幂等键 sha256(工作流, 节点, 工具, 规范化参数)，write/purchase/computer/非 GET 请求成功后记入 side_effects；重跑时直接返回记录，不再执行 |
+| 同时操作桌面 | 声明 `resources: ["desktop"]` 的节点按资源锁串行，并持有进程级桌面租约；只读节点照常并行。用到桌面或节点 > 6 个的工作流先 interrupt 等用户点"执行" |
+| 取消后还在跑 | 取消写库后取消图任务；execute_tool 每次调用工具前问一次 `stop_check`，停了就抛 WorkflowStopped；未决审批 expire_run |
+| 死循环 / 烧钱 | 每节点步数上限 + 10 分钟超时 + 整个工作流 token 预算（默认 20 万，含运行中节点的实时用量），超了整体失败并写原因 |
+| 主 Agent 拿不到结果 | workflow_wait 返回叶子节点结果；没人等就走 handoff，由 Deliverer 核对后推送（用户自己取消的不推） |
+| LangSmith 外发 | 导入 LangGraph 前强制 `LANGSMITH_TRACING=false`，对话不离开本机 |
+
+**难点 / 踩坑**：
+- 崩溃恢复的语义：LangGraph 在同一个 superstep 里已完成节点的写入会作为 pending writes 存下来，恢复时只重跑没完成的节点（实测 a、b 完成、c 中途被杀 → 恢复后只跑 c 和汇总）。我在节点外层又加了一道库里状态检查，已完成的节点直接返回，不依赖框架细节。
+- 测试抓到的真 bug：关闭应用时正在跑的节点被标成"已取消"，重启后不会再跑，整个工作流失败。改成：工作流本身没结束（不是用户取消/超预算）时，被打断的节点退回 pending，重启后重跑，副作用靠幂等键去重。
+- 预算超限是在某个节点内部发现的，不能在节点里直接取消包含自己的图任务：改成 `call_soon` 另起任务去中止整个工作流，当前节点抛 WorkflowStopped。
+
+**验证**：`tests/test_workflows.py` 30 个测试：校验各种坏图；并行节点时间上确实重叠、并发不超过 3、汇合等全部上游；失败节点让下游跳过；untrusted 沿边传播且被包裹；关掉再起（同一个库和检查点文件）已完成节点不重跑；重跑节点不重复加待办；取消让审批过期且不推送；预算耗尽停止；两个桌面节点不重叠；计划确认 approve / reject；5 个工具经主 Agent 跑通；节点里调 workflow_create 被拒；读过外部内容后 workflow_create 要"仅此一次"审批；API；DemoBrain 中英文"对比"端到端。
+
 ## 更新记录（新改动按这个格式往下追加）
 
 - 2026-12-01：建立本文档，覆盖到 fe23ee0。
 - 2026-12-01：习惯学习（第 12 节），87c93ab。
 - 2026-12-01：桌面独占锁（第 15 节），d228ed3。
 - 2026-12-01：看屏幕（第 13 节，f7202c9）、直接把事办完（第 14 节，133f676）、操作电脑及审查修复（第 15 节，9df42a6、bc0d265）；原第 13、14 节顺延为第 16、17 节。
+- 2026-12-01：工作流引擎（LangGraph，第 18 节），a661afc、a73a431、905effd 及之后的提交。

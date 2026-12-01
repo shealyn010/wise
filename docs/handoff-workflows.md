@@ -12,12 +12,14 @@ LangGraph 已装在 `.venv`：langgraph 1.2.24、langgraph-checkpoint-sqlite 3.1
 - [x] 4. `wisp/agent.py`：execute_tool 里的取消检查和幂等键；系统提示加工作流用法；节点不给 workflow_* 工具
 - [x] 5. `wisp/tools.py`：5 个工具 + Sentinel 规则
 - [x] 6. `wisp/app.py`：API + 启动时恢复未完成的工作流
-- [ ] 7. `web/app.js`：工作流视图、计划确认卡片、SSE 实时更新；`web/i18n/zh.json` 中文
-- [ ] 8. `wisp/brain.py` DemoBrain 离线路由
-- [ ] 9. `tests/test_workflows.py`
-- [ ] 10. README 一节 + `docs/engineering-notes.md` 一节 + 更新记录；全部测试通过后提交并推送
-- [ ] 11. 安全/正确性审查并修复（见文末清单）
-- [ ] 12. 在真实 Wise 里实测（"对比一下 A、B、C"）
+- [x] 7. `web/app.js`：工作流列表在"目标"页底部（renderWorkflows），聊天里的计划确认卡片（kind `workflow_plan`，hydrateWorkflowCard），`workflows` SSE 实时刷新；`web/i18n/zh.json` 中文；审批卡来源文案在 `web/approval-text.js`
+- [x] 8. `wisp/brain.py` DemoBrain 离线路由（`_workflow`）
+- [x] 9. `tests/test_workflows.py`（30 个，全过；全量 Python 测试 585+ 全过，JS 6 个文件全过）
+- [x] 10. README 一节 + `docs/engineering-notes.md` 第 18 节 + 更新记录；提交并推送
+- [ ] 11. 安全/正确性审查并修复（见文末清单）—— 还没做。建议重点看：`_heartbeat` 里 call_soon 中止工作流的时序；`_abort` 和节点 CancelledError 分支之间 token 是否重复计数；幂等检查放在 Sentinel deny 之后、ask 之前是否合适；恢复时 review=2 的工作流卡片不重复发
+- [ ] 12. 在真实 Wise 里实测（"对比一下 A、B、C"），需要重启桌面端加载新代码；看计划卡片（6 个以上步骤或用到桌面时出现）、"目标"页工作流列表是否实时刷新、中文是否完整
+
+已知未做 / 可改进：工作流视图是放在"目标"页底部的一个区块，没有单独导航项；文件写锁只是资源名互斥（`file:<path>`），没有接到 file_write 工具上自动推断。
 
 ## 硬规则（不能破坏）
 

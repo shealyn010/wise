@@ -250,6 +250,7 @@ function appendMessage(m, scroll = true) {
   el.innerHTML = renderMessage(m);
   el.className = el.firstElementChild?.classList.contains("ticket") ? "" : `msg-wrap ${role}`;
   if (m.kind === "habits") hydrateHabits(el.querySelector("[data-habit-ids]"));
+  if (m.kind === "workflow_plan") hydrateWorkflowCard(el.querySelector("[data-wf-card]"));
   stream.appendChild(el);
   if (scroll) stream.scrollTop = stream.scrollHeight;
 }
@@ -272,10 +273,83 @@ function renderMessage(m) {
       : `<button class="link" data-fb="up" data-mid="${m.id}" aria-label="Useful">👍</button><button class="link" data-fb="down" data-mid="${m.id}" aria-label="Not useful">👎</button><button class="link" data-fb="mute" data-mid="${m.id}">Don't send this kind again</button>`;
     return `<div class="msg proactive"><span class="via" data-i18n>${via ? `${via}: “${esc(m.meta.task_title || "")}”` : `From your background task “${esc(m.meta.task_title || "")}”`}</span><div class="md">${md(m.content)}</div><div class="fb-row" data-i18n>${fb}</div></div>`;
   }
+  // The plan was written by the model: shown as data (never translated), with Run / Cancel from the user only.
+  if (m.kind === "workflow_plan") return `<div class="habit-card wf-card" data-wf-card="${Number(m.meta.workflow_id)}"><b>Run this workflow?</b><pre class="wf-plan" data-no-i18n>${esc(m.content)}</pre><div class="row" data-wf-actions><span class="faint">…</span></div></div>`;
   if (m.kind === "habits") return `<div class="habit-card" data-habit-ids="${esc((m.meta.habit_ids || []).join(","))}"><b>${esc(m.content)}</b><div class="faint">…</div></div>`;
   if (m.kind === "notice") return `<div class="msg notice" data-i18n>${esc(m.content)}</div>`;  // fixed text written by Wisp
   const body = m.role === "agent" ? `<div class="md">${md(m.content)}</div>` : esc(m.content);
   return `<div class="msg ${m.role}">${body}</div><div class="msg-actions"><button class="link" data-del="${m.id}">Delete</button></div>`;
+}
+// ------------------------------------------------------------------ workflows
+const WF_STATUS = { running: "Running", waiting: "Waiting for your OK", done: "Done", failed: "Failed", cancelled: "Cancelled" };
+const WF_NODE = { pending: "Pending", running: "Running", done: "Done", failed: "Failed", cancelled: "Cancelled", skipped: "Skipped" };
+function elapsed(a, b) {
+  if (!a) return "";
+  const s = Math.max(0, Math.round((b || Date.now() / 1000) - a));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+}
+async function hydrateWorkflowCard(box) {
+  if (!box) return;
+  const wf = await GET(`/api/workflows/${Number(box.dataset.wfCard)}`).catch(() => null);
+  const row = box.querySelector("[data-wf-actions]");
+  row.textContent = "";
+  if (wf && wf.status === "waiting") {
+    const ok = document.createElement("button"); ok.className = "primary"; ok.textContent = "Run"; ok.dataset.wfResume = wf.id; ok.dataset.ok = "1";
+    const no = document.createElement("button"); no.className = "link"; no.textContent = "Cancel"; no.dataset.wfResume = wf.id; no.dataset.ok = "0";
+    row.append(ok, " ", no);
+  } else {
+    const s = document.createElement("span"); s.className = "faint"; s.textContent = wf ? WF_STATUS[wf.status] || wf.status : "Not found";
+    row.append(s);
+  }
+}
+async function renderWorkflows() {
+  const box = $("#wf-list");
+  if (!box) return;
+  const list = await GET("/api/workflows").catch(() => []);
+  box.textContent = "";
+  if (!list.length) {
+    const e = document.createElement("div"); e.className = "empty";
+    e.textContent = "No workflows yet. Ask for something with several parts (e.g. compare three options) and it runs them in parallel.";
+    box.append(e);
+    return;
+  }
+  for (const wf of list) {
+    const card = document.createElement("div"); card.className = "goal wf";
+    const head = document.createElement("div"); head.className = "row";
+    const title = document.createElement("b"); title.dataset.noI18n = ""; title.textContent = wf.title;
+    const st = document.createElement("span"); st.className = `faint wf-st wf-${wf.status}`; st.textContent = WF_STATUS[wf.status] || wf.status;
+    const time = document.createElement("span"); time.className = "faint"; time.dataset.noI18n = ""; time.textContent = elapsed(wf.created, wf.finished);
+    head.append(title, " ", st, " ", time);
+    if (wf.status === "running" || wf.status === "waiting") {
+      const c = document.createElement("button"); c.className = "link"; c.textContent = "Cancel"; c.dataset.wfCancel = wf.id;
+      head.append(" ", c);
+    }
+    card.append(head);
+    if (wf.error) { const er = document.createElement("div"); er.className = "faint"; er.dataset.noI18n = ""; er.textContent = wf.error; card.append(er); }
+    const ul = document.createElement("ul"); ul.className = "wf-nodes";
+    for (const n of wf.nodes) {
+      const li = document.createElement("li");
+      const b = document.createElement("span"); b.className = `wf-badge wf-${n.status}`; b.textContent = WF_NODE[n.status] || n.status;
+      const t = document.createElement("span"); t.dataset.noI18n = "";
+      t.textContent = ` ${n.node_id}: ${n.task.slice(0, 120)}` + (n.started ? ` · ${elapsed(n.started, n.finished)}` : "");
+      li.append(b, t);
+      ul.append(li);
+    }
+    card.append(ul);
+    box.append(card);
+  }
+}
+async function onWorkflowClick(t) {
+  if (t.dataset.wfResume) {
+    try { await POST(`/api/workflows/${Number(t.dataset.wfResume)}/resume`, { approve: t.dataset.ok === "1" }); }
+    catch (err) { toast(err.message); }
+    return hydrateWorkflowCard(t.closest("[data-wf-card]"));
+  }
+  if (t.dataset.wfCancel) {
+    try { await POST(`/api/workflows/${Number(t.dataset.wfCancel)}/cancel`, {}); }
+    catch (err) { toast(err.message); }
+    return renderWorkflows();
+  }
 }
 // "我学到了" card: each proposed habit with Confirm / Not right; decided ones show their outcome.
 async function hydrateHabits(box) {
@@ -335,6 +409,7 @@ async function onStreamClick(e) {
     } catch (err) { toast(err.message); }
     return;
   }
+  if (t.dataset.wfResume) return onWorkflowClick(t);
   if (t.dataset.habit) {
     try { await POST(`/api/habits/${Number(t.dataset.habit)}`, { confirm: t.dataset.ok === "1" }); }
     catch (err) { toast(err.message); }
@@ -391,7 +466,10 @@ async function viewGoals() {
     ${active.length ? cats.map((c) => `<h2 class="cat">${esc(c)}</h2>${active.filter((g) => g.category === c).map(goalHTML).join("")}`).join("")
       : `<div class="empty">No goals yet. Try “Help me save $2,000 by summer” in chat, or add one above.</div>`}
     ${done.length ? `<details class="section"><summary>Completed (${done.length})</summary>${done.map(goalHTML).join("")}</details>` : ""}
+    <h2 class="cat">Workflows</h2><div id="wf-list"></div>
   </div>`;
+  renderWorkflows();
+  $("#wf-list").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) onWorkflowClick(b); });
   $("#add-goal").onsubmit = async (e) => {
     e.preventDefault();
     const title = $("#goal-title").value.trim();
@@ -852,6 +930,10 @@ function connectEvents() {
         if (S.view === "chat") updateRunning();
         break;
       case "goals": if (S.view === "goals") viewGoals(); break;
+      case "workflows":
+        if (S.view === "goals") { clearTimeout(connectEvents._wf); connectEvents._wf = setTimeout(renderWorkflows, 200); }
+        else if (S.view === "chat") document.querySelectorAll(`[data-wf-card="${Number(e.id)}"]`).forEach(hydrateWorkflowCard);
+        break;
       case "ideas": refreshState(); if (S.view === "ideas") viewIdeas(); break;
       case "feed": refreshState(); if (S.view === "feed") viewFeed(); break;
       case "artifact": if (S.view === "library") viewLibrary(); break;

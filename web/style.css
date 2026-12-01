@@ -329,3 +329,9 @@ table.perm select { width: auto; }
 .habit-card { border: 1px solid var(--line, #e5e1f0); border-radius: 14px; padding: 10px 12px; max-width: 520px; }
 .habit-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
 .habit-list li { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+/* Workflows: plan card in chat and the list on the Goals page */
+.wf-plan { white-space: pre-wrap; font: inherit; font-size: 13px; margin: 6px 0; color: var(--muted, #555); }
+.wf-nodes { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+.wf-badge { display: inline-block; min-width: 4.5em; padding: 0 6px; border-radius: 8px; font-size: 12px; background: var(--line, #eee); }
+.wf-badge.wf-running { background: #dbeafe; } .wf-badge.wf-done { background: #dcfce7; }
+.wf-badge.wf-failed, .wf-badge.wf-skipped { background: #fee2e2; } .wf-badge.wf-cancelled { background: #f3f4f6; }

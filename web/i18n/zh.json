@@ -580,7 +580,16 @@
     "Turn back on": "重新开启",
     "Computer control stopped": "已停止操作电脑",
     "Computer control is back on": "已重新开启操作电脑",
-    "the focused window": "当前窗口"
+    "the focused window": "当前窗口",
+    "Run this workflow?": "执行这个工作流吗？",
+    "Run": "执行",
+    "Workflows": "工作流",
+    "Waiting for your OK": "等你确认",
+    "Failed": "失败",
+    "Cancelled": "已取消",
+    "Skipped": "已跳过",
+    "Not found": "找不到了",
+    "No workflows yet. Ask for something with several parts (e.g. compare three options) and it runs them in parallel.": "还没有工作流。提一个包含几部分的请求（比如对比三个选项），它会并行去做。"
   },
   "patterns": [
     [
@@ -1282,6 +1291,10 @@
     [
       " · checking for new mail",
       " · 正在检查新邮件"
+    ],
+    [
+      "Your workflow step “(.+)” needs your OK",
+      "工作流步骤“$!1”需要你的确认"
     ]
   ]
 }

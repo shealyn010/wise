@@ -237,7 +237,7 @@ class Sentinel:
         if action.connector == "computer":
             # Mouse and keyboard can do anything the user can: always asked, never "always". In background tasks and
             # goals nobody is watching the screen when a later run would reuse a grant, so there it's one at a time.
-            if action.task_id or action.goal_id:
+            if action.task_id or action.goal_id or action.source:  # source: a workflow step, also unattended
                 return Decision("ask", "this uses your mouse and keyboard", ["once"])
             return Decision("ask", "this uses your mouse and keyboard", ["once", "run", "hour"])
         if action.action_class == "purchase":

@@ -505,12 +505,12 @@ class Agent:
             return f"ERROR: {problem}"
         action = tool.action(ctx, args) if tool.action else None
         if action is not None:
+            action.source = action.source or ctx.source  # a workflow step: the card says which (and Sentinel knows)
             decision = self.sentinel.evaluate(action)
             if decision.verdict == "deny":
                 self.db.log("denied", f"Sentinel blocked {action.connector}.{action.method}: {decision.reason}",
                             ctx.run_id)
                 return f"DENIED: {decision.reason}"
-            action.source = action.source or ctx.source
             key = side_effect_key(ctx, name, action)
             if key and (done := self.db.one("SELECT result FROM side_effects WHERE key=?", (key,))):
                 # A retried workflow step (after a crash or restart) never repeats a write, purchase or click.

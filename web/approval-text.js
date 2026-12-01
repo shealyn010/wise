@@ -34,6 +34,7 @@ export function defaultScope(a) {
 export function headline(a, background) {
   if (a.source && a.task_id) return `Your background task “${a.source}” needs your OK`;
   if (a.source && a.goal_id) return `Your goal “${a.source}” needs your OK`;
+  if (a.source) return `Your workflow step “${a.source}” needs your OK`;  // "<workflow title> · <step id>"
   return background ? "A background task needs your OK" : "Needs your OK";
 }
 

@@ -262,6 +262,9 @@ class DemoBrain(Brain):
         if not tools and system.startswith(ACCEPT_PROMPT[:40]):
             open_steps = re.findall(r"^\[\d+\] ○ ", messages[-1]["content"], re.M)
             return BrainReply("REJECT: steps are still open" if open_steps else "ACCEPT")
+        flow = self._workflow(messages, tools)
+        if flow is not None:
+            return flow
         chinese = "简体中文" in system  # Chinese mode: the agent's system prompt asks for Simplified Chinese
         self._now = prompt_now(system)
         i = _last_user_index(messages)
@@ -283,6 +286,50 @@ class DemoBrain(Brain):
         text = messages[i]["content"]
         results = [(m.get("name", ""), m["content"]) for m in messages[i + 1:] if m["role"] == "tool"]
         return self._answer(text, results, chinese)
+
+    def _workflow(self, messages: list[dict], tools: list[dict]) -> BrainReply | None:
+        """Offline workflows: "对比一下 A、B、C" / "compare A, B and C" -> one parallel step per item plus a summary
+        step, wait for it, answer from the summary. Workflow steps themselves get deterministic notes."""
+        i = _last_user_index(messages)
+        if i < 0:
+            return None
+        text = messages[i]["content"]
+        step = re.search(r"^Step ([A-Za-z0-9_-]+): (.+)$", text, re.M)
+        if step and text.startswith("You are doing one step of the workflow"):
+            nid, task = step.group(1), step.group(2).strip()
+            if nid == "summary":
+                notes = re.findall(r"^(Notes about .+|关于.+的笔记.*)$", text, re.M)
+                head = "汇总：" if re.search(r"[一-鿿]", task) else "Summary: "
+                return BrainReply(head + " | ".join(notes))
+            topic = re.sub(r"^(Notes about|关于)\s*", "", task).split("：")[0].split(":")[0].strip()
+            if re.search(r"[一-鿿]", task):
+                return BrainReply(f"关于{topic}的笔记：（演示）{topic}是候选之一，演示模式下没有真的去查资料。")
+            return BrainReply(f"Notes about {topic}: (demo) one of the options; no real research in demo mode.")
+        names = {t["function"]["name"] for t in tools}
+        m = re.match(r"^\s*(?:对比一下|比较一下|对比|比较|compare)\s*(.+?)\s*[。.!?？！]*$", text, re.I)
+        if not m or "workflow_create" not in names:
+            return None
+        items = [x.strip() for x in re.split(r"\s*(?:、|,|，|\band\b|和|与)\s*", m.group(1)) if x.strip()]
+        if not 2 <= len(items) <= 5:
+            return None
+        zh_ = bool(re.search(r"[一-鿿]", text))
+        results = [(x.get("name", ""), x["content"]) for x in messages[i + 1:] if x["role"] == "tool"]
+        if not results:
+            ids = [f"n{k + 1}" for k in range(len(items))]
+            nodes = [{"id": nid, "task": (f"关于{it}：整理它的要点" if zh_ else f"Notes about {it}: its key points")}
+                     for nid, it in zip(ids, items)]
+            nodes.append({"id": "summary", "task": "把各项笔记汇总成对比" if zh_ else "Combine the notes into a comparison",
+                          "depends_on": ids})
+            title = ("对比 " + "、".join(items)) if zh_ else ("Compare " + ", ".join(items))
+            return BrainReply(tool_calls=[ToolCall("workflow_create", {"title": title, "nodes": nodes})])
+        last_name, last = results[-1]
+        if last_name == "workflow_create":
+            wid = re.search(r"#(\d+)", last)
+            if not wid:
+                return BrainReply(last)
+            return BrainReply(tool_calls=[ToolCall("workflow_wait", {"id": int(wid.group(1)), "timeout": 60})])
+        summary = last.split("Result of summary:", 1)[-1].strip() if "Result of summary:" in last else last
+        return BrainReply(("对比做完了。" if zh_ else "Comparison done. ") + summary)
 
     def _answer(self, text: str, results: list[tuple[str, str]], chinese: bool) -> BrainReply:
         """Route in English; in Chinese mode, map the input to an English intent and translate the reply."""
