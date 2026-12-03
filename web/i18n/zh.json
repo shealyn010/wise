@@ -1,5 +1,8 @@
 {
   "strings": {
+    "this conversation has read outside content, so a change in one of your systems needs your OK, one at a time": "这段对话读过外部内容，所以改动你的系统要你逐次确认",
+    "Waiting for your approval": "等你批准",
+    "this tool isn't marked read-only": "这个工具没有标为只读",
     "Skills": "技能",
     "Instructions for certain kinds of tasks (an interview self-introduction, a weekly report), in the Claude Code skill format: a folder with SKILL.md and the files it refers to. Your agent sees one line per skill and loads the rest only when a request matches. Install only skills you trust: your agent follows them, though they can't change what needs your OK.": "针对某类任务的做法说明（面试自我介绍、周报……），格式和 Claude Code 技能相同：一个包含 SKILL.md 及其引用文件的文件夹。助手平时只看到每个技能的一行说明，请求对得上时才加载全文。只安装你信任的技能：助手会照着做，但技能改变不了哪些事需要你批准。",
     "Skill folder path (contains SKILL.md)": "技能文件夹路径（里面有 SKILL.md）",
@@ -664,6 +667,8 @@
     "Reminders": "提醒"
   },
   "patterns": [
+    ["(.+) isn't a connected system", "$!1 不是已连接的系统"],
+    ["you turned off (.+)", "你已关闭 $!1"],
     ["Give (.+) something to do", "给 $!1 安排一件事"],
     ["Read from folder “(.+)”: (list|read|search) (.+)", "读取文件夹“$!1”：$2 $!3"],
     [
