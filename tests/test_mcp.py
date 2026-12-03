@@ -147,3 +147,12 @@ async def test_servers_get_windows_system_folders_but_not_the_rest_of_the_enviro
     await stack.db.mcp.remove(s["id"])
     add_demo(stack.db, env={})
     assert stack.db.mcp._params(stack.db.mcp.server("demo")).env["PROGRAMDATA"] == r"C:\ProgramData"
+
+
+async def test_refresh_restarts_the_server_so_changed_code_is_seen(demo):
+    stack, s = demo
+    hub = stack.db.mcp
+    await hub.call("demo", "tickets_list", {})
+    first = hub._conns[s["id"]]["task"]
+    await hub.refresh(s["id"])
+    assert hub._conns[s["id"]]["task"] is not first and first.done()

@@ -206,6 +206,7 @@ class MCPHub:
                 cursor = page.next_cursor
                 if not cursor or len(tools) >= MAX_TOOLS:
                     return tools[:MAX_TOOLS]
+        await self.close(sid)  # start the server afresh: its code or config may have changed since the last connect
         try:
             tools = await self._run(sid, list_all, CONNECT_TIMEOUT + 30)
         except Exception as e:
