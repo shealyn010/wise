@@ -48,3 +48,13 @@ test("code spans are literal", () => {
 test("unclosed fence runs to the end", () => {
   assert.equal(md("```\nopen"), "<pre><code>open</code></pre>");
 });
+
+test("tables render with alignment, escaping and pipes inside code", () => {
+  const src = "看数据：\n| 类型 | 数量 | 占比 |\n|---|---:|:--:|\n| 维修 | 5005 | **99.9%** |\n| <b>x</b> | `a|b` |\n\n后文";
+  assert.equal(md(src),
+    "<p>看数据：</p><div class=\"table\"><table><thead><tr><th>类型</th><th style=\"text-align:right\">数量</th>" +
+    "<th style=\"text-align:center\">占比</th></tr></thead><tbody><tr><td>维修</td><td style=\"text-align:right\">5005</td>" +
+    "<td style=\"text-align:center\"><strong>99.9%</strong></td></tr><tr><td>&lt;b&gt;x&lt;/b&gt;</td>" +
+    "<td style=\"text-align:right\"><code>a|b</code></td><td style=\"text-align:center\"></td></tr></tbody></table></div><p>后文</p>");
+  assert.equal(md("| just a line with pipes |"), "<p>| just a line with pipes |</p>");  // no rule: not a table
+});

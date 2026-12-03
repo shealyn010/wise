@@ -288,6 +288,11 @@ table.perm select { width: auto; }
 .msg .md pre { background: var(--line); border-radius: var(--r-m); padding: 10px 12px; overflow-x: auto; margin: 4px 0 8px; }
 .msg .md pre code { background: none; padding: 0; }
 .msg .md a { color: var(--agent); }
+.msg .md .table { overflow-x: auto; margin: 4px 0 8px; }
+.msg .md table { border-collapse: collapse; font-size: .95em; }
+.msg .md th, .msg .md td { border-bottom: 1px solid var(--line); padding: 5px 12px 5px 0; text-align: left; vertical-align: top; }
+.msg .md th { font-weight: 600; border-bottom-width: 2px; }
+.msg .md tr:last-child td { border-bottom: none; }
 .msg .md { white-space: normal; }
 .msg .md pre { white-space: pre; }
 .feed-card .feed-link { font-size: 13px; color: var(--agent); text-decoration: none; align-self: flex-start; }

@@ -1,12 +1,15 @@
 // Minimal, safe Markdown for agent chat messages. Everything is HTML-escaped FIRST; only a small whitelist of
-// constructs is turned back into tags: paragraphs, line breaks, headings, bullet/numbered lists, fenced code,
-// inline code, bold, italic and http(s) links. No raw HTML, no images, no other URL schemes.
+// constructs is turned back into tags: paragraphs, line breaks, headings, bullet/numbered lists, tables, fenced
+// code, inline code, bold, italic and http(s) links. No raw HTML, no images, no other URL schemes.
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 const FENCE = /^\s*```/;
 const HEADING = /^(#{1,4})\s+(.*)$/;
 const BULLET = /^\s*[-*•]\s+/;
 const NUMBER = /^\s*\d+[.)]\s+/;
+const ROW = /^\s*\|.*\|\s*$/;
+const RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+const isTable = (lines, i) => ROW.test(lines[i]) && i + 1 < lines.length && RULE.test(lines[i + 1]);
 const isBlockStart = (l) => FENCE.test(l) || HEADING.test(l) || BULLET.test(l) || NUMBER.test(l);
 
 function fmt(s) {
@@ -21,6 +24,28 @@ function fmt(s) {
 function inline(s) {
   return s.split(/(`[^`\n]+`)/).map((part) =>
     part.length > 2 && part.startsWith("`") && part.endsWith("`") ? `<code>${esc(part.slice(1, -1))}</code>` : fmt(part)).join("");
+}
+
+// GitHub-style table: header row, a |---|:--:| rule, then rows. Cells split on | outside code spans.
+const cells = (l) => {
+  const out = []; let cur = "", code = false;
+  for (const ch of l.trim().replace(/^\|/, "").replace(/\|$/, "")) {
+    if (ch === "`") code = !code;
+    if (ch === "|" && !code) { out.push(cur.trim()); cur = ""; } else cur += ch;
+  }
+  out.push(cur.trim());
+  return out;
+};
+
+function table(lines, i) {
+  const head = cells(lines[i]);
+  const align = cells(lines[i + 1]).map((c) => (c.startsWith(":") && c.endsWith(":") ? "center" : c.endsWith(":") ? "right" : ""));
+  const attr = (k) => (align[k] ? ` style="text-align:${align[k]}"` : "");
+  const row = (cs, tag) => `<tr>${head.map((_, k) => `<${tag}${attr(k)}>${inline(cs[k] ?? "")}</${tag}>`).join("")}</tr>`;
+  i += 2;
+  const body = [];
+  while (i < lines.length && ROW.test(lines[i])) body.push(row(cells(lines[i++]), "td"));
+  return [`<div class="table"><table><thead>${row(head, "th")}</thead><tbody>${body.join("")}</tbody></table></div>`, i];
 }
 
 function list(lines, i, re, tag) {
@@ -50,11 +75,12 @@ export function md(src) {
       i++;
       continue;
     }
+    if (isTable(lines, i)) { let html; [html, i] = table(lines, i); out.push(html); continue; }
     if (BULLET.test(line)) { let html; [html, i] = list(lines, i, BULLET, "ul"); out.push(html); continue; }
     if (NUMBER.test(line)) { let html; [html, i] = list(lines, i, NUMBER, "ol"); out.push(html); continue; }
     if (!line.trim()) { i++; continue; }
     const para = [];
-    while (i < lines.length && lines[i].trim() && !isBlockStart(lines[i])) para.push(lines[i++]);
+    while (i < lines.length && lines[i].trim() && !isBlockStart(lines[i]) && !isTable(lines, i)) para.push(lines[i++]);
     out.push(`<p>${para.map(inline).join("<br>")}</p>`);
   }
   return out.join("");
