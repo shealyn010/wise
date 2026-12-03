@@ -2,6 +2,7 @@
 
 > 这是浓缩版，可以直接拿去写简历。每一条的细节、提交号和验证方式见 [engineering-notes.md](engineering-notes.md)（括号里的 §N 是那边的节号）。
 > 数字截至 2026-12-03。
+> LangGraph 专项问答见 [langgraph-interview.md](langgraph-interview.md)。
 
 ## 1. 一句话定位
 
