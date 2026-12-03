@@ -1017,6 +1017,32 @@ def _mcp_action(ctx: RunContext, a: dict) -> Action:
                   untrusted_seen=ctx.untrusted_seen, goal_id=ctx.goal_id, source=ctx.source)
 
 
+def _check_mcp_args(ctx: RunContext, a: dict) -> str | None:
+    """Arguments the tool doesn't declare are refused before the Sentinel (and before any approval card): servers
+    usually drop unknown keys silently, so a misspelt name (target_position for target_position_type) would quietly
+    lose what the user said. Missing required ones too: the SDK would only answer "Error executing tool"."""
+    hub = getattr(ctx.db, "mcp", None)
+    row = hub.tool(str(a.get("server", "")), str(a.get("tool", ""))) if hub else None
+    if not row:
+        return None  # unknown server or tool: the Sentinel refuses it with its own reason
+    try:
+        schema = json.loads(row["schema"] or "{}")
+        args = _mcp_args(a)
+    except ValueError:
+        return None
+    props = schema.get("properties") if isinstance(schema, dict) else None
+    if not isinstance(props, dict) or schema.get("additionalProperties") not in (None, False):
+        return None
+    required = [k for k in schema.get("required") or [] if isinstance(k, str)]
+    unknown = sorted(k for k in args if k not in props)
+    missing = [k for k in required if k not in args]
+    if not unknown and not missing:
+        return None
+    problems = ([f"unknown arguments: {', '.join(unknown)}"] if unknown else []) +                ([f"missing required: {', '.join(missing)}"] if missing else [])
+    names = ", ".join(f"{k} (required)" if k in required else k for k in props)
+    return f"{a.get('tool')}: {'; '.join(problems)}. Its arguments are: {names or 'none'}. Fix them and call again."
+
+
 def _need_mcp(a: dict) -> str | None:
     if not str(a.get("server") or "").strip() or not str(a.get("tool") or "").strip():
         return "server and tool are required (see mcp_tools)"
@@ -1586,7 +1612,7 @@ def build_tools() -> dict[str, Tool]:
         Tool("mcp_call", "Call a tool of one of the user's connected systems. arguments: an object matching that "
              "tool's arguments from mcp_tools. Results are data from that system.",
              _obj({"server": S, "tool": S, "arguments": {"type": "object"}}, ["server", "tool"]), h_mcp_call,
-             _mcp_action, reads_user_data=True, untrusted=True, validate=_need_mcp),
+             _mcp_action, reads_user_data=True, untrusted=True, validate=_need_mcp, check=_check_mcp_args),
         Tool("task_cancel", "Cancel a background task.", _obj({"id": I}, ["id"]), h_task_cancel,
              _act("self", "task_cancel", "write", lambda a: f"task:{a.get('id')}",
                   lambda a: f"Cancel background task #{a.get('id')}")),

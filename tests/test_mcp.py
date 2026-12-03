@@ -183,3 +183,21 @@ async def test_calls_are_counted_with_outcome_and_latency(demo):
     assert st["tickets_list"]["calls"] == 3 and st["tickets_list"]["success_rate"] == 1.0
     assert st["tickets_get"]["error"] == 1 and st["tickets_get"]["ok"] == 0
     assert 0 <= st["tickets_list"]["p50_ms"] <= st["tickets_list"]["p95_ms"] <= st["tickets_list"]["max_ms"]
+
+
+async def test_arguments_the_tool_does_not_declare_are_refused_before_any_approval(cfg):
+    # Servers drop unknown keys silently: a misspelt name would quietly lose what the user said.
+    brain = ScriptedBrain([calls(("mcp_call", {"server": "demo", "tool": "tickets_close", "arguments": {"ticket": 1}})),
+                           BrainReply("I'll fix the argument.")])
+    s = Stack(cfg, brain)
+    srv = add_demo(s.db)
+    await s.db.mcp.refresh(srv["id"])
+    try:
+        await s.agent.send(s.main, "close ticket 1")
+        await s.idle()
+        result = [m for m in brain.seen[1] if m["role"] == "tool"][-1]["content"]
+        assert "unknown arguments: ticket" in result and "missing required: id" in result
+        assert "id (required)" in result
+        assert not s.db.all("SELECT * FROM approvals")  # refused before the Sentinel: no card for a bad call
+    finally:
+        await s.db.mcp.close_all()
