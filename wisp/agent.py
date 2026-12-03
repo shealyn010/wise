@@ -40,6 +40,7 @@ STATUS_LABELS = {
     "memory_write": "Updating memory", "memory_read": "Recalling memory", "file_write": "Writing a file",
     "screen_look": "Looking at your screen", "computer_look": "Looking at your screen",
     "computer_act": "Using your computer",
+    "skill_load": "Loading a skill", "skill_read": "Reading a skill's file",
 }
 # Context compression (P2): past COMPRESS_AT messages (or COMPRESS_CHARS characters) since the last summary,
 # older messages are folded into a rolling per-thread summary and only the latest KEEP_RECENT stay verbatim.
