@@ -175,6 +175,11 @@ CREATE TABLE IF NOT EXISTS mcp_servers (
     env TEXT NOT NULL DEFAULT '{}', cwd TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
     enabled INTEGER NOT NULL DEFAULT 1, error TEXT NOT NULL DEFAULT '', refreshed REAL, created REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS mcp_calls (
+    id INTEGER PRIMARY KEY, server_id INTEGER NOT NULL, tool TEXT NOT NULL, ms INTEGER NOT NULL,
+    outcome TEXT NOT NULL, created REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_mcp_calls_created ON mcp_calls(created);
 CREATE TABLE IF NOT EXISTS mcp_tools (
     id INTEGER PRIMARY KEY, server_id INTEGER NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
     schema TEXT NOT NULL DEFAULT '{}', hint_read INTEGER NOT NULL DEFAULT 0, mode TEXT NOT NULL DEFAULT 'ask',

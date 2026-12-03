@@ -2,6 +2,7 @@
 
 Run: python tests/mcp_demo_server.py   (stdio; Wise starts it as a command)
 """
+import asyncio
 import json
 import os
 
@@ -36,6 +37,13 @@ def tickets_get(id: int) -> str:
 def tickets_close(id: int) -> str:
     """Close a ticket."""
     return f"closed ticket {id}"
+
+
+@server.tool()
+async def tickets_reopen(id: int, delay: float = 0.0) -> str:
+    """Reopen a ticket (delay: seconds to wait first, for tests of slow systems)."""
+    await asyncio.sleep(delay)
+    return f"reopened ticket {id}"
 
 
 @server.tool(annotations=ToolAnnotations(read_only_hint=True))

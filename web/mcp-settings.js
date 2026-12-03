@@ -59,6 +59,12 @@ export async function mcpSettings(container) {
         };
         const left = el('span'); left.append(name, desc);
         if (tool.hint_read) { const h = el('span', ' ' + t('(the server says read-only)')); h.className = 'faint'; left.append(h); }
+        if (tool.stats) {  // last 30 days: how often, how reliably, how fast
+          const st = tool.stats, sec = v => (v / 1000).toFixed(v < 10000 ? 1 : 0) + 's';
+          const line = el('div', `${st.calls} ${t('calls')} · ${t('success rate')} ${Math.round(st.success_rate * 100)}% · p50 ${sec(st.p50_ms)} · p95 ${sec(st.p95_ms)}`
+            + (st.unknown ? ` · ${st.unknown} ${t('without an answer')}` : ''), true);
+          line.className = 'faint'; left.append(line);
+        }
         li.append(left, sel); ul.append(li);
       }
       box.append(ul); list.append(box);

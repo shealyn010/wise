@@ -430,6 +430,7 @@
 - 2026-12-03：新增浓缩版 docs/resume-summary.md（难点、卡点、优势、面试要点）。
 - 2026-12-03：新增 docs/langgraph-interview.md（LangGraph 框架理解与 Wise 实现细节，关键行为本机实测）。
 - 2026-12-03：MCP 刷新工具时重启服务器进程（服务器代码更新后不再拿到旧工具列表）；WorkMind 扩到 12 个工具，真实对话查询无审批。
+- 2026-12-03：MCP 写操作没有回音时报告"结果未知"、不重试；每次调用记录耗时和结果（mcp_calls，/api/mcp/stats，连接页显示）；接入 SOP（docs/mcp.md）、模板（templates/mcp-server）、检查脚本（scripts/mcp_check.py）；docs/mcp-interview.md。
 - 2026-12-01：习惯学习（第 12 节），87c93ab。
 - 2026-12-01：桌面独占锁（第 15 节），d228ed3。
 - 2026-12-01：看屏幕（第 13 节，f7202c9）、直接把事办完（第 14 节，133f676）、操作电脑及审查修复（第 15 节，9df42a6、bc0d265）；原第 13、14 节顺延为第 16、17 节。

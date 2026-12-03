@@ -1,43 +1,120 @@
-# 把自己的项目接进 Wise（MCP）
+# 把自己的系统接进 Wise：MCP 接入 SOP
 
-Wise 是 MCP 客户端：你的每个项目（工单系统、校聘通、GitHub 仓库等）包装成一个 MCP 服务器，在「连接」页添加后，就可以直接在聊天里问它。
+Wise 是 MCP 客户端。你的每个系统（工单系统、交易分析、GitHub 仓库……）包装成一个 MCP 服务器，在「连接」页添加后，就能直接在聊天里问它、让它办事。
 
-## 怎么接
+目标：**一个系统 1～2 小时接完，原系统一行不改**。
 
-1. 用官方 Python SDK 写一个服务器，参考模板 `tests/mcp_demo_server.py`：
+## 原则（先读这四条）
 
-   ```python
-   from mcp.server.mcpserver import MCPServer
-   from mcp_types import ToolAnnotations
+1. **不改原系统**。MCP 服务器是一个独立的小程序，只调用原系统**已有的**接口；原系统的校验、权限和状态机始终是权威。服务器代码可以放进原仓库的 `mcp-server/` 目录，也可以单独建仓库。
+2. **先只读，后写入**。第一版只做查询；用顺手了，再加最常用的一两个写操作。
+3. **只给业务工具，不给万能工具**。不做"执行任意 SQL / 任意命令 / 任意 HTTP"这类工具。确实需要自然语言查数据时，原系统那边必须有只读账号、语句白名单和用户隔离（WorkMind 的 `ai_ask` 就是这样做的）。
+4. **一个系统一个服务器**，一个工具只做一件事。
 
-   server = MCPServer("workmind", instructions="WorkMind 工单系统")
+## 步骤
 
-   @server.tool(annotations=ToolAnnotations(read_only_hint=True))
-   def tickets_list(status: str = "open") -> str:
-       """列出某个状态的工单（open / closed）。"""
-       ...
+### 第 1 步：选接入点（按顺序选第一个可用的）
 
-   if __name__ == "__main__":
-       server.run()  # stdio
-   ```
+| 顺序 | 接入点 | 说明 |
+|---|---|---|
+| 1 | 系统已有的 REST / HTTP 接口 | 首选：业务逻辑只有一份，不用改原系统 |
+| 2 | 官方 CLI 或 SDK | 比如 `gh`、云厂商 SDK。用固定的子命令，参数不要拼进 shell |
+| 3 | 只读数据库账号加固定 SQL | 系统没有接口时才用。只 GRANT SELECT 需要的表，SQL 写死在工具里 |
+| 4 | 给原系统加接口 | 最后才考虑。加了也要走原系统自己的权限和校验 |
 
-2. 打开「连接」→「你的系统（MCP）」，依次填写：
-   - 名称（小写，例如 `workmind`）；
-   - 命令（例如 `D:\...\python.exe`）；
-   - 参数（脚本路径，每行一个）；
-   - 环境变量：凭据先存进「设置 → 安全存储」，这里写 `TOKEN=secret:名称` 来引用，不要直接贴明文；
-   - 一句说明：助手只看到这一句，看不到完整的工具列表。
+### 第 2 步：列工具清单（15 分钟）
 
-3. 连接后，所有工具默认都是「需要你批准」。把只读取数据的工具手动改成「只读：直接运行」。服务器自己声称只读只作参考，Wise 不会采信。
+从"我会问它什么、会让它做什么"倒推，先列 3～8 个：
 
-## 统一规范（每个项目都按这个写）
+| 工具名（对象_动作） | 读 / 写 | 参数 | 返回的关键字段 |
+|---|---|---|---|
+| `tasks_list` | 读 | status, limit, page | id, 标题, 状态, 截止时间, 链接 |
+| `tasks_get` | 读 | id | 详情 |
+| `tasks_set_status` | 写 | id, status | 改后的状态 |
 
-- **工具名**：`对象_动作`，例如 `tickets_list`、`tickets_get`、`tickets_close`、`jobs_search`。一个工具只做一件事。
-- **说明**：一句话写清做什么，读还是改，参数各是什么意思。
-- **参数**：类型写清楚；列表类工具要支持过滤和分页（`status`、`limit`、`cursor`），不要一次返回几千条。
-- **返回**：JSON 文本，带上 `id`、标题、状态、截止时间、链接。后面"建议待办"按"来源 + id"去重，靠的就是这些字段。
-- **报错**：抛 `ToolError`（`from mcp.server.mcpserver.exceptions import ToolError`）或它的子类，SDK 会把它变成 `is_error`。只有 `ToolError` 的信息会原样传给助手，其他异常只显示 "Error executing tool X"。错误信息写给人看，例如"工单 99 不存在"。
-- **只读和写入分开**：查询和修改不要混在一个工具里，这样才能分别设置权限。
+- 工具名用 `对象_动作`，比如 `tickets_list`、`jobs_search`、`orders_create`。名字定了就别改：改名后，你在 Wise 里给它设的权限会丢。
+- 列表类工具一定要有上限和分页（`limit` 不超过 50，`page` 不超过 1000），并且只返回关键字段。字段越少，越省 token，也越不容易被长正文里的注入利用。
+- 返回里带上 `id` 和链接，以后"建议待办"按"来源 + id"去重。
+
+### 第 3 步：复制模板，改三处（30～60 分钟）
+
+```powershell
+Copy-Item -Recurse D:\PythonProject\muse-clone\templates\mcp-server D:\你的系统\mcp-server
+```
+
+在 `server.py` 里找到 ①②③ 三处：
+
+1. **① 名字和一句话说明**：Wise 的模型只在需要时才读到这段。
+2. **② 响应格式**：如果原系统把数据包在 `{code, message, data}` 之类的结构里，在 `_call` 里拆开，把业务错误码变成一句人话。
+3. **③ 工具函数**：一个工具一个函数。
+   - 文档字符串写清"做什么、读还是改、参数是什么意思"；
+   - 只读工具加上 `annotations=READ`；
+   - 参数用 `Literal` 或 `Field(ge=, le=)` 限定范围，错误的参数在发请求之前就会被拒掉。
+
+规则：
+- 出错时抛 `ToolError`（模板里是 `SystemError_`）。只有 `ToolError` 的错误信息会原样传给助手，其他异常只会显示 "Error executing tool X"。
+- 配置和凭据只从环境变量读，不写进代码。
+
+### 第 4 步：写测试（20 分钟）
+
+照 `test_server.py` 写：用假后端（`httpx.MockTransport`）加进程内的真实 MCP 客户端，不连网络、不碰数据库。每个工具至少两条：
+
+- 一条正常：结果里有关键字段，没有多余的长文本。
+- 一条出错：不存在的 id、超出上限的参数、系统连不上，错误信息都要是人话。
+- 写工具再加一条：检查发出去的请求（方法、路径、请求体）和工具说明一致。
+
+```powershell
+python -m pytest test_server.py
+```
+
+### 第 5 步：像 Wise 一样跑一遍
+
+```powershell
+python D:\PythonProject\muse-clone\scripts\mcp_check.py --env SYSTEM_URL=http://localhost:8080 --call tasks_list "{}" -- python D:\你的系统\mcp-server\server.py
+```
+
+它会列出工具（带只读提示），并用 `--call 工具名 JSON参数` 真正调用一次（PowerShell 里 JSON 带引号容易被转义坏，先用 `"{}"` 试）；传给服务器的 Windows 环境变量和 Wise 完全一样。系统在 Linux 虚拟机上时，命令换成 ssh：
+
+```powershell
+python D:\PythonProject\muse-clone\scripts\mcp_check.py -- C:\Windows\System32\OpenSSH\ssh.exe -o BatchMode=yes -i C:\Users\<你>\.ssh\<密钥> 用户@虚拟机IP /远端/python /远端/server.py
+```
+
+### 第 6 步：在 Wise 里添加
+
+打开「连接」→「你的系统（MCP）」，依次填写：
+
+- **名称**：小写，例如 `workmind`。
+- **命令**和**参数**：和第 5 步 `--` 后面的内容一样，参数每行一个。
+- **环境变量**：凭据先存进「设置 → 安全存储」，这里写 `SYSTEM_TOKEN=secret:名称`，不要贴明文。
+- **一句说明**：助手只看到这一句，看不到完整的工具列表。
+
+### 第 7 步：设权限
+
+所有工具添加后默认都是「需要你批准」。
+
+| 工具 | 设成 |
+|---|---|
+| 只查数据 | 只读：直接运行 |
+| 会改数据 | 保持「需要你批准」 |
+| 会花钱，比如调大模型、下单 | 保持「需要你批准」，即使它只读 |
+| 危险或用不上 | 关闭 |
+
+服务器自己声称的只读只作参考，Wise 不会采信。
+
+### 第 8 步：验收（全部打勾才算接完）
+
+- [ ] 原系统没有改动；如果改了，单独提交，并说明原因。
+- [ ] 每个工具都有测试（正常和出错），`pytest` 全部通过。
+- [ ] 列表有上限，结果只带关键字段。
+- [ ] 错误信息是人话；系统没启动时，提示"连不上"，而不是一长串堆栈。
+- [ ] 代码、日志、提交里都没有凭据。
+- [ ] 在 Wise 里问一个只读问题能答对，并且不弹审批；让它改一条，会弹审批。
+- [ ] 连接页上能看到每个工具的调用次数、成功率和耗时（p50 / p95）。
+
+### 维护
+
+- 原系统接口变了：先改服务器和测试，再在 Wise 的连接页点「刷新工具」。刷新会重启服务器进程。
+- 不要改工具名。要换行为，就新加一个工具，旧的设为关闭。
 
 ## 例子：WorkMind（在虚拟机上，通过 ssh）
 
@@ -45,7 +122,8 @@ Wise 是 MCP 客户端：你的每个项目（工单系统、校聘通、GitHub 
 
 - 命令：`C:\Windows\System32\OpenSSH\ssh.exe`
 - 参数：`-o BatchMode=yes`、`-i C:\Users\<你>\.ssh\<密钥>`、`用户@虚拟机IP`、远端 python 路径、远端 `workmind_mcp.py` 路径
-- 只读：`work_orders_list`、`work_order_stats`；需要批准：`work_order_set_status`、`work_order_create`
+- 只读：工单列表、统计、库存、系统状态、知识库、项目文档
+- 需要批准：改状态、建工单、打标签、两个 AI 工具（花 token）
 - 用之前，虚拟机上的 WorkMind 后端（8082）要先跑起来，否则调用会提示连不上后端。
 
 Wise 会给服务器补上 Windows 的系统目录变量（`PROGRAMDATA` 等，只是路径，不含凭据）；没有 `PROGRAMDATA` 时，Windows 的 `ssh.exe` 会直接以 255 退出。
@@ -58,11 +136,13 @@ Wise 会给服务器补上 Windows 的系统目录变量（`PROGRAMDATA` 等，�
 | 调用都经过 Sentinel | 只读工具直接运行；其他工具要你批准，可以选这一次、本次对话、1 小时或一直 |
 | 读过外部内容后改东西，一次一批 | 对话读过邮件、网页或工单内容后，要改你系统里的东西，每次都要单独批准，只能"允许这一次" |
 | 返回内容是外部数据 | 用 `<untrusted>` 包起来，检测提示词注入，并把对话标为"读过外部内容" |
+| 写操作没有回音就不重试 | 改数据的工具超时或断线时，告诉助手"结果未知，先用查询确认，不要直接再调一次" |
 | 凭据不外露 | 返回内容里的凭据会被脱敏；直接写在环境变量里的值，在界面上显示为 •••• |
 | 主提示词不会越来越长 | 每个系统在主提示词里只占一行，工具清单用到时才通过 `mcp_tools` 加载 |
+| 有数可查 | 每次调用记录耗时和结果（成功 / 系统报错 / 没有回音 / 没发出去），保留 90 天；`GET /api/mcp/stats` 按工具汇总 |
 
 ## 还没做的
 
 - **"建议待办"收件箱**：从系统里发现的待办先放进建议区，你一次勾选确认，按"来源 + id"去重。
 - **每个系统一个专精子 agent**：可以用工作流派活，每个子 agent 只加载一个系统的工具和说明。
-- **HTTP 方式的服务器**：远程服务器用 streamable HTTP 连接，目前只支持本地 stdio。
+- **HTTP 方式的服务器**：远程服务器用 streamable HTTP 连接，目前只支持本地 stdio（包括经 ssh 启动的远端进程）。

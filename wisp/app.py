@@ -607,10 +607,15 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
     def _mcp_view(s: dict) -> dict:
         import json as _json
         env = _json.loads(s["env"] or "{}")
+        stats = {r["tool"]: r for r in agent.mcp.stats(s["id"])}
         return {**s, "args": _json.loads(s["args"] or "[]"),
                 # values typed in directly may be credentials: never sent back, only secret:NAME references
                 "env": {k: (v if v.startswith("secret:") else "••••") for k, v in env.items()},
-                "tools": agent.mcp.tools(s["id"])}
+                "tools": [t | {"stats": stats.get(t["name"])} for t in agent.mcp.tools(s["id"])]}
+
+    @app.get("/api/mcp/stats")
+    def mcp_stats(days: float = 30):
+        return agent.mcp.stats(days=max(1.0, min(days, 90.0)))
 
     @app.get("/api/mcp/servers")
     def mcp_servers():

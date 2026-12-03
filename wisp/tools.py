@@ -971,9 +971,18 @@ async def h_mcp_tools(ctx, a):
 
 
 async def h_mcp_call(ctx, a):
-    from .mcp_hub import MCPError
+    from .mcp_hub import MCPError, MCPUnknown
+    server, tool = str(a["server"]), str(a["tool"])
     try:
-        text, is_error = await ctx.db.mcp.call(str(a["server"]), str(a["tool"]), _mcp_args(a))
+        text, is_error = await ctx.db.mcp.call(server, tool, _mcp_args(a))
+    except MCPUnknown as e:
+        row = ctx.db.mcp.tool(server, tool)
+        if row and row["mode"] == "read":
+            return f"ERROR: {e}"
+        ctx.db.log("mcp", f"{server}.{tool}: no answer, it may or may not have run", ctx.run_id)
+        return (f"ERROR: {e}. The request reached {server}, so it is UNKNOWN whether {tool} ran and changed "
+                "something. Do not call it again: check the current state with a read tool first, or tell the user "
+                "it is unclear.")
     except (MCPError, ValueError) as e:
         return f"ERROR: {e}"
     return ("ERROR from the system: " if is_error else "") + text

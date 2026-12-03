@@ -17,6 +17,7 @@ import asyncio
 import json
 import os
 import re
+import time
 from contextlib import suppress
 from typing import Any
 
@@ -27,6 +28,8 @@ CONNECT_TIMEOUT = 30.0
 CALL_TIMEOUT = 120.0
 MAX_TOOLS = 200
 MAX_RESULT = 20_000
+STATS_DAYS = 90  # call records kept for latency / success statistics
+LOST = (-32000, -32001)  # mcp_types CONNECTION_CLOSED, REQUEST_TIMEOUT: sent, but no answer came back
 SECRET_REF = re.compile(r"^secret:([A-Za-z0-9._-]{1,64})$")
 # System folders Windows programs expect on top of the SDK's minimal environment (ssh.exe exits 255 without
 # PROGRAMDATA). Plain paths, never credentials: the rest of the user's environment still stays out.
@@ -36,6 +39,14 @@ SYSTEM_ENV = ("PROGRAMDATA", "ALLUSERSPROFILE", "PROGRAMFILES", "PROGRAMFILES(X8
 
 class MCPError(Exception):
     pass
+
+
+class MCPUnknown(MCPError):
+    """The request went out but no answer came back: the tool may or may not have run."""
+
+
+def _percentile(sorted_ms: list[int], p: float) -> int:
+    return sorted_ms[min(len(sorted_ms) - 1, int(p * len(sorted_ms)))] if sorted_ms else 0
 
 
 def check_config(name: str, command: str, args: Any, env: Any, cwd: Any) -> tuple[str, str, list, dict, str]:
@@ -79,6 +90,7 @@ class MCPHub:
 
     async def remove(self, sid: int) -> None:
         await self.close(sid)
+        self.db.execute("DELETE FROM mcp_calls WHERE server_id=?", (sid,))
         self.db.execute("DELETE FROM mcp_tools WHERE server_id=?", (sid,))
         self.db.execute("DELETE FROM mcp_servers WHERE id=?", (sid,))
         self.db.execute("DELETE FROM grants WHERE connector='mcp' AND target LIKE ?", (f"{self._name(sid)}/%",))
@@ -159,7 +171,8 @@ class MCPHub:
                 if job and not job[1].done():
                     job[1].set_exception(MCPError("connection closed"))
 
-    async def _run(self, sid: int, fn, timeout: float = CALL_TIMEOUT):
+    async def _run(self, sid: int, fn, timeout: float | None = None):
+        timeout = timeout or CALL_TIMEOUT
         async with self._lock:
             conn = self._conns.get(sid)
             if conn is None or conn["task"].done():
@@ -180,7 +193,14 @@ class MCPHub:
         try:
             return await asyncio.wait_for(fut, timeout)
         except TimeoutError:
-            raise MCPError(f"no answer within {int(timeout)} s") from None
+            raise MCPUnknown(f"no answer within {int(timeout)} s") from None
+        except MCPError:
+            raise  # ours: the connection was gone before the request went out
+        except Exception as e:  # noqa: BLE001 - the SDK's errors, reworded for the agent
+            if getattr(e, "code", None) in LOST or isinstance(e, (ConnectionError, EOFError)) or \
+                    type(e).__name__ in ("ClosedResourceError", "BrokenResourceError", "EndOfStream"):
+                raise MCPUnknown(f"the connection was lost before an answer came ({e})") from None
+            raise MCPError(getattr(e, "message", None) or str(e) or type(e).__name__) from None
 
     async def close(self, sid: int) -> None:
         conn = self._conns.pop(sid, None)
@@ -234,7 +254,15 @@ class MCPHub:
         s = self.server(server)
         if not s:
             raise MCPError(f"no server named {server}")
-        result = await self._run(s["id"], lambda client: client.call_tool(tool, arguments or {}))
+        started, outcome = time.monotonic(), "failed"
+        try:
+            result = await self._run(s["id"], lambda client: client.call_tool(tool, arguments or {}))
+            outcome = "error" if result.is_error else "ok"
+        except MCPUnknown:
+            outcome = "unknown"
+            raise
+        finally:
+            self._record(s["id"], tool, (time.monotonic() - started) * 1000, outcome)
         parts = []
         for block in result.content or []:
             kind = getattr(block, "type", "")
@@ -245,3 +273,27 @@ class MCPHub:
         if len(text) > MAX_RESULT:
             text = text[:MAX_RESULT] + f"\n…(truncated, {len(text)} characters in all)"
         return text, bool(result.is_error)
+
+    # -- statistics ------------------------------------------------------------------------
+    def _record(self, sid: int, tool: str, ms: float, outcome: str) -> None:
+        now = self.db.clock.now()
+        self.db.insert("mcp_calls", server_id=sid, tool=tool, ms=int(ms), outcome=outcome, created=now)
+        self.db.execute("DELETE FROM mcp_calls WHERE created < ?", (now - STATS_DAYS * 86400,))
+
+    def stats(self, sid: int | None = None, days: float = 30) -> list[dict]:
+        """Per tool: calls, outcomes (ok / error = the system said no / unknown = no answer / failed = not sent),
+        success rate and latency percentiles (nearest rank) over the last `days`."""
+        rows = self.db.all("SELECT c.*, s.name server FROM mcp_calls c JOIN mcp_servers s ON s.id=c.server_id "
+                           "WHERE c.created >= ?" + (" AND c.server_id=?" if sid else ""),
+                           (self.db.clock.now() - days * 86400, *((sid,) if sid else ())))
+        by: dict[tuple, list[dict]] = {}
+        for r in rows:
+            by.setdefault((r["server"], r["tool"]), []).append(r)
+        out = []
+        for (server, tool), rs in sorted(by.items()):
+            ms = sorted(r["ms"] for r in rs)
+            n = {k: sum(r["outcome"] == k for r in rs) for k in ("ok", "error", "unknown", "failed")}
+            out.append({"server": server, "tool": tool, "calls": len(rs), **n,
+                        "success_rate": round(n["ok"] / len(rs), 3), "p50_ms": _percentile(ms, 0.5),
+                        "p95_ms": _percentile(ms, 0.95), "max_ms": ms[-1]})
+        return out

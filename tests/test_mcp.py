@@ -29,7 +29,7 @@ async def test_discovers_tools_as_ask_and_keeps_the_users_choices(demo):
     stack, s = demo
     hub = stack.db.mcp
     tools = {t["name"]: t for t in hub.tools(s["id"])}
-    assert set(tools) == {"tickets_list", "tickets_get", "tickets_close", "whoami"}
+    assert set(tools) == {"tickets_list", "tickets_get", "tickets_close", "tickets_reopen", "whoami"}
     assert all(t["mode"] == "ask" for t in tools.values())  # the server's read-only hint is not trusted...
     assert tools["tickets_list"]["hint_read"] == 1 and tools["tickets_close"]["hint_read"] == 0  # ...only shown
     hub.set_mode(s["id"], "tickets_list", "read")
@@ -131,6 +131,7 @@ async def test_api_add_mask_classify_remove(cfg):
         assert c.post("/api/mcp/servers", json={"name": "demo", "command": "x"}).status_code == 400
         r = c.patch(f"/api/mcp/servers/{sid}", json={"tools": {"tickets_list": "read"}}).json()
         assert {t["name"]: t["mode"] for t in r["tools"]}["tickets_list"] == "read"
+        assert all("stats" in t for t in r["tools"]) and isinstance(c.get("/api/mcp/stats").json(), list)
         assert c.patch(f"/api/mcp/servers/{sid}", json={"tools": {"tickets_list": "always"}}).status_code == 400
         assert c.delete(f"/api/mcp/servers/{sid}").json()["ok"]
         assert c.get("/api/mcp/servers").json() == []
@@ -156,3 +157,29 @@ async def test_refresh_restarts_the_server_so_changed_code_is_seen(demo):
     first = hub._conns[s["id"]]["task"]
     await hub.refresh(s["id"])
     assert hub._conns[s["id"]]["task"] is not first and first.done()
+
+
+async def test_a_write_with_no_answer_is_reported_as_unknown_not_failed(demo, monkeypatch):
+    import wisp.mcp_hub as hub_mod
+    from wisp.tools import h_mcp_call
+    stack, s = demo
+    monkeypatch.setattr(hub_mod, "CALL_TIMEOUT", 0.5)
+    ctx = RunContext(stack.db, stack.bus, stack.sentinel, stack.cfg.workspace, "r", stack.main)
+    out = await h_mcp_call(ctx, {"server": "demo", "tool": "tickets_reopen", "arguments": {"id": 1, "delay": 3}})
+    assert "UNKNOWN whether tickets_reopen ran" in out and "Do not call it again" in out
+    assert stack.db.one("SELECT * FROM activity WHERE kind='mcp'")["summary"].startswith("demo.tickets_reopen")
+    stack.db.mcp.set_mode(s["id"], "tickets_reopen", "read")  # a read can simply be tried again
+    out = await h_mcp_call(ctx, {"server": "demo", "tool": "tickets_reopen", "arguments": {"id": 1, "delay": 3}})
+    assert out.startswith("ERROR: no answer") and "UNKNOWN" not in out
+
+
+async def test_calls_are_counted_with_outcome_and_latency(demo):
+    stack, s = demo
+    hub = stack.db.mcp
+    for _ in range(3):
+        await hub.call("demo", "tickets_list", {})
+    await hub.call("demo", "tickets_get", {"id": 99})
+    st = {r["tool"]: r for r in hub.stats()}
+    assert st["tickets_list"]["calls"] == 3 and st["tickets_list"]["success_rate"] == 1.0
+    assert st["tickets_get"]["error"] == 1 and st["tickets_get"]["ok"] == 0
+    assert 0 <= st["tickets_list"]["p50_ms"] <= st["tickets_list"]["p95_ms"] <= st["tickets_list"]["max_ms"]

@@ -1,5 +1,8 @@
 {
   "strings": {
+    "calls": "次调用",
+    "success rate": "成功率",
+    "without an answer": "次没有回应",
     "Command": "命令",
     "Arguments": "参数",
     "Environment": "环境变量",
