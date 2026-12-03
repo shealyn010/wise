@@ -30,3 +30,12 @@ test('a grant in Settings is translated four levels deep', () => {
   assert.equal(translate('Computer control: type “hi⇥there” into “名字” (Edit) in “表单” (⇥ presses Tab: 1)'),
     '操作电脑：在 窗口“表单”里的“名字”（Edit） 输入“hi⇥there”（⇥ 处按 Tab，共 1 次）');
 });
+
+test('MCP approval cards and the access line are translated; server and tool names stay as they are', () => {
+  assert.equal(translate('this conversation has read outside content, so a change in one of your systems needs your OK, one at a time'),
+    '这段对话读过外部内容，所以改动你的系统要你逐次确认');
+  assert.equal(translate('Waiting for your approval'), '等你批准');
+  assert.equal(translate('Local files, read access'), '本地文件 · 读取权限');
+  assert.equal(translate('workmind isn\'t a connected system'), 'workmind 不是已连接的系统');
+  assert.equal(translate('you turned off jobrec/talent_profile_save'), '你已关闭 jobrec/talent_profile_save');
+});

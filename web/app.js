@@ -428,7 +428,7 @@ function updateTickets(a) {
 function updateRunning() {
   const running = S.state.running.includes(S.threadId);
   if ($("#stop")) $("#stop").hidden = !running;
-  if ($("#working")) $("#working").textContent = running ? `${S.profile.name}: ${$("#me-status").textContent}…` : "";
+  if ($("#working")) $("#working").textContent = running ? `${S.profile.name}: ${tr($("#me-status").textContent)}…` : "";
 }
 
 async function openArtifact(id) {

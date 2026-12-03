@@ -667,6 +667,7 @@
     "Reminders": "提醒"
   },
   "patterns": [
+    ["(Mail|Calendar|Shopping|Web browsing|Agent memory & tasks|Screen|Computer control|Local files), (read|write|network|purchase) access", "$1 · $2权限"],
     ["(.+) isn't a connected system", "$!1 不是已连接的系统"],
     ["you turned off (.+)", "你已关闭 $!1"],
     ["Give (.+) something to do", "给 $!1 安排一件事"],
