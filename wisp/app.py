@@ -613,6 +613,32 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
                 "env": {k: (v if v.startswith("secret:") else "••••") for k, v in env.items()},
                 "tools": [t | {"stats": stats.get(t["name"])} for t in agent.mcp.tools(s["id"])]}
 
+    # ---------------------------------------------------------------- skills (installed by the user)
+    @app.get("/api/skills")
+    def skills_list():
+        return agent.skills.all()
+
+    @app.post("/api/skills")
+    def skills_install(data: dict = Body(...)):
+        from .skills import SkillError
+        try:
+            return agent.skills.install(_str(data, "path", max_len=1000) or "", replace=bool(data.get("replace")))
+        except SkillError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.patch("/api/skills/{sid}")
+    def skills_edit(sid: int, data: dict = Body(...)):
+        need(agent.skills.get(sid), "skill")
+        if "enabled" in data:
+            agent.skills.set_enabled(sid, bool(_bool01(data, "enabled")))
+        return agent.skills.get(sid)
+
+    @app.delete("/api/skills/{sid}")
+    def skills_delete(sid: int):
+        need(agent.skills.get(sid), "skill")
+        agent.skills.remove(sid)
+        return {"ok": True}
+
     @app.get("/api/mcp/stats")
     def mcp_stats(days: float = 30):
         return agent.mcp.stats(days=max(1.0, min(days, 90.0)))

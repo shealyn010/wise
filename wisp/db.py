@@ -175,6 +175,15 @@ CREATE TABLE IF NOT EXISTS mcp_servers (
     env TEXT NOT NULL DEFAULT '{}', cwd TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
     enabled INTEGER NOT NULL DEFAULT 1, error TEXT NOT NULL DEFAULT '', refreshed REAL, created REAL NOT NULL
 );
+-- Skills (wisp/skills.py): instructions for kinds of tasks, installed by the user; files copied in.
+CREATE TABLE IF NOT EXISTS skills (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, description TEXT NOT NULL, source TEXT NOT NULL DEFAULT '',
+    size INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1, created REAL NOT NULL, updated REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS skill_files (
+    id INTEGER PRIMARY KEY, skill_id INTEGER NOT NULL, path TEXT NOT NULL, content TEXT NOT NULL,
+    UNIQUE(skill_id, path)
+);
 CREATE TABLE IF NOT EXISTS mcp_calls (
     id INTEGER PRIMARY KEY, server_id INTEGER NOT NULL, tool TEXT NOT NULL, ms INTEGER NOT NULL,
     outcome TEXT NOT NULL, created REAL NOT NULL

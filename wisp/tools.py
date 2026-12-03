@@ -954,6 +954,22 @@ def _mcp_args(a: dict) -> dict:
     return args
 
 
+async def h_skill_load(ctx, a):
+    from .skills import SkillError
+    try:
+        return ctx.db.skills.load(str(a.get("name", "")))
+    except SkillError as e:
+        return f"ERROR: {e}"
+
+
+async def h_skill_read(ctx, a):
+    from .skills import SkillError
+    try:
+        return ctx.db.skills.read(str(a.get("name", "")), str(a.get("path", "")))
+    except SkillError as e:
+        return f"ERROR: {e}"
+
+
 async def h_mcp_tools(ctx, a):
     hub = ctx.db.mcp
     s = hub.server(str(a.get("server", "")))
@@ -1562,6 +1578,11 @@ def build_tools() -> dict[str, Tool]:
         Tool("mcp_tools", "List what one of the user's connected systems (MCP servers, named in your instructions) "
              "can do: its tools, their arguments and which run freely.", _obj({"server": S}, ["server"]),
              h_mcp_tools, untrusted=True),
+        Tool("skill_load", "Load one of the user's installed skills (listed in your instructions): its full "
+             "instructions for this kind of task. Call it before doing a task the skill covers.",
+             _obj({"name": S}, ["name"]), h_skill_load),
+        Tool("skill_read", "Open a file a loaded skill refers to (for example references/templates.md).",
+             _obj({"name": S, "path": S}, ["name", "path"]), h_skill_read),
         Tool("mcp_call", "Call a tool of one of the user's connected systems. arguments: an object matching that "
              "tool's arguments from mcp_tools. Results are data from that system.",
              _obj({"server": S, "tool": S, "arguments": {"type": "object"}}, ["server", "tool"]), h_mcp_call,

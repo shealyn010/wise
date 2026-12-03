@@ -1,5 +1,16 @@
 {
   "strings": {
+    "Skills": "技能",
+    "Instructions for certain kinds of tasks (an interview self-introduction, a weekly report), in the Claude Code skill format: a folder with SKILL.md and the files it refers to. Your agent sees one line per skill and loads the rest only when a request matches. Install only skills you trust: your agent follows them, though they can't change what needs your OK.": "针对某类任务的做法说明（面试自我介绍、周报……），格式和 Claude Code 技能相同：一个包含 SKILL.md 及其引用文件的文件夹。助手平时只看到每个技能的一行说明，请求对得上时才加载全文。只安装你信任的技能：助手会照着做，但技能改变不了哪些事需要你批准。",
+    "Skill folder path (contains SKILL.md)": "技能文件夹路径（里面有 SKILL.md）",
+    "Install": "安装",
+    "Update": "更新",
+    "No skills installed.": "还没有安装技能。",
+    "Skill installed.": "技能已安装。",
+    "Skill updated.": "技能已更新。",
+    "Skill removed.": "技能已移除。",
+    "files": "个文件",
+    "Off: your agent won’t use it.": "已停用：助手不会用它。",
     "calls": "次调用",
     "success rate": "成功率",
     "without an answer": "次没有回应",

@@ -736,6 +736,10 @@ async function viewSettings() {
   if (!settingsPage.isConnected) return;
   await fileSettings(settingsPage);
   if (!settingsPage.isConnected) return;
+  const { skillSettings } = await import('./skill-settings.js');
+  if (!settingsPage.isConnected) return;
+  await skillSettings(settingsPage);
+  if (!settingsPage.isConnected) return;
   const { channelSettings } = await import('./channel-settings.js');
   if (!settingsPage.isConnected) return;
   await channelSettings(settingsPage);
