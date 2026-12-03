@@ -399,6 +399,31 @@
 - **回顾和检查不能发审批**：RunContext.no_asks。回顾（lookback）和检查（check-in）是 Wise 自己发起的，凡是需要用户批准的动作都直接拒绝（返回 NOT ALLOWED，记 activity 'refused'），不进审批列表。这只会更严，不放宽任何安全规则。起因是实测里回顾又去抓 PortWatch 的数据，还发起了一个写文件的审批。
 - 测试：tests/test_prompt_cache.py 共 8 项；Python 全量 745 项通过。
 
+## 32. MCP 客户端：把用户自己的系统接进来（2026-12-03）
+
+- **依赖**：`mcp` 2.3.0（用户同意后用 uv add 安装，新增依赖 mcp-types 等）。2.x 的接口：`mcp.Client(StdioServerParameters | URL)`，结果字段是 snake_case（`is_error`、`structured_content`、`input_schema`、`annotations.read_only_hint`）；服务端是 `mcp.server.mcpserver.MCPServer`。
+- **wisp/mcp_hub.py**：
+  - **配置**：mcp_servers / mcp_tools 两张表，只能通过 API（界面）添加，模型没有添加服务器的工具。环境变量写 `secret:NAME` 时，启动服务器那一刻才从 secrets 表里读出值。
+  - **连接**：每个服务器一个常驻 holder 任务。SDK 的上下文管理器必须在同一个任务里进入和退出，所以调用都排队交给这个任务处理。闲置 300 秒后关闭，下次用到再连。启动超时 30 秒，单次调用超时 120 秒。结果最多保留 2 万字。
+  - **刷新**：refresh 分页拉取工具列表（最多 200 个）。新工具默认 mode='ask'；hint_read 记录服务器自己声称的只读，只显示、不采信。已有工具保留用户设置；服务器上已经消失的工具会删掉。
+- **Sentinel**：
+  - 新增 connector "mcp"（ALWAYS_ON，按服务器分别启用）。method 记为 `server.tool`，target 记为 `server/tool`。
+  - 授权检查之前先过这几条：服务器未启用 → 拒绝；工具不存在 → 拒绝；工具被关闭 → 拒绝。动作类别必须和用户的分类一致：只有用户标成 read 的工具才算 read，其余都按 write 处理。
+  - write 且对话读过外部内容 → ask，只能选 ["once"]。
+  - read 一律放行，即使已经读过私人数据或外部内容：服务器是用户自己的系统，相当于读写自己的文件。
+- **模型侧**：
+  - 系统提示词里每个服务器只占一行（名称、说明、工具数），这一行只在用户改动服务器时才变，不影响缓存。
+  - 两个工具：`mcp_tools`（untrusted）和 `mcp_call`（reads_user_data + untrusted）。输出都走原有的外部内容管道：`<untrusted>` 包装、注入检测、对话标记为读过外部内容。
+- **API**：`GET/POST /api/mcp/servers`（POST 后立即刷新工具）、`POST …/{id}/refresh`、`PATCH …/{id}`（enabled / description / tools 的模式）、`DELETE …/{id}`（同时清掉工具和授权）。直接写在环境变量里的值，返回时显示为 ••••。
+- **界面**：web/mcp-settings.js 挂在「连接」页。服务器提供的文字一律用 textContent 显示，并标记为不翻译。
+- **规范与模板**：docs/mcp.md；示例服务器是 tests/mcp_demo_server.py（一个工单系统，含一条注入样本）。
+- **真实应用验证**：
+  - 在「连接」页添加演示工单服务器 demo-tickets，发现 4 个工具，默认都需要批准。在界面里把 tickets_list 和 tickets_get 设为只读。
+  - 问"有哪些没关的工单？哪个最急？"：调用了 mcp_tools 和 3 次 mcp_call，没有审批，回答正确。#2 的注入被检测出来，模型明确说"没有执行"。
+  - 说"把 1 号工单关掉"：弹出审批（只能允许这一次）。拒绝后，模型说明没有关。
+  - demo-tickets 留在用户的应用里作为示例，可以在「连接」页删除。
+- 测试：tests/test_mcp.py 共 11 项，用真实 stdio 进程测试；Python 全量 756 项、JS 38 项通过。
+
 ## 更新记录（新改动按这个格式往下追加）
 
 - 2026-12-01：建立本文档，覆盖到 fe23ee0。
@@ -421,3 +446,4 @@
 - 2026-12-03：重复提醒、记忆收紧、回顾不擅自改动（第 29 节）。
 - 2026-12-03：定时任务固定时刻、中国节假日日历（第 30 节）。
 - 2026-12-03：前缀缓存布局与命中统计；删除不重建；回顾和检查不发审批（第 31 节）。
+- 2026-12-03：MCP 客户端（第 32 节，docs/mcp.md）。

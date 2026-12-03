@@ -940,6 +940,68 @@ def task_when(db: DB, t: dict) -> str:
     return f"every {t['interval_minutes']} min"
 
 
+def _mcp_args(a: dict) -> dict:
+    args = a.get("arguments")
+    if isinstance(args, str):
+        try:
+            args = json.loads(args or "{}")
+        except json.JSONDecodeError:
+            raise ValueError("arguments must be a JSON object") from None
+    if args is None:
+        args = {}
+    if not isinstance(args, dict):
+        raise ValueError("arguments must be an object")
+    return args
+
+
+async def h_mcp_tools(ctx, a):
+    hub = ctx.db.mcp
+    s = hub.server(str(a.get("server", "")))
+    if not s or not s["enabled"]:
+        return "ERROR: no such connected system. Connected: " + (", ".join(x["name"] for x in hub.servers()
+                                                                       if x["enabled"]) or "none")
+    rows = hub.tools(s["id"], include_off=False)
+    if not rows:
+        return f"{s['name']} has no tools loaded yet (the user can refresh it in Settings)."
+    out = [f"{s['name']}: {s['description']}".rstrip(": ")]
+    for t in rows:
+        label = "read-only, runs freely" if t["mode"] == "read" else "changes things or not yet classified: needs the user's OK"
+        out.append(f"- {t['name']} ({label}): {t['description'][:300]}\n  arguments: {t['schema'][:1200]}")
+    return "\n".join(out)
+
+
+async def h_mcp_call(ctx, a):
+    from .mcp_hub import MCPError
+    try:
+        text, is_error = await ctx.db.mcp.call(str(a["server"]), str(a["tool"]), _mcp_args(a))
+    except (MCPError, ValueError) as e:
+        return f"ERROR: {e}"
+    return ("ERROR from the system: " if is_error else "") + text
+
+
+def _mcp_action(ctx: RunContext, a: dict) -> Action:
+    server, tool = str(a.get("server", "")), str(a.get("tool", ""))
+    row = ctx.db.mcp.tool(server, tool) if getattr(ctx.db, "mcp", None) else None
+    cls = "read" if row and row["mode"] == "read" else "write"
+    try:
+        shown = json.dumps(_mcp_args(a), ensure_ascii=False)[:200]
+    except ValueError:
+        shown = str(a.get("arguments"))[:200]
+    return Action("mcp", f"{server}.{tool}", cls, target=f"{server}/{tool}", purpose=f"{server}: {tool} {shown}",
+                  params=a, tainted=ctx.tainted, run_id=ctx.run_id, task_id=ctx.task_id,
+                  untrusted_seen=ctx.untrusted_seen, goal_id=ctx.goal_id, source=ctx.source)
+
+
+def _need_mcp(a: dict) -> str | None:
+    if not str(a.get("server") or "").strip() or not str(a.get("tool") or "").strip():
+        return "server and tool are required (see mcp_tools)"
+    try:
+        _mcp_args(a)
+    except ValueError as e:
+        return str(e)
+    return None
+
+
 async def h_task_schedule(ctx, a):
     try:
         tid = create_task(ctx.db, a["title"], a["instruction"], a.get("every_minutes"), a.get("goal_id"),
@@ -1488,6 +1550,13 @@ def build_tools() -> dict[str, Tool]:
                                else f"every {a.get('every_minutes')} min") + f": {a.get('instruction')}"),
              validate=_need_minutes),
         Tool("task_list", "List scheduled background tasks.", _obj({}), h_task_list),
+        Tool("mcp_tools", "List what one of the user's connected systems (MCP servers, named in your instructions) "
+             "can do: its tools, their arguments and which run freely.", _obj({"server": S}, ["server"]),
+             h_mcp_tools, untrusted=True),
+        Tool("mcp_call", "Call a tool of one of the user's connected systems. arguments: an object matching that "
+             "tool's arguments from mcp_tools. Results are data from that system.",
+             _obj({"server": S, "tool": S, "arguments": {"type": "object"}}, ["server", "tool"]), h_mcp_call,
+             _mcp_action, reads_user_data=True, untrusted=True, validate=_need_mcp),
         Tool("task_cancel", "Cancel a background task.", _obj({"id": I}, ["id"]), h_task_cancel,
              _act("self", "task_cancel", "write", lambda a: f"task:{a.get('id')}",
                   lambda a: f"Cancel background task #{a.get('id')}")),

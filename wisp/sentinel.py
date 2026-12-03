@@ -46,8 +46,10 @@ CONNECTORS = {
     # Mouse and keyboard on the user's own desktop (wisp/computer.py). Every action is the user's call.
     "computer": {"label": "Computer control", "classes": ["write"]},
     "files": {"label": "Local files", "classes": ["read"]},
+    # The user's own systems as MCP servers (wisp/mcp_hub.py); enabled per server, classified per tool.
+    "mcp": {"label": "Your systems (MCP)", "classes": ["read", "write"]},
 }
-ALWAYS_ON = {"web", "self", "screen", "computer", "files"}
+ALWAYS_ON = {"web", "self", "screen", "computer", "files", "mcp"}
 COMPUTER_STOPPED = "computer control is stopped (emergency stop) — turn it back on in Settings"
 # Stand-in for a malicious-site list.
 BLOCKED_HOSTS = {"malware.test", "phishing.example", "evil.example"}
@@ -233,6 +235,22 @@ class Sentinel:
             if action.source:
                 # Workflow nodes cannot inherit a broad desktop grant given to an interactive chat.
                 return Decision("ask", "this uses your mouse and keyboard", ["once"])
+        if action.connector == "mcp":  # checked before grants
+            server, _, tool = action.target.partition("/")
+            srv = self.db.one("SELECT * FROM mcp_servers WHERE name=?", (server,))
+            row = srv and self.db.one("SELECT * FROM mcp_tools WHERE server_id=? AND name=?", (srv["id"], tool))
+            if not srv or not srv["enabled"]:
+                return Decision("deny", f"{server} isn't a connected system")
+            if not row:
+                return Decision("deny", f"{server} has no tool {tool} (list them with mcp_tools)")
+            if row["mode"] == "off":
+                return Decision("deny", f"you turned off {server}/{tool}")
+            # Only the user's own classification makes a call a read; the class here must agree with it.
+            if action.action_class == "read" and row["mode"] != "read":
+                return Decision("deny", "this tool isn't marked read-only")
+            if action.action_class == "write" and action.untrusted_seen:
+                return Decision("ask", "this conversation has read outside content, so a change in one of your "
+                                       "systems needs your OK, one at a time", ["once"])
         if action.connector == 'files':
             if action.action_class != 'read' or action.method not in {'read', 'folders'}:
                 return Decision('deny', 'Local files are read-only')

@@ -167,6 +167,19 @@ CREATE TABLE IF NOT EXISTS reminders (
 -- (wisp/holidays.py). holiday_years: ok=0 records a failed attempt, retried later.
 CREATE TABLE IF NOT EXISTS holidays (date TEXT PRIMARY KEY, off INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS holiday_years (year INTEGER PRIMARY KEY, fetched REAL NOT NULL, ok INTEGER NOT NULL);
+-- MCP servers the user added (wisp/mcp_hub.py): a command run on this computer. env values 'secret:NAME' are read
+-- from secure storage when the server starts. Tools: mode ask (default, needs the user's OK) | read (the user
+-- marked it read-only) | off; hint_read is the server's own claim, shown but never trusted.
+CREATE TABLE IF NOT EXISTS mcp_servers (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, command TEXT NOT NULL, args TEXT NOT NULL DEFAULT '[]',
+    env TEXT NOT NULL DEFAULT '{}', cwd TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1, error TEXT NOT NULL DEFAULT '', refreshed REAL, created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mcp_tools (
+    id INTEGER PRIMARY KEY, server_id INTEGER NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+    schema TEXT NOT NULL DEFAULT '{}', hint_read INTEGER NOT NULL DEFAULT 0, mode TEXT NOT NULL DEFAULT 'ask',
+    UNIQUE(server_id, name)
+);
 -- Workflows (LangGraph engine, wisp/workflows.py): one row per workflow, one per node, and the side effects done
 -- inside nodes (idempotency: a retried node never repeats a write, purchase or computer action).
 CREATE TABLE IF NOT EXISTS workflows (

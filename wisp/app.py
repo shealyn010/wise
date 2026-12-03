@@ -156,6 +156,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
             yield
         finally:
             await agent.workflows.close()
+            await agent.mcp.close_all()
             await channels.stop()
             await mail.stop()
             await scheduler.stop()
@@ -601,6 +602,66 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
                    "connected=excluded.connected", (cid, int(bool(data.get("connected")))))
         db.log("settings", f"{'Connected' if data.get('connected') else 'Disconnected'} {CONNECTORS[cid]['label']}")
         return connections_list()
+
+    # ---------------------------------------------------------------- MCP servers (the user's own systems)
+    def _mcp_view(s: dict) -> dict:
+        import json as _json
+        env = _json.loads(s["env"] or "{}")
+        return {**s, "args": _json.loads(s["args"] or "[]"),
+                # values typed in directly may be credentials: never sent back, only secret:NAME references
+                "env": {k: (v if v.startswith("secret:") else "••••") for k, v in env.items()},
+                "tools": agent.mcp.tools(s["id"])}
+
+    @app.get("/api/mcp/servers")
+    def mcp_servers():
+        return [_mcp_view(s) for s in agent.mcp.servers()]
+
+    @app.post("/api/mcp/servers")
+    async def mcp_add(data: dict = Body(...)):
+        try:
+            s = agent.mcp.add(data.get("name"), data.get("command"), data.get("args") or [], data.get("env") or {},
+                              data.get("cwd") or "", _str(data, "description", max_len=300) or "")
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        db.log("settings", f"Added MCP server “{s['name']}”: {s['command']}")
+        try:
+            await agent.mcp.refresh(s["id"])
+        except Exception:  # noqa: BLE001 - saved anyway; the error is on the server row
+            pass
+        return _mcp_view(agent.mcp.server(s["id"]))
+
+    @app.post("/api/mcp/servers/{sid}/refresh")
+    async def mcp_refresh(sid: int):
+        need(agent.mcp.server(sid), "server")
+        try:
+            await agent.mcp.refresh(sid)
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(502, str(e))
+        return _mcp_view(agent.mcp.server(sid))
+
+    @app.patch("/api/mcp/servers/{sid}")
+    async def mcp_edit(sid: int, data: dict = Body(...)):
+        s = need(agent.mcp.server(sid), "server")
+        if "enabled" in data:
+            db.update("mcp_servers", sid, enabled=_bool01(data, "enabled"))
+            if not data["enabled"]:
+                await agent.mcp.close(sid)
+        if "description" in data:
+            db.update("mcp_servers", sid, description=_str(data, "description", max_len=300) or "")
+        for tool, mode in (data.get("tools") or {}).items():
+            try:
+                agent.mcp.set_mode(sid, str(tool), str(mode))
+            except (ValueError, KeyError) as e:
+                raise HTTPException(400, f"{tool}: {e}")
+            db.log("settings", f"MCP {s['name']}/{tool}: {mode}")
+        return _mcp_view(agent.mcp.server(sid))
+
+    @app.delete("/api/mcp/servers/{sid}")
+    async def mcp_delete(sid: int):
+        s = need(agent.mcp.server(sid), "server")
+        await agent.mcp.remove(sid)
+        db.log("settings", f"Removed MCP server “{s['name']}”")
+        return {"ok": True}
 
     @app.get("/api/secrets")
     def secrets_list():

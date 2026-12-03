@@ -655,6 +655,7 @@ const CONN_INFO = {
   shop: "Search connected stores and check out with a single-use card. Every purchase asks first.",
   web: "Browse the web. Always on; every request passes Sentinel's network rules.",
   files: "Read only the folders you choose in Settings. Each folder needs permission.",
+  mcp: "Your own systems connected as MCP servers. Add them below; each tool needs your OK until you mark it read-only.",
 };
 async function viewConnections() {
   const conns = await GET("/api/connections");
@@ -663,6 +664,9 @@ async function viewConnections() {
     <div class="list">${conns.map((c) => `<div class="item"><span><span class="t">${esc(c.label)}</span><br><span class="faint">${esc(CONN_INFO[c.id])}</span></span>
       <button class="switch" role="switch" aria-label="${esc(c.label)}" aria-checked="${c.connected}" data-conn="${c.id}" ${c.always_on ? "disabled" : ""}></button></div>`).join("")}</div>
     <p class="faint" style="margin-top:16px">These are local demo services seeded with sample data, so nothing leaves your machine except web browsing.</p></div>`;
+  const page = $("#view .page");
+  const { mcpSettings } = await import('./mcp-settings.js');
+  if (page.isConnected) await mcpSettings(page);
   $("#view").onclick = async (e) => {
     const b = e.target.closest("[data-conn]");
     if (!b || b.disabled) return;
