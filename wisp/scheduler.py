@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import re
 
-from . import habits, handoff, proactive, reminders
+from . import habits, handoff, holidays, proactive, reminders, repeat
 from .agent import Agent
 from .connectors import mail_matches
 from .db import DB
@@ -49,6 +49,7 @@ class Scheduler:
         self.running: dict[int, asyncio.Task] = {}  # task_id -> the job running it
         self.goals = GoalRunner(db, agent)
         self.lookback = LookBack(db, agent)
+        self._syncing = False  # a holiday-calendar fetch is in flight
         self.checkin = CheckIn(db, agent)
 
     def start(self) -> None:
@@ -106,7 +107,7 @@ class Scheduler:
             await self.agent.deliverer.flush()  # the push window opened (re-check and send what waited), or a restart
                                                 # left something half-done
         due = [t for t in self.db.all("SELECT * FROM tasks WHERE enabled=1 AND next_run<=? ORDER BY next_run", (now,))
-               if not self.is_running(t["id"])]
+               if not self.is_running(t["id"]) and not self._skip_holiday(t)]
         jobs = [asyncio.create_task(self.run_task(t["id"])) for t in due]
         for g in self.goals.due(now):
             job = asyncio.create_task(self.goals.run_goal(g["id"]))
@@ -114,6 +115,9 @@ class Scheduler:
             jobs.append(job)
         for t in self.lookback.due(now):  # run() marks the thread first thing, so the next tick won't repeat it
             jobs.append(asyncio.create_task(self.lookback.run(t["id"])))
+        if holidays.needed_years(self.db) and not self._syncing:  # only when a schedule uses China's calendar
+            self._syncing = True
+            jobs.append(asyncio.create_task(self._sync_holidays()))
         if habits.due(self.db, now):  # once a day: turn the user's own signals into habits to confirm
             jobs.append(asyncio.create_task(habits.reflect(self.agent)))
         slot = self.checkin.due_slot(now)
@@ -122,6 +126,28 @@ class Scheduler:
         if wait and jobs:
             await asyncio.gather(*jobs, return_exceptions=True)
         return len(jobs)
+
+    def next_run(self, t: dict) -> float:
+        now = self.db.clock.now()
+        if t["repeat"]:  # fixed clock times (wisp/repeat.py)
+            return repeat.next_due(t["repeat"], t["times"].split(","), now, self.db.clock, self.db)
+        return now + t["interval_minutes"] * 60
+
+    def _skip_holiday(self, t: dict) -> bool:
+        """A fixed-time run that falls on a day the holiday calendar (learned later) rules out moves on unrun.
+        An event wake-up still runs: it was triggered by something that happened, not by the clock."""
+        if not t["repeat"] or t["wake_reason"] or repeat.still_ok(self.db, t["repeat"], t["next_run"]):
+            return False
+        self.db.update("tasks", t["id"], next_run=self.next_run(t))
+        return True
+
+    async def _sync_holidays(self) -> None:
+        try:
+            if await holidays.sync(self.db):
+                self.agent.bus.publish("reminders")
+                self.agent.bus.publish("tasks")
+        finally:
+            self._syncing = False
 
     # -- events (P3) --------------------------------------------------------------------
     def process_events(self, now: float) -> int:
@@ -191,7 +217,7 @@ class Scheduler:
             t = self.db.get("tasks", task_id)
             if t is None:
                 raise KeyError(task_id)
-            self.db.update("tasks", task_id, next_run=self.db.clock.now() + t["interval_minutes"] * 60)
+            self.db.update("tasks", task_id, next_run=self.next_run(t))
             extra, tainted, untrusted = self._last_result_context(t)
             if t["wake_reason"]:
                 extra = (extra + "\n\n" if extra else "") + f"## Why you're running now\nWoken early: {t['wake_reason']}."

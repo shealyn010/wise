@@ -163,6 +163,10 @@ CREATE TABLE IF NOT EXISTS reminders (
     created REAL NOT NULL, sent REAL, untrusted INTEGER NOT NULL DEFAULT 0, thread_id INTEGER,
     repeat TEXT NOT NULL DEFAULT '', times TEXT NOT NULL DEFAULT ''
 );
+-- China's public holidays (off=1) and make-up workdays (off=0), per year, for workday / trading-day repeats
+-- (wisp/holidays.py). holiday_years: ok=0 records a failed attempt, retried later.
+CREATE TABLE IF NOT EXISTS holidays (date TEXT PRIMARY KEY, off INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS holiday_years (year INTEGER PRIMARY KEY, fetched REAL NOT NULL, ok INTEGER NOT NULL);
 -- Workflows (LangGraph engine, wisp/workflows.py): one row per workflow, one per node, and the side effects done
 -- inside nodes (idempotency: a retried node never repeats a write, purchase or computer action).
 CREATE TABLE IF NOT EXISTS workflows (
@@ -267,7 +271,10 @@ class DB:
                         # the user's time zone (IANA name); '' = the computer's own
                         "ALTER TABLE profile ADD COLUMN timezone TEXT NOT NULL DEFAULT ''",
                         "ALTER TABLE reminders ADD COLUMN repeat TEXT NOT NULL DEFAULT ''",
-                        "ALTER TABLE reminders ADD COLUMN times TEXT NOT NULL DEFAULT ''"):
+                        "ALTER TABLE reminders ADD COLUMN times TEXT NOT NULL DEFAULT ''",
+                        # fixed-time tasks (wisp/repeat.py): when set, they replace interval_minutes
+                        "ALTER TABLE tasks ADD COLUMN repeat TEXT NOT NULL DEFAULT ''",
+                        "ALTER TABLE tasks ADD COLUMN times TEXT NOT NULL DEFAULT ''"):
                 try:  # upgrade databases created by older versions
                     self._conn.execute(ddl)
                 except sqlite3.OperationalError:

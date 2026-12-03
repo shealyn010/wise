@@ -173,6 +173,8 @@ def _need_safe_url(a: dict) -> str | None:
 
 
 def _need_minutes(a: dict) -> str | None:
+    if str(a.get("at") or "").strip():
+        return None  # fixed clock times instead of an interval
     try:
         return None if 1 <= int(a.get("every_minutes")) <= 525600 else "every_minutes must be 1..525600"
     except (TypeError, ValueError):
@@ -910,24 +912,45 @@ async def h_goal_list(ctx, a):
     return "\n".join(out)
 
 
-def create_task(db: DB, title: str, instruction: str, every_minutes: int, goal_id: int | None = None,
-                first_run_in: float | None = None) -> int:
+def create_task(db: DB, title: str, instruction: str, every_minutes: int | None, goal_id: int | None = None,
+                first_run_in: float | None = None, at: str = "", repeat: str = "") -> int:
+    """Every N minutes, or at fixed clock times (`at`, on `repeat` days, daily by default; see wisp/repeat.py)."""
+    if str(at or "").strip():
+        from . import repeat as R
+        days, times = R.parse_repeat(repeat or "daily"), R.parse_times(at)
+        return db.insert("tasks", goal_id=goal_id, title=title, instruction=instruction, interval_minutes=1440,
+                         next_run=R.next_due(days, times, db.clock.now(), db.clock, db), created=db.clock.now(),
+                         repeat=days, times=",".join(times))
     every = max(1, int(every_minutes))
     return db.insert("tasks", goal_id=goal_id, title=title, instruction=instruction, interval_minutes=every,
                      next_run=db.clock.now() + (every * 60 if first_run_in is None else first_run_in),
                      created=db.clock.now())
 
 
+def task_when(db: DB, t: dict) -> str:
+    if t.get("repeat"):
+        from .repeat import schedule_text
+        return schedule_text(db, t["repeat"], t["times"])
+    return f"every {t['interval_minutes']} min"
+
+
 async def h_task_schedule(ctx, a):
-    tid = create_task(ctx.db, a["title"], a["instruction"], a["every_minutes"], a.get("goal_id"))
-    ctx.db.log("task", f"Scheduled “{a['title']}” every {a['every_minutes']} min", ctx.run_id, task_id=tid)
+    try:
+        tid = create_task(ctx.db, a["title"], a["instruction"], a.get("every_minutes"), a.get("goal_id"),
+                          at=a.get("at") or "", repeat=a.get("repeat") or "")
+    except ValueError as e:
+        return f"ERROR: {e}"
+    t = ctx.db.get("tasks", tid)
+    when = task_when(ctx.db, t)
+    ctx.db.log("task", f"Scheduled “{a['title']}” {when}", ctx.run_id, task_id=tid)
     ctx.bus.publish("tasks")
-    return f"Background task #{tid} scheduled every {a['every_minutes']} minutes."
+    from .reminders import when_text
+    return f"Background task #{tid} scheduled: {when} (next run {when_text(ctx.db, t['next_run'])})."
 
 
 async def h_task_list(ctx, a):
     rows = ctx.db.all("SELECT * FROM tasks ORDER BY next_run")
-    return "\n".join(f"[{t['id']}] {t['title']} — every {t['interval_minutes']} min"
+    return "\n".join(f"[{t['id']}] {t['title']} — {task_when(ctx.db, t)}"
                      f"{'' if t['enabled'] else ' (paused)'}" for t in rows) or "No background tasks."
 
 
@@ -1293,7 +1316,9 @@ def build_tools() -> dict[str, Tool]:
         Tool("remind", "Reminder: at `when` the user gets exactly `text` (short, in their words, e.g. '站起来喝杯水'). "
              "One-time: when is '+10m', '2h', '18:30', 'tomorrow 8:00' or 'YYYY-MM-DD HH:MM' (user's time zone); "
              "several comma-separated times make one reminder each. Repeating at fixed times: set repeat to "
-             "'daily', 'weekdays', 'weekends' or days like 'mon,thu', and when to the clock times, e.g. "
+             "'daily', 'weekdays' (Mon-Fri), 'workdays' (China's official workdays: skips public holidays, includes "
+             "make-up weekends), 'trading days' (A-share: skips holidays and weekends), 'weekends' or days like "
+             "'mon,thu', and when to the clock times, e.g. "
              "'9:20, 10:30, 13:30'. It repeats until cancelled: one call, never a batch of one-time reminders.",
              _obj({"text": S, "when": S, "repeat": S}, ["text", "when"]), h_remind,
              _act("self", "remind", "write", "reminders", _remind_title),
@@ -1419,12 +1444,16 @@ def build_tools() -> dict[str, Tool]:
              _obj({"summary": S}), h_goal_complete,
              _goal_act("goal_complete", lambda a: f"Mark this goal complete: {str(a.get('summary', ''))[:120]}")),
         Tool("goal_list", "List goals and their steps.", _obj({}), h_goal_list),
-        Tool("task_schedule", "Schedule recurring background work (not reminders, one-off or repeating: use remind). "
-             "instruction is what to do each run.",
-             _obj({"title": S, "instruction": S, "every_minutes": I, "goal_id": I},
-                  ["title", "instruction", "every_minutes"]), h_task_schedule,
+        Tool("task_schedule", "Schedule recurring background work that needs thinking, e.g. checking or summarising "
+             "(a plain message at a time is remind). instruction is what to do each run. Either every_minutes, or "
+             "at: clock times like '8:00' or '8:00, 18:00' with repeat 'daily' (default), 'weekdays', 'workdays' "
+             "(China, skips public holidays), 'trading days' (A-share) or days like 'mon,thu'.",
+             _obj({"title": S, "instruction": S, "every_minutes": I, "at": S, "repeat": S, "goal_id": I},
+                  ["title", "instruction"]), h_task_schedule,
              _act("self", "task_schedule", "write", lambda a: str(a.get("title", "")),
-                  lambda a: f"Schedule “{a.get('title')}” every {a.get('every_minutes')} min: {a.get('instruction')}"),
+                  lambda a: f"Schedule “{a.get('title')}” "
+                            + (f"at {a.get('at')} ({a.get('repeat') or 'daily'})" if a.get("at")
+                               else f"every {a.get('every_minutes')} min") + f": {a.get('instruction')}"),
              validate=_need_minutes),
         Tool("task_list", "List scheduled background tasks.", _obj({}), h_task_list),
         Tool("task_cancel", "Cancel a background task.", _obj({"id": I}, ["id"]), h_task_cancel,

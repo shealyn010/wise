@@ -9,24 +9,18 @@ reminders is one call and one approval, never a batch of one-offs.
 from __future__ import annotations
 
 import re
-from datetime import datetime, time, timedelta
+from datetime import datetime, timedelta
 
 from .lang import say
+from .repeat import MAX_TIMES, parse_repeat, parse_times, schedule_text, still_ok
+from . import repeat as _repeat
 
 MAX_TEXT = 200
 MAX_AHEAD = 366 * 86400
-MAX_TIMES = 12
 LATE = 300  # seconds: a reminder sent later than this (Wise was closed) says when it was due
 CLOCK_RE = re.compile(r"^(?:(today|tomorrow|今天|明天)\s*)?(\d{1,2})[:：](\d{2})$", re.I)
 REL_RE = re.compile(r"^\+?\s*(\d+(?:\.\d+)?)\s*(m|mins?|minutes?|分钟|h|hrs?|hours?|小时|d|days?|天)$", re.I)
 UNITS = {"m": 60, "分": 60, "h": 3600, "小": 3600, "d": 86400, "天": 86400}
-TIME_RE = re.compile(r"(\d{1,2})[:：](\d{2})")
-ALL_DAYS, WEEKDAYS, WEEKENDS = "0123456", "01234", "56"
-REPEAT_WORDS = {"daily": ALL_DAYS, "every day": ALL_DAYS, "everyday": ALL_DAYS, "每天": ALL_DAYS, "每日": ALL_DAYS,
-                "weekdays": WEEKDAYS, "workdays": WEEKDAYS, "工作日": WEEKDAYS, "每个工作日": WEEKDAYS,
-                "周一至周五": WEEKDAYS, "周一到周五": WEEKDAYS, "weekends": WEEKENDS, "周末": WEEKENDS}
-DAY_EN = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
-DAY_ZH = "一二三四五六日"
 
 
 def parse(when: str, now: float, clock) -> float:
@@ -52,54 +46,8 @@ def parse(when: str, now: float, clock) -> float:
     return clock.stamp(dt)  # a time without a zone is the user's own wall-clock time
 
 
-def parse_repeat(repeat: str) -> str:
-    """'daily' / 'weekdays' / 'weekends' / 'mon,wed' / '每天' / '工作日' / '周一,周三' -> weekday digits (Mon=0)."""
-    r = re.sub(r"\s+", " ", str(repeat or "")).strip().lower()
-    if not r:
-        return ""
-    if r in REPEAT_WORDS:
-        return REPEAT_WORDS[r]
-    days = set()
-    for tok in filter(None, re.split(r"[,，、;；/ ]+", r)):
-        tok = re.sub(r"^(?:每)?(?:周|星期|礼拜)", "", tok)
-        if tok[:3] in DAY_EN:
-            days.add(DAY_EN.index(tok[:3]))
-        elif len(tok) == 1 and (tok in DAY_ZH or tok == "天"):
-            days.add(6 if tok == "天" else DAY_ZH.index(tok))
-        else:
-            raise ValueError(f"unusable repeat {repeat!r}: use 'daily', 'weekdays', 'weekends' or days like 'mon,thu'")
-    return "".join(str(d) for d in sorted(days))
-
-
-def parse_times(when: str) -> list[str]:
-    """'9:20, 10:30 / 13:30' -> ['09:20', '10:30', '13:30']: clock times only."""
-    w = str(when or "")
-    found = TIME_RE.findall(w)
-    if not found or re.sub(r"[\s,，、;；/和及and]+", "", TIME_RE.sub("", w)):
-        raise ValueError("a repeating reminder needs clock times, e.g. '9:20, 13:30'")
-    out = set()
-    for h, m in found:
-        if int(h) > 23 or int(m) > 59:
-            raise ValueError(f"unusable time {h}:{m}")
-        out.add(f"{int(h):02d}:{m}")
-    if len(out) > MAX_TIMES:
-        raise ValueError(f"at most {MAX_TIMES} times a day")
-    return sorted(out)
-
-
-def next_due(days: str, times: list[str], after: float, clock) -> float:
-    """The first of `times` on one of `days` strictly after `after` (the user's wall clock)."""
-    base = clock.local(after).date()
-    for d in range(8):
-        day = base + timedelta(days=d)
-        if str(day.weekday()) not in days:
-            continue
-        for t in times:
-            h, m = map(int, t.split(":"))
-            ts = clock.stamp(datetime.combine(day, time(h, m)))
-            if ts > after:
-                return ts
-    raise ValueError("no upcoming time")  # unreachable while days and times are non-empty
+def next_due(repeat: str, times: list[str], after: float, clock, db=None) -> float:
+    return _repeat.next_due(repeat, times, after, clock, db)
 
 
 def _clean_text(text) -> str:
@@ -135,7 +83,7 @@ def create(db, text, when, repeat: str = "", untrusted: bool = False, thread_id:
     days = parse_repeat(repeat)
     if days:
         text, times = _clean_text(text), parse_times(when)
-        due = next_due(days, times, db.clock.now(), db.clock)
+        due = next_due(days, times, db.clock.now(), db.clock, db)
         rid = db.insert("reminders", text=text, due=due, status="pending", created=db.clock.now(),
                         untrusted=int(bool(untrusted)), thread_id=thread_id, repeat=days, times=",".join(times))
         return [db.get("reminders", rid)]
@@ -157,19 +105,11 @@ def when_text(db, due: float) -> str:
     return at.strftime("%Y-%m-%d %H:%M")
 
 
-def repeat_text(db, days: str) -> str:
-    named = {ALL_DAYS: ("daily", "每天"), WEEKDAYS: ("weekdays", "工作日"), WEEKENDS: ("weekends", "周末")}
-    if days in named:
-        return say(db, *named[days])
-    return say(db, ",".join(DAY_EN[int(d)].title() for d in days), "、".join("周" + DAY_ZH[int(d)] for d in days))
-
-
 def describe(db, r: dict) -> str:
     """'18:30' for a one-time reminder; '工作日 09:20 / 13:30（下次 明天 09:20）' for a repeating one."""
     if not r.get("repeat"):
         return when_text(db, r["due"])
-    times = " / ".join(r["times"].split(","))
-    return f"{repeat_text(db, r['repeat'])} {times}" + say(db, f" (next {when_text(db, r['due'])})",
+    return schedule_text(db, r["repeat"], r["times"]) + say(db, f" (next {when_text(db, r['due'])})",
                                                           f"（下次 {when_text(db, r['due'])}）")
 
 
@@ -194,7 +134,10 @@ async def fire_due(agent, now: float | None = None) -> int:
     sent = 0
     for r in db.all("SELECT * FROM reminders WHERE status='pending' AND due<=? ORDER BY due", (now,)):
         if r["repeat"]:
-            nxt = next_due(r["repeat"], r["times"].split(","), now, db.clock)
+            nxt = next_due(r["repeat"], r["times"].split(","), now, db.clock, db)
+            if not still_ok(db, r["repeat"], r["due"]):  # a holiday learned after `due` was set: skip quietly
+                db.execute("UPDATE reminders SET due=? WHERE id=? AND due=?", (nxt, r["id"], r["due"]))
+                continue
             claimed = db.execute("UPDATE reminders SET due=?, sent=? WHERE id=? AND status='pending' AND due=?",
                                  (nxt, now, r["id"], r["due"])).rowcount
         else:

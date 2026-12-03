@@ -28,7 +28,7 @@ from .db import DB
 from .events import EventBus
 from .scheduler import Scheduler
 from .sentinel import ALWAYS_ON, CONNECTORS, DEFAULT_MODES, SCOPE_LABELS, Sentinel
-from .tools import MEMORY_NAME, add_subscription, create_goal, create_task
+from .tools import MEMORY_NAME, add_subscription, create_goal, create_task, task_when
 
 # Windows' registry often maps .js to text/plain, which browsers refuse for module scripts.
 mimetypes.add_type("text/javascript", ".js")
@@ -645,7 +645,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
     @app.get("/api/goals")
     def goals():
         rows = db.all("SELECT * FROM goals ORDER BY position, id")
-        tasks = db.all("SELECT * FROM tasks WHERE goal_id IS NOT NULL")
+        tasks = [{**t, "when": task_when(db, t)} for t in db.all("SELECT * FROM tasks WHERE goal_id IS NOT NULL")]
         by_parent: dict[Any, list] = {}
         for r in rows:
             by_parent.setdefault(r["parent_id"], []).append(r)
@@ -846,6 +846,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         rows = db.all("SELECT * FROM tasks ORDER BY next_run")
         for t in rows:
             t["running"] = scheduler.is_running(t["id"])
+            t["when"] = task_when(db, t)
             t["runs"] = db.all("SELECT * FROM task_runs WHERE task_id=? ORDER BY id DESC LIMIT 5", (t["id"],))
             t["subscriptions"] = db.all("SELECT * FROM subscriptions WHERE owner_kind='task' AND owner_id=?", (t["id"],))
         return rows
@@ -868,6 +869,8 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         changes = {"title": _str(data, "title", max_len=120, min_len=1),
                    "instruction": _str(data, "instruction", max_len=2000, min_len=1),
                    "interval_minutes": _int(data, "interval_minutes", 1, 525600), "enabled": _bool01(data, "enabled")}
+        if changes["interval_minutes"] is not None:  # an interval set by hand replaces fixed clock times
+            changes.update(repeat="", times="")
         db.update("tasks", tid, **{k: v for k, v in changes.items() if v is not None})
         bus.publish("tasks")
         return db.get("tasks", tid)

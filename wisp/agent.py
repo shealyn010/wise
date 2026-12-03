@@ -185,7 +185,10 @@ class Agent:
             "Reminders ('remind me in 10 minutes / at 18:30 / every weekday at 9:20 to …'): call remind once with a "
             "short text in the user's words, then confirm in one line. Fixed times that repeat use remind's repeat "
             "(one call covers every day and every time); never set a batch of one-time reminders instead. Only "
-            "recurring work that needs thinking (checking, summarising) is a scheduled task.",
+            "recurring work that needs thinking (checking, summarising) is a scheduled task, and it can run at "
+            "fixed clock times too (task_schedule with at, e.g. every workday at 8:00). 'Workdays' and 'A-share "
+            "trading days' skip China's public holidays by themselves. A run with nothing new sends nothing, and "
+            "results arrive in the main chat: describe it that way, never mention internal markers.",
             "When the user pauses, cancels or declines something, that is settled: don't suggest it again or bring "
             "it up later unless they do.",
             "Finish the user's goal yourself. When the next step is clearly useful and cheap to undo (looking "

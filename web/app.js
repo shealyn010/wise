@@ -509,7 +509,7 @@ function goalHTML(g) {
     ${g.children.length ? `<div class="progress" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Progress"><div style="width:${pct}%"></div></div>` : ""}
     <ul class="steps">${g.children.map((s) => `<li class="${s.status}"><input type="checkbox" data-step="${s.id}" ${s.status === "done" ? "checked" : ""} aria-label="${esc(s.title)}"><span>${esc(s.title)}</span></li>`).join("")}</ul>
     <form data-addstep="${g.id}" class="row" style="margin-top:6px"><input placeholder="Add a step" aria-label="Add a step" style="max-width:320px"></form>
-    ${g.tasks.length ? `<div class="tracking">Tracking: ${g.tasks.map((t) => `${esc(t.title)} (${every(t.interval_minutes)})`).join("; ")}</div>` : ""}
+    ${g.tasks.length ? `<div class="tracking">Tracking: ${g.tasks.map((t) => `${esc(t.title)} (${t.repeat && t.when ? esc(t.when) : every(t.interval_minutes)})`).join("; ")}</div>` : ""}
     ${g.parent_id == null && g.status === "active" ? goalRunnerHTML(g) : ""}
   </article>`;
 }
@@ -823,7 +823,7 @@ async function renderDrawer() {
       <div class="row" style="justify-content:space-between"><b data-no-i18n>${esc(r.text)}</b><span class="faint" data-no-i18n>${esc(r.when)}</span></div>
       <div class="row" style="margin-top:6px"><button class="link" data-r="cancel" style="color:var(--deny)">Cancel</button></div></div>`).join("") : "";
     body.innerHTML = remHTML + (tasks.length ? tasks.map((t) => `<div class="task" data-task="${t.id}">
-      <div class="row" style="justify-content:space-between"><b>${esc(t.title)}</b><span class="faint">${every(t.interval_minutes)}</span></div>
+      <div class="row" style="justify-content:space-between"><b>${esc(t.title)}</b><span class="faint">${t.repeat ? esc(t.when || "") : every(t.interval_minutes)}</span></div>
       <div class="faint">${t.enabled ? `Next run ${until(t.next_run)}` : "Paused"}</div>
       <div class="row" style="margin-top:6px">${t.running ? `<button class="ghost" data-t="stop">Stop</button>` : `<button class="ghost" data-t="run">Run now</button>`}<button class="link" data-t="toggle">${t.enabled ? "Pause" : "Resume"}</button><button class="link" data-t="delete" style="color:var(--deny)">Delete</button></div>
       ${t.runs.length ? `<details class="runs"><summary>Recent runs</summary>${t.runs.map((r) => `<p>${agoText(r.started)}${r.surfaced ? ", told you" : ", kept quiet"}: ${esc(r.summary.slice(0, 200))}</p>`).join("")}</details>` : ""}

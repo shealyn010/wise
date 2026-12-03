@@ -140,7 +140,7 @@ def test_api_lists_and_cancels(cfg):
 
 
 # -- repeating reminders: one row, one approval, moves on to the next time after each push ------------------------
-@pytest.mark.parametrize("repeat, days", [("weekdays", "01234"), ("工作日", "01234"), ("每天", "0123456"),
+@pytest.mark.parametrize("repeat, days", [("weekdays", "01234"), ("工作日", "cn-work"), ("开市日", "cn-trade"), ("周一至周五", "01234"), ("每天", "0123456"),
                                           ("weekends", "56"), ("mon, thu", "03"), ("周一、周三", "02"), ("", "")])
 def test_parse_repeat(repeat, days):
     assert reminders.parse_repeat(repeat) == days
@@ -227,9 +227,9 @@ def test_api_describes_repeating_reminders(cfg):
     from wisp.app import create_app
     app = create_app(cfg)
     with TestClient(app, headers={"X-Wisp": "1"}) as c:
-        reminders.create(app.state.db, "看盘", "9:20, 14:20", "weekdays")
+        reminders.create(app.state.db, "看盘", "9:20, 14:20", "mon,tue,wed,thu,fri")
         when = c.get("/api/reminders").json()[0]["when"]
-        assert "09:20 / 14:20" in when and ("weekdays" in when or "工作日" in when)
+        assert "09:20 / 14:20" in when and ("Mon-Fri" in when or "周一至周五" in when)
 
 
 def test_memory_and_settled_decisions_rules_are_in_the_prompt(stack):
