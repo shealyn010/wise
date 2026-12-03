@@ -165,7 +165,15 @@ class Agent:
             return text[:MEMORY_CHARS] + "\n…(memory truncated: use memory_read for the rest)"
         return text
 
+    def now_text(self) -> str:
+        """The current time. Not part of the system prompt: it changes every minute, and anything that changes
+        early in a request makes the model's prefix cache miss for everything after it (rules, memory, history).
+        It goes in as its own message after the history, fixed for the whole request."""
+        return (f"Now: {self.db.clock.dt().strftime('%A %Y-%m-%d %H:%M')}. Time zone: {self.db.clock.zone_label()} "
+                "(the user's own; use it for every date and time you mention).")
+
     def system_prompt(self, background: bool = False, thread_id: int | None = None, memory: bool = False) -> str:
+        """Stable first, so the prefix cache holds across requests: nothing in here changes minute to minute."""
         """memory=True inlines user.md (always-on memory). Callers that pass it must treat the run as tainted:
         the user's private facts are then in the context, so egress and artifacts need approval."""
         p = self.db.profile()
@@ -178,8 +186,6 @@ class Agent:
             "Writing programs or modifying code repositories is outside your specialty. For heavy coding work, "
             "briefly explain that boundary and offer an approach or a very short snippet; do not undertake the project.",
             f"Communication style: {p['vibe']}",
-            f"Now: {self.db.clock.dt().strftime('%A %Y-%m-%d %H:%M')}. Time zone: {self.db.clock.zone_label()} "
-            "(the user's own; use it for every date and time you mention).",
             "Use tools to actually do things. Return results in chat when they can be explained there. Create files, "
             "artifacts or to-dos only when the user's task explicitly needs them; structured output alone is not a reason.",
             "Reminders ('remind me in 10 minutes / at 18:30 / every weekday at 9:20 to …'): call remind once with a "
@@ -191,6 +197,9 @@ class Agent:
             "results arrive in the main chat: describe it that way, never mention internal markers.",
             "When the user pauses, cancels or declines something, that is settled: don't suggest it again or bring "
             "it up later unless they do.",
+            "A question is not a request to change anything: answer it. The lists are the truth: if something "
+            "you set up earlier is gone or paused, the user changed it, so say so and never recreate or resume it "
+            "unless their latest message asks.",
             "Finish the user's goal yourself. When the next step is clearly useful and cheap to undo (looking "
             "something up, reading, comparing, organising or drafting), do it now in this same turn "
             "instead of offering it; never end a reply with offers like 'want me to…?' / '要不要我…？'. Ask only when "
@@ -352,6 +361,7 @@ class Agent:
         summary_text = self.summary_block(summ)
         base = self._history(thread_id, anchor)
         scratch: list[dict] = []
+        now_note = {"role": "system", "content": self.now_text()}  # fixed per request: the tool loop stays cached
         seen = anchor
         trow = self.db.get("threads", thread_id) or {}
         # A summary carries the labels of what it summarises.
@@ -372,6 +382,8 @@ class Agent:
                     fresh = [] if awaiting_answer else fresh[:1]
                 if fresh and not awaiting_answer:
                     requested, used_tools, repairs = [], False, 0
+                if fresh:
+                    now_note["content"] = self.now_text()
                 for m in fresh:
                     text, ctx.force_planner = split_pro(m["content"])
                     scratch.append({"role": "user", "content": text})
@@ -397,7 +409,7 @@ class Agent:
                 if not ctx.tainted and self.memory_text():
                     self._taint(ctx)  # always-on memory: the user's private facts are in this context
                 messages = [{"role": "system", "content": self.system_prompt(thread_id=thread_id, memory=True)
-                             + summary_text}] + base + scratch
+                             + summary_text}] + base + [now_note] + scratch
                 reply = await self._step(ctx, messages)
                 if not reply.tool_calls and (reply.content or used_tools or steps > 1):
                     offer = strip_trailing_offer(reply.content) != (reply.content or '').rstrip()
@@ -515,7 +527,7 @@ class Agent:
                            task_id=ctx.task_id, goal_id=ctx.goal_id, step=ctx.steps, role=role, brain=_label(brain),
                            prompt_tokens=int(usage.get("prompt_tokens", 0)),
                            completion_tokens=int(usage.get("completion_tokens", 0)), escalated=int(escalated),
-                           reason=reason)
+                           reason=reason, cached_tokens=int(getattr(reply, "cached_tokens", 0) or 0))
             if ctx.stop_check is not None and (why := ctx.stop_check()):
                 raise WorkflowStopped(why)
         return reply
@@ -630,6 +642,10 @@ class Agent:
                 # A retried workflow step (after a crash or restart) never repeats a write, purchase or click.
                 self.db.log("idempotent", f"Skipped repeating {name}: already done in an earlier attempt", ctx.run_id)
                 return "(already done in an earlier attempt) " + done["result"]
+            if decision.verdict == "ask" and ctx.no_asks:
+                self.db.log("refused", f"Not asked: {action.purpose[:100]} (Wise's own initiative)", ctx.run_id)
+                return ("NOT ALLOWED: you are running on your own initiative and can't ask the user to approve "
+                        "anything. Don't retry; if this change would help, hand it over as a decision.")
             if decision.verdict == "ask":
                 thread = approval_thread or self.db.main_thread_id
                 dup = self.sentinel.find_pending(action, thread)
@@ -805,7 +821,8 @@ class Agent:
         # Goal runs start tainted anyway, so they get always-on memory; scheduled tasks stay on-demand.
         system = self.system_prompt(background=True, memory=goal_id is not None) \
             + (("\n\n" + extra_system) if extra_system else "")
-        messages = [{"role": "system", "content": system}, {"role": "user", "content": instruction}]
+        messages = [{"role": "system", "content": system}, {"role": "system", "content": self.now_text()},
+                    {"role": "user", "content": instruction}]
         self._active += 1
         self.set_status("Working in the background")
         self.db.log("background", f"Background {'goal run' if goal_id else 'task'}: {instruction[:80]}", run_id,

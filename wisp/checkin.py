@@ -107,7 +107,8 @@ class CheckIn:
             prefs = proactive.prefs_block(self.db)
             extra = GUIDE + (f"\n\n{prefs}" if prefs else "") + "\n\n## What changed\n" + text
             # Mail and goal state are private data; mail is outside content.
-            result, ctx = await self.agent.background(INSTRUCTION, extra_system=extra, tainted=True, untrusted=untrusted)
+            result, ctx = await self.agent.background(INSTRUCTION, extra_system=extra, tainted=True, untrusted=untrusted,
+                                                      on_ctx=lambda c: setattr(c, "no_asks", True))
             piece = parse_piece(result)
             if piece is None:
                 return None

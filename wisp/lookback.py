@@ -122,7 +122,7 @@ class LookBack:
             prefs = proactive.prefs_block(self.db)
             extra = GUIDE + (f"\n\n{prefs}" if prefs else "") + f"\n\n## The conversation “{t['title']}”\n{chat}"
             result, ctx = await self.agent.background(INSTRUCTION, extra_system=extra, tainted=bool(t["tainted"]),
-                                                      untrusted=untrusted)
+                                                      untrusted=untrusted, on_ctx=lambda c: setattr(c, "no_asks", True))
             piece = parse_piece(result)
             if piece is None:
                 return None

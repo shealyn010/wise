@@ -41,7 +41,7 @@ def log(stack, gid):
 
 def goal_prompts(brain):
     """System prompts of the first step of every goal run the brain saw."""
-    return [m[0]["content"] for m in brain.seen if len(m) == 2 and "## Goal Runner" in m[0]["content"]]
+    return [m[0]["content"] for m in brain.seen if len(m) == 3 and "## Goal Runner" in m[0]["content"]]  # +clock
 
 
 # ---------------------------------------------------------------------------------- acceptance

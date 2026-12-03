@@ -90,9 +90,9 @@ def test_order_timestamp_uses_clock(sim, clock):
 
 
 def test_prompt_now_follows_clock(sim, clock):
-    assert "Now: Wednesday 2030-01-02 08:30." in sim.agent.system_prompt()
+    assert "Now: Wednesday 2030-01-02 08:30." in sim.agent.now_text()
     clock.advance(days=2, hours=1)
-    assert "Now: Friday 2030-01-04 09:30." in sim.agent.system_prompt()
+    assert "Now: Friday 2030-01-04 09:30." in sim.agent.now_text()
 
 
 async def test_demo_brain_dates_follow_simulated_now(sim, clock):

@@ -37,6 +37,8 @@ class BrainReply:
     reasoning: str = ""
     # Token accounting for this call: {"prompt_tokens": n, "completion_tokens": m} (estimated for DemoBrain).
     usage: dict = field(default_factory=dict)
+    # How many of the prompt tokens the endpoint served from its prefix cache (part of prompt_tokens, not extra).
+    cached_tokens: int = 0
 
 
 SUMMARIZER_PROMPT = """You compress older parts of a conversation between a user and their personal agent into notes the
@@ -124,7 +126,8 @@ class OpenAIBrain(Brain):
         reasoning = msg.get("reasoning_content") or msg.get("reasoning") or ""
         u = data.get("usage") or {}
         usage = {k: int(u[k]) for k in ("prompt_tokens", "completion_tokens") if isinstance(u.get(k), (int, float))}
-        return BrainReply(content, calls, reasoning=reasoning if isinstance(reasoning, str) else "", usage=usage)
+        return BrainReply(content, calls, reasoning=reasoning if isinstance(reasoning, str) else "", usage=usage,
+                          cached_tokens=cached_tokens(u))
 
 
 # =====================================================================================
@@ -164,6 +167,16 @@ def _clean_goal_title(text: str) -> str:
                r"new goal:?|set (a|up a) goal( to)?:?|goal:?)\s*", "", text.strip(), flags=re.I)
     t = t.rstrip(".!?")
     return (t[:1].upper() + t[1:]) if t else "New goal"
+
+
+def cached_tokens(u: dict) -> int:
+    """Prompt tokens served from the prefix cache: DeepSeek's prompt_cache_hit_tokens, or OpenAI's
+    prompt_tokens_details.cached_tokens."""
+    hit = u.get("prompt_cache_hit_tokens")
+    if not isinstance(hit, (int, float)):
+        details = u.get("prompt_tokens_details")
+        hit = details.get("cached_tokens") if isinstance(details, dict) else 0
+    return int(hit) if isinstance(hit, (int, float)) and hit > 0 else 0
 
 
 NOW_RE = re.compile(r"^Now: \w+ (\d{4}-\d{2}-\d{2} \d{2}:\d{2})\.", re.M)
@@ -269,7 +282,7 @@ class DemoBrain(Brain):
         if flow is not None:
             return flow
         chinese = "简体中文" in system  # Chinese mode: the agent's system prompt asks for Simplified Chinese
-        self._now = prompt_now(system)
+        self._now = prompt_now("\n".join(str(m.get("content") or "") for m in messages if m.get("role") == "system"))
         i = _last_user_index(messages)
         if i < 0:
             return self._answer("hi", [], chinese)

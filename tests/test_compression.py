@@ -68,7 +68,7 @@ async def test_summary_replaces_truncation(cfg):
     assert summ and "note from me 0" in summ["trusted_summary"] and "Biscuit" in summ["trusted_summary"]
     system = brain.prompts[-1][0]["content"]
     assert "## Earlier in this conversation" in system and "note from me 0" in system
-    raw = brain.prompts[-1][1:]
+    raw = [m for m in brain.prompts[-1][1:] if not str(m.get("content", "")).startswith("Now:")]  # the clock note isn't history
     assert len(raw) <= KEEP_RECENT + 1 and raw[-1]["content"] == "hi"
     assert all("note from me 0" not in m["content"] for m in raw)
 
@@ -219,7 +219,7 @@ async def test_summarizer_failure_falls_back_to_truncation(cfg):
     await s.agent.send(s.main, "hi")
     await s.idle()
     assert s.agent.summary(s.main) is None
-    assert len(brain.prompts[-1]) == 1 + HISTORY_CAP + 1  # system + capped history + the new message
+    assert len(brain.prompts[-1]) == 1 + HISTORY_CAP + 1 + 1  # system + capped history + clock + the new message
     assert brain.prompts[-1][-1]["content"] == "hi"
     assert s.db.one("SELECT id FROM activity WHERE summary LIKE 'Couldn''t summarise%'")
     assert s.agent_texts()[-1]  # the run still answered

@@ -65,6 +65,9 @@ class RunContext:
     workflow: tuple | None = None
     source: str = ""
     stop_check: Callable[[], str | None] | None = None
+    # Look-back and check-in copies run on Wise's own initiative: an action that would need the user's OK is
+    # refused instead of queued, so they never fill the approval list (they hand over a decision instead).
+    no_asks: bool = False
     effect_counts: dict[str, int] = field(default_factory=dict)
     workflow_accounted_tokens: int = 0
     request: str = ''
@@ -460,13 +463,16 @@ async def h_remind(ctx, a):
 
 async def h_reminder_list(ctx, a):
     from . import reminders
-    return reminders.listing(ctx.db)
+    return reminders.listing(ctx.db) + removed_block(ctx.db, "reminder")
 
 
 async def h_reminder_cancel(ctx, a):
     from . import reminders
     ids = _reminder_ids(a)
+    rows = {i: ctx.db.get("reminders", i) for i in ids}
     done = [i for i in ids if reminders.cancel(ctx.db, i)]
+    for i in done:
+        note_removed(ctx.db, "reminder", rows[i]["text"], ctx.run_id)
     if not done:
         return "ERROR: no such pending reminder"
     ctx.bus.publish("reminders")
@@ -950,12 +956,38 @@ async def h_task_schedule(ctx, a):
 
 async def h_task_list(ctx, a):
     rows = ctx.db.all("SELECT * FROM tasks ORDER BY next_run")
-    return "\n".join(f"[{t['id']}] {t['title']} — {task_when(ctx.db, t)}"
-                     f"{'' if t['enabled'] else ' (paused)'}" for t in rows) or "No background tasks."
+    out = "\n".join(f"[{t['id']}] {t['title']} — {task_when(ctx.db, t)}"
+                     f"{'' if t['enabled'] else ' (paused by the user: leave it paused)'}" for t in rows) \
+        or "No background tasks."
+    return out + removed_block(ctx.db, "task")
+
+
+REMOVED_DAYS = 30
+
+
+def note_removed(db: DB, what: str, title: str, run_id: str | None = None) -> None:
+    """Remember that a task or reminder was removed, so later lists can tell the model not to put it back."""
+    db.log("removed", f"Removed {what} “{title}”", run_id, what=what, title=title)
+
+
+def removed_block(db: DB, what: str) -> str:
+    rows = db.all("SELECT ts, detail FROM activity WHERE kind='removed' AND ts>? ORDER BY id DESC LIMIT 10",
+                  (db.clock.now() - REMOVED_DAYS * 86400,))
+    titles = []
+    for r in rows:
+        d = r["detail"] if isinstance(r["detail"], dict) else {}
+        if d.get("what") == what and d.get("title") and d["title"] not in titles:
+            titles.append(d["title"])
+    if not titles:
+        return ""
+    return ("\nRemoved recently (the user took these away; never set them up again unless they ask in their "
+            "latest message): " + "; ".join(f"“{t}”" for t in titles))
 
 
 async def h_task_cancel(ctx, a):
     tid = int(a["id"])
+    if t := ctx.db.get("tasks", tid):
+        note_removed(ctx.db, "task", t["title"], ctx.run_id)
     ctx.db.execute("DELETE FROM tasks WHERE id=?", (tid,))
     # Its subscriptions and grants go too, so a later task that reuses the id inherits nothing.
     ctx.db.execute("DELETE FROM subscriptions WHERE owner_kind='task' AND owner_id=?", (tid,))

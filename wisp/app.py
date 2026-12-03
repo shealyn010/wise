@@ -28,7 +28,7 @@ from .db import DB
 from .events import EventBus
 from .scheduler import Scheduler
 from .sentinel import ALWAYS_ON, CONNECTORS, DEFAULT_MODES, SCOPE_LABELS, Sentinel
-from .tools import MEMORY_NAME, add_subscription, create_goal, create_task, task_when
+from .tools import MEMORY_NAME, add_subscription, create_goal, create_task, note_removed, task_when
 
 # Windows' registry often maps .js to text/plain, which browsers refuse for module scripts.
 mimetypes.add_type("text/javascript", ".js")
@@ -632,7 +632,8 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
     @app.get("/api/brain-usage")
     def brain_usage(limit: int = 200):
         totals = db.all("SELECT brain, role, COUNT(*) calls, SUM(prompt_tokens) prompt_tokens, "
-                        "SUM(completion_tokens) completion_tokens, SUM(escalated) escalations "
+                        "SUM(completion_tokens) completion_tokens, SUM(escalated) escalations, "
+                        "SUM(cached_tokens) cached_tokens "
                         "FROM brain_usage GROUP BY brain, role ORDER BY brain, role")
         recent = db.all("SELECT * FROM brain_usage ORDER BY id DESC LIMIT ?", (max(1, min(limit, 1000)),))
         return {"brain": agent.brain.name, "totals": totals, "recent": recent}
@@ -835,8 +836,10 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
     @app.delete("/api/reminders/{rid}")
     def cancel_reminder(rid: int):
         from . import reminders
+        row = db.get("reminders", rid)
         if not reminders.cancel(db, rid):
             raise HTTPException(404, "no such pending reminder")
+        note_removed(db, "reminder", row["text"])
         bus.publish("reminders")
         return {"ok": True}
 
@@ -877,7 +880,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
 
     @app.delete("/api/tasks/{tid}")
     async def delete_task(tid: int):
-        need(db.get("tasks", tid), "task")
+        note_removed(db, "task", need(db.get("tasks", tid), "task")["title"])
         scheduler.cancel(tid)
         db.execute("DELETE FROM tasks WHERE id=?", (tid,))
         db.execute("DELETE FROM subscriptions WHERE owner_kind='task' AND owner_id=?", (tid,))

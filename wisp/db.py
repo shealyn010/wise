@@ -274,7 +274,9 @@ class DB:
                         "ALTER TABLE reminders ADD COLUMN times TEXT NOT NULL DEFAULT ''",
                         # fixed-time tasks (wisp/repeat.py): when set, they replace interval_minutes
                         "ALTER TABLE tasks ADD COLUMN repeat TEXT NOT NULL DEFAULT ''",
-                        "ALTER TABLE tasks ADD COLUMN times TEXT NOT NULL DEFAULT ''"):
+                        "ALTER TABLE tasks ADD COLUMN times TEXT NOT NULL DEFAULT ''",
+                        # prompt tokens the model endpoint served from its prefix cache (part of prompt_tokens)
+                        "ALTER TABLE brain_usage ADD COLUMN cached_tokens INTEGER NOT NULL DEFAULT 0"):
                 try:  # upgrade databases created by older versions
                     self._conn.execute(ddl)
                 except sqlite3.OperationalError:

@@ -29,7 +29,7 @@ def test_clock_uses_the_users_zone(cfg):
 
 def test_the_model_is_told_the_users_time(cfg):
     s = shanghai(cfg)
-    prompt = s.agent.system_prompt()
+    prompt = s.agent.now_text()
     assert "Now: Monday 2026-11-30 18:09." in prompt and "Time zone: Asia/Shanghai, UTC+8" in prompt
 
 

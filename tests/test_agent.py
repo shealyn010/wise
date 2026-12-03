@@ -119,7 +119,7 @@ async def test_tool_messages_are_well_formed_for_openai_style_brains(cfg):
     s = Stack(cfg, brain)
     await s.agent.send(s.main, "what's up")
     await s.idle()
-    final_prompt = brain.seen[-1]
+    final_prompt = [m for m in brain.seen[-1] if not str(m.get("content", "")).startswith("Now:")]  # the clock note sits before the request
     assert final_prompt[0]["role"] == "system"
     roles = [m["role"] for m in final_prompt[1:]]
     assert roles == ["user", "assistant", "tool", "tool"]
