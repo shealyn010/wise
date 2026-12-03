@@ -156,10 +156,12 @@ CREATE TABLE IF NOT EXISTS todos (
     id INTEGER PRIMARY KEY, text TEXT NOT NULL, due TEXT NOT NULL DEFAULT '', done INTEGER NOT NULL DEFAULT 0,
     source TEXT NOT NULL DEFAULT 'user', untrusted INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, done_at REAL
 );
--- One-time reminders (wisp/reminders.py): pushed as written at `due`; untrusted: set after outside content was read.
+-- Reminders (wisp/reminders.py): pushed as written at `due`; untrusted: set after outside content was read.
+-- repeat: weekday digits (Mon=0) for a repeating reminder, '' for one-time; times: 'HH:MM,HH:MM' when repeating.
 CREATE TABLE IF NOT EXISTS reminders (
     id INTEGER PRIMARY KEY, text TEXT NOT NULL, due REAL NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
-    created REAL NOT NULL, sent REAL, untrusted INTEGER NOT NULL DEFAULT 0, thread_id INTEGER
+    created REAL NOT NULL, sent REAL, untrusted INTEGER NOT NULL DEFAULT 0, thread_id INTEGER,
+    repeat TEXT NOT NULL DEFAULT '', times TEXT NOT NULL DEFAULT ''
 );
 -- Workflows (LangGraph engine, wisp/workflows.py): one row per workflow, one per node, and the side effects done
 -- inside nodes (idempotency: a retried node never repeats a write, purchase or computer action).
@@ -263,7 +265,9 @@ class DB:
                         # the background task / goal that asked (shown on the approval card)
                         "ALTER TABLE approvals ADD COLUMN source TEXT NOT NULL DEFAULT ''",
                         # the user's time zone (IANA name); '' = the computer's own
-                        "ALTER TABLE profile ADD COLUMN timezone TEXT NOT NULL DEFAULT ''"):
+                        "ALTER TABLE profile ADD COLUMN timezone TEXT NOT NULL DEFAULT ''",
+                        "ALTER TABLE reminders ADD COLUMN repeat TEXT NOT NULL DEFAULT ''",
+                        "ALTER TABLE reminders ADD COLUMN times TEXT NOT NULL DEFAULT ''"):
                 try:  # upgrade databases created by older versions
                     self._conn.execute(ddl)
                 except sqlite3.OperationalError:

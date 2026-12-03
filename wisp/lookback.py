@@ -21,10 +21,12 @@ MAX_CHARS = 6000
 
 INSTRUCTION = "Look back over this conversation and decide whether anything is worth carrying forward."
 GUIDE = """## Look-back (you are a private background copy)
-You can't message the user. You may look things up and prepare things with your tools (lasting changes still need
-the user's OK as usual), then hand over at most one finished piece. Look for: a follow-up the user or you left open,
-a decision the user still has to make, or something you can prepare now so it's ready when they need it. Durable
-facts about the user may go to memory with memory_write.
+You can't message the user. You may look things up and prepare drafts with your tools, then hand over at most one
+finished piece. Look for: a follow-up the user or you left open, a decision the user still has to make, or something
+you can prepare now so it's ready when they need it.
+
+Don't make lasting changes the user didn't ask for (reminders, tasks, to-dos, memory, settings): if one would help,
+make it the decision you hand over. What the user paused, cancelled or declined stays that way: don't bring it up.
 
 Bring something up only if it would change what the user knows or decides. Don't restate the chat, don't ask how it
 went, don't offer generic help. Silence is the normal outcome.

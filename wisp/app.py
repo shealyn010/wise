@@ -830,7 +830,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
     @app.get("/api/reminders")
     def list_reminders():
         from . import reminders
-        return [{**r, "when": reminders.when_text(db, r["due"])} for r in reminders.pending(db)]
+        return [{**r, "when": reminders.describe(db, r)} for r in reminders.pending(db)]
 
     @app.delete("/api/reminders/{rid}")
     def cancel_reminder(rid: int):

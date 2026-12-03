@@ -448,11 +448,12 @@ async def h_workflow_cancel(ctx, a):
 async def h_remind(ctx, a):
     from . import reminders
     try:
-        r = reminders.add(ctx.db, a.get("text"), a.get("when"), untrusted=ctx.untrusted_seen, thread_id=ctx.thread_id)
+        rows = reminders.create(ctx.db, a.get("text"), a.get("when"), a.get("repeat") or "",
+                                untrusted=ctx.untrusted_seen, thread_id=ctx.thread_id)
     except ValueError as e:
         return f"ERROR: {e}"
     ctx.bus.publish("reminders")
-    return f"Reminder #{r['id']} set for {reminders.when_text(ctx.db, r['due'])}: {r['text']}"
+    return "\n".join(f"Reminder #{r['id']} set: {reminders.describe(ctx.db, r)}: {r['text']}" for r in rows)
 
 
 async def h_reminder_list(ctx, a):
@@ -462,10 +463,25 @@ async def h_reminder_list(ctx, a):
 
 async def h_reminder_cancel(ctx, a):
     from . import reminders
-    if not reminders.cancel(ctx.db, int(a["id"])):
+    ids = _reminder_ids(a)
+    done = [i for i in ids if reminders.cancel(ctx.db, i)]
+    if not done:
         return "ERROR: no such pending reminder"
     ctx.bus.publish("reminders")
-    return f"Reminder #{a['id']} cancelled."
+    missing = [i for i in ids if i not in done]
+    return f"Cancelled reminder #{', #'.join(map(str, done))}." + (f" Not pending: {missing}" if missing else "")
+
+
+def _reminder_ids(a: dict) -> list[int]:
+    raw = a.get("ids") if a.get("ids") not in (None, "", []) else [a.get("id")]
+    out = []
+    for v in raw if isinstance(raw, list) else [raw]:
+        try:
+            if int(v) not in out:
+                out.append(int(v))
+        except (TypeError, ValueError):
+            pass
+    return out[:100]
 
 
 def _need_reminder(a: dict) -> str | None:
@@ -474,6 +490,15 @@ def _need_reminder(a: dict) -> str | None:
     if not str(a.get("when") or "").strip():
         return "when? e.g. '+10m', '18:30', 'tomorrow 8:00'"
     return None
+
+
+def _need_reminder_ids(a: dict) -> str | None:
+    return None if _reminder_ids(a) else "which reminder? give id or ids"
+
+
+def _remind_title(a: dict) -> str:
+    rep = f", repeat {a.get('repeat')}" if a.get("repeat") else ""
+    return f"Remind you ({a.get('when')}{rep}): “{str(a.get('text', ''))[:120]}”"
 
 
 async def h_todo_list(ctx, a):
@@ -1221,7 +1246,8 @@ def build_tools() -> dict[str, Tool]:
         Tool("file_list", "List files in your workspace.", _obj({}), h_file_list),
         Tool("memory_read", "Read a memory file (user.md holds facts about the user).", _obj({"file": S}),
              h_memory_read, reads_user_data=True),
-        Tool("memory_write", "Remember something durable about the user (append) or rewrite a memory file.",
+        Tool("memory_write", "Remember something that stays true about the user (append) or rewrite a memory file. "
+             "Not for decisions about one current thing (pause this, not now): those live in the task or reminder.",
              _obj({"file": S, "content": S, "mode": {"type": "string", "enum": ["append", "replace"]}}, ["content"]),
              h_memory_write,
              _act("self", "memory_write", "write", lambda a: str(a.get("file", "user.md")),
@@ -1264,17 +1290,20 @@ def build_tools() -> dict[str, Tool]:
              _obj({"id": I}, ["id"]), h_workflow_cancel,
              _act("self", "workflow_cancel", "write", lambda a: f"workflow:{a.get('id')}",
                   lambda a: f"Cancel workflow #{a.get('id')}")),
-        Tool("remind", "One-time reminder: at `when` the user gets exactly `text` (short, in their words, e.g. "
-             "'站起来喝杯水'). when: '+10m', '2h', '18:30', 'tomorrow 8:00' or 'YYYY-MM-DD HH:MM' in the user's time "
-             "zone. Use this for every one-off reminder; task_schedule is only for recurring work.",
-             _obj({"text": S, "when": S}, ["text", "when"]), h_remind,
-             _act("self", "remind", "write", "reminders",
-                  lambda a: f"Remind you ({a.get('when')}): “{str(a.get('text', ''))[:120]}”"),
+        Tool("remind", "Reminder: at `when` the user gets exactly `text` (short, in their words, e.g. '站起来喝杯水'). "
+             "One-time: when is '+10m', '2h', '18:30', 'tomorrow 8:00' or 'YYYY-MM-DD HH:MM' (user's time zone); "
+             "several comma-separated times make one reminder each. Repeating at fixed times: set repeat to "
+             "'daily', 'weekdays', 'weekends' or days like 'mon,thu', and when to the clock times, e.g. "
+             "'9:20, 10:30, 13:30'. It repeats until cancelled: one call, never a batch of one-time reminders.",
+             _obj({"text": S, "when": S, "repeat": S}, ["text", "when"]), h_remind,
+             _act("self", "remind", "write", "reminders", _remind_title),
              validate=_need_reminder),
-        Tool("reminder_list", "List the one-time reminders still to come.", _obj({}), h_reminder_list),
-        Tool("reminder_cancel", "Cancel a one-time reminder.", _obj({"id": I}, ["id"]), h_reminder_cancel,
-             _act("self", "reminder_cancel", "write", lambda a: f"reminder:{a.get('id')}",
-                  lambda a: f"Cancel reminder #{a.get('id')}")),
+        Tool("reminder_list", "List the reminders still to come (one-time and repeating).", _obj({}), h_reminder_list),
+        Tool("reminder_cancel", "Cancel reminders: id, or ids for several at once.",
+             _obj({"id": I, "ids": {"type": "array", "items": I}}), h_reminder_cancel,
+             _act("self", "reminder_cancel", "write", lambda a: "reminder:" + ",".join(map(str, _reminder_ids(a))),
+                  lambda a: f"Cancel reminder #{', #'.join(map(str, _reminder_ids(a)))}"),
+             validate=_need_reminder_ids),
         Tool("todo_add", "Add a to-do for the user (appears on their desktop board). due: optional YYYY-MM-DD.",
              _obj({"text": S, "due": S}, ["text"]), h_todo_add,
              _act("self", "todo_add", "write", "todos",
@@ -1390,7 +1419,7 @@ def build_tools() -> dict[str, Tool]:
              _obj({"summary": S}), h_goal_complete,
              _goal_act("goal_complete", lambda a: f"Mark this goal complete: {str(a.get('summary', ''))[:120]}")),
         Tool("goal_list", "List goals and their steps.", _obj({}), h_goal_list),
-        Tool("task_schedule", "Schedule recurring background work (not one-off reminders: use remind). "
+        Tool("task_schedule", "Schedule recurring background work (not reminders, one-off or repeating: use remind). "
              "instruction is what to do each run.",
              _obj({"title": S, "instruction": S, "every_minutes": I, "goal_id": I},
                   ["title", "instruction", "every_minutes"]), h_task_schedule,
