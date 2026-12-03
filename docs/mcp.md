@@ -36,8 +36,19 @@ Wise 是 MCP 客户端：你的每个项目（工单系统、校聘通、GitHub 
 - **说明**：一句话写清做什么，读还是改，参数各是什么意思。
 - **参数**：类型写清楚；列表类工具要支持过滤和分页（`status`、`limit`、`cursor`），不要一次返回几千条。
 - **返回**：JSON 文本，带上 `id`、标题、状态、截止时间、链接。后面"建议待办"按"来源 + id"去重，靠的就是这些字段。
-- **报错**：抛异常就行，SDK 会把它变成 `is_error`。错误信息写给人看，例如"工单 99 不存在"。
+- **报错**：抛 `ToolError`（`from mcp.server.mcpserver.exceptions import ToolError`）或它的子类，SDK 会把它变成 `is_error`。只有 `ToolError` 的信息会原样传给助手，其他异常只显示 "Error executing tool X"。错误信息写给人看，例如"工单 99 不存在"。
 - **只读和写入分开**：查询和修改不要混在一个工具里，这样才能分别设置权限。
+
+## 例子：WorkMind（在虚拟机上，通过 ssh）
+
+服务器代码在 WorkMind 仓库的 `mcp-server/` 目录（`feat/mcp-server` 分支），跑在 Linux 虚拟机上。Wise 通过 ssh 启动它，仍然走 stdio：
+
+- 命令：`C:\Windows\System32\OpenSSH\ssh.exe`
+- 参数：`-o BatchMode=yes`、`-i C:\Users\<你>\.ssh\<密钥>`、`用户@虚拟机IP`、远端 python 路径、远端 `workmind_mcp.py` 路径
+- 只读：`work_orders_list`、`work_order_stats`；需要批准：`work_order_set_status`、`work_order_create`
+- 用之前，虚拟机上的 WorkMind 后端（8082）要先跑起来，否则调用会提示连不上后端。
+
+Wise 会给服务器补上 Windows 的系统目录变量（`PROGRAMDATA` 等，只是路径，不含凭据）；没有 `PROGRAMDATA` 时，Windows 的 `ssh.exe` 会直接以 255 退出。
 
 ## Wise 这边的安全规则
 

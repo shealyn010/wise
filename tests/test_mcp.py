@@ -44,7 +44,7 @@ async def test_calls_pass_arguments_env_and_errors(demo):
     assert "Typo on pricing page" in text and not err
     assert await hub.call("demo", "whoami", {}) == ("token set", False)
     text, err = await hub.call("demo", "tickets_get", {"id": 99})
-    assert err
+    assert err and "ticket 99 doesn't exist" in text
 
 
 async def test_secret_references_come_from_secure_storage(stack):
@@ -135,3 +135,15 @@ async def test_api_add_mask_classify_remove(cfg):
         assert c.delete(f"/api/mcp/servers/{sid}").json()["ok"]
         assert c.get("/api/mcp/servers").json() == []
         assert not app.state.db.all("SELECT * FROM mcp_tools")
+
+
+async def test_servers_get_windows_system_folders_but_not_the_rest_of_the_environment(stack, monkeypatch):
+    monkeypatch.setenv("PROGRAMDATA", r"C:\ProgramData")  # ssh.exe exits 255 without it
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-should-not-leak")
+    s = add_demo(stack.db, env={"PROGRAMDATA": r"D:\Override", "DEMO_TOKEN": "x"})
+    env = stack.db.mcp._params(stack.db.mcp.server("demo")).env
+    assert env["PROGRAMDATA"] == r"D:\Override" and env["DEMO_TOKEN"] == "x"  # the user's own values win
+    assert "DEEPSEEK_API_KEY" not in env
+    await stack.db.mcp.remove(s["id"])
+    add_demo(stack.db, env={})
+    assert stack.db.mcp._params(stack.db.mcp.server("demo")).env["PROGRAMDATA"] == r"C:\ProgramData"

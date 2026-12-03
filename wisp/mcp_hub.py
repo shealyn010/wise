@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 from contextlib import suppress
 from typing import Any
@@ -27,6 +28,10 @@ CALL_TIMEOUT = 120.0
 MAX_TOOLS = 200
 MAX_RESULT = 20_000
 SECRET_REF = re.compile(r"^secret:([A-Za-z0-9._-]{1,64})$")
+# System folders Windows programs expect on top of the SDK's minimal environment (ssh.exe exits 255 without
+# PROGRAMDATA). Plain paths, never credentials: the rest of the user's environment still stays out.
+SYSTEM_ENV = ("PROGRAMDATA", "ALLUSERSPROFILE", "PROGRAMFILES", "PROGRAMFILES(X86)", "COMMONPROGRAMFILES",
+              "WINDIR", "COMSPEC")
 
 
 class MCPError(Exception):
@@ -108,7 +113,7 @@ class MCPHub:
     # -- connections ------------------------------------------------------------------------
     def _params(self, s: dict):
         from mcp import StdioServerParameters
-        env = {}
+        env = {k: os.environ[k] for k in SYSTEM_ENV if os.environ.get(k)}
         for k, v in json.loads(s["env"] or "{}").items():
             if m := SECRET_REF.match(v):
                 row = self.db.get("secrets", m.group(1), key="name")
@@ -116,7 +121,7 @@ class MCPHub:
                     raise MCPError(f"credential '{m.group(1)}' isn't stored (Settings → Secure storage)")
                 v = row["value"]
             env[k] = v
-        return StdioServerParameters(command=s["command"], args=json.loads(s["args"] or "[]"), env=env or None,
+        return StdioServerParameters(command=s["command"], args=json.loads(s["args"] or "[]"), env=env,
                                      cwd=s["cwd"] or None)
 
     async def _holder(self, sid: int, params, conn: dict) -> None:
