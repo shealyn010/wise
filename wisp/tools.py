@@ -1,6 +1,7 @@
 """Tools the agent can call. Each tool declares the Sentinel Action it needs (if any)."""
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
@@ -230,6 +231,53 @@ async def h_files_read(ctx, a):
 
 async def h_files_search(ctx, a):
     return json.dumps(ctx.db.file_access.search(a['folder'], a['query'], a.get('path', '.')), ensure_ascii=False)
+
+
+def _doc_folder(ctx, a):
+    """The folder a doc_search/doc_read call reads from (None when the document isn't open)."""
+    row = ctx.db.longdocs.doc_row(a.get('doc')) if isinstance(a.get('doc'), int) else None
+    return row['folder'] if row else None
+
+
+def _doc_check(operation):
+    def check(ctx, a):
+        if operation == 'open':
+            return _files_check('read')(ctx, a)
+        if not isinstance(a.get('doc'), int) or not _doc_folder(ctx, a):
+            return 'No such open document; open it with doc_open first (doc is the number it returned)'
+        if operation == 'search' and (not isinstance(a.get('query'), str) or not a['query'].strip()
+                                      or len(a['query']) > 300):
+            return 'Search needs 1 to 300 characters'
+        for key in ('start', 'chars', 'limit'):
+            if key in a and a[key] is not None and not isinstance(a[key], int):
+                return f'{key} must be a whole number'
+        return None
+    return check
+
+
+def _doc_action(operation):
+    def build(ctx, a):
+        fid = a.get('folder') if operation == 'open' else _doc_folder(ctx, a)
+        folder = ctx.db.get('accessible_folders', fid) if fid else None
+        what = a.get('path') if operation == 'open' else f"document {a.get('doc')}"
+        return Action('files', 'read', 'read', target=f"folder:{folder['id'] if folder else '?'}",
+                      purpose=f"Read from folder “{folder['path'] if folder else '?'}”: {operation} {what}",
+                      params=a, tainted=ctx.tainted, run_id=ctx.run_id, task_id=ctx.task_id, goal_id=ctx.goal_id,
+                      untrusted_seen=ctx.untrusted_seen, source=ctx.source)
+    return build
+
+
+async def h_doc_open(ctx, a):
+    summary = await asyncio.to_thread(ctx.db.longdocs.open, a['folder'], a['path'])
+    return json.dumps(summary, ensure_ascii=False)
+
+
+async def h_doc_search(ctx, a):
+    return json.dumps(ctx.db.longdocs.search(a['doc'], a['query'], a.get('limit') or 6), ensure_ascii=False)
+
+
+async def h_doc_read(ctx, a):
+    return ctx.db.longdocs.read(a['doc'], a.get('start') or 0, a.get('chars') or 0)
 
 
 async def h_mail_list(ctx, a):
@@ -1373,6 +1421,20 @@ def build_tools() -> dict[str, Tool]:
              'bounded to 1000 entries, 1 MiB and 30 matches.',
              _obj({'folder': S, 'path': S, 'query': S}, ['folder', 'query']), h_files_search, _files_action('search'),
              reads_user_data=True, untrusted=True, check=_files_check('search')),
+        Tool('doc_open', 'Open a long document (text, Markdown, .docx or .pdf, up to 50 MiB) from a user-approved '
+             'folder so it can be searched and read in parts. Returns a doc number, page/character counts and its '
+             'outline (headings with start offsets). Use this instead of files_read for anything over 64 KiB.',
+             _obj({'folder': S, 'path': S}, ['folder', 'path']), h_doc_open, _doc_action('open'),
+             reads_user_data=True, untrusted=True, check=_doc_check('open')),
+        Tool('doc_search', 'Search an opened document for words or a phrase (literal match; spaces separate terms, '
+             'spaces inside the document are ignored). Returns passages with start offsets, page and section; '
+             'table-of-contents matches rank last. No match: try other wording or a shorter term.',
+             _obj({'doc': I, 'query': S, 'limit': I}, ['doc', 'query']), h_doc_search, _doc_action('search'),
+             reads_user_data=True, untrusted=True, check=_doc_check('search')),
+        Tool('doc_read', 'Read part of an opened document from a character offset (from the outline or a search '
+             'hit), default 4000 and at most 8000 characters. The reply says where the next part starts.',
+             _obj({'doc': I, 'start': I, 'chars': I}, ['doc']), h_doc_read, _doc_action('read'),
+             reads_user_data=True, untrusted=True, check=_doc_check('read')),
         Tool("mail_list", "List emails (newest first).",
              _obj({"folder": {"type": "string", "enum": ["inbox", "sent"]}, "limit": I,
                    "unread_only": {"type": "boolean"}, "account": S}),

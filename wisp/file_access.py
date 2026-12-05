@@ -12,6 +12,7 @@ MAX_ENTRIES = 100
 MAX_SCAN = 1000
 MAX_SEARCH_BYTES = 1024 * 1024
 MAX_HITS = 30
+TOO_LARGE = 'File exceeds the 64 KiB read limit; open it with doc_open to search and read it in parts'
 
 
 def _identity(path: Path) -> str:
@@ -116,10 +117,10 @@ class FileAccess:
             if not stat.S_ISREG(info.st_mode):
                 raise ValueError('Choose a regular text file')
             if info.st_size > MAX_BYTES:
-                raise ValueError('File exceeds the 64 KiB read limit')
+                raise ValueError(TOO_LARGE)
             raw = stream.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
-            raise ValueError('File exceeds the 64 KiB read limit')
+            raise ValueError(TOO_LARGE)
         if any(b < 9 or 13 < b < 32 for b in raw):
             raise ValueError('Binary files are not supported')
         try:

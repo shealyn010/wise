@@ -41,6 +41,7 @@ STATUS_LABELS = {
     "screen_look": "Looking at your screen", "computer_look": "Looking at your screen",
     "computer_act": "Using your computer",
     "skill_load": "Loading a skill", "skill_read": "Reading a skill's file",
+    "doc_open": "Opening a document", "doc_search": "Searching a document", "doc_read": "Reading a document",
 }
 # Context compression (P2): past COMPRESS_AT messages (or COMPRESS_CHARS characters) since the last summary,
 # older messages are folded into a rolling per-thread summary and only the latest KEEP_RECENT stay verbatim.
@@ -85,6 +86,8 @@ class Agent:
         db.workflows = self.workflows  # the workflow_* tools reach the engine here
         from .file_access import FileAccess
         self.files = db.file_access = FileAccess(db, cfg.data_dir)
+        from .longdoc import LongDocs
+        self.docs = db.longdocs = LongDocs(db, cfg.data_dir)  # long files: open, search, read in parts
         from .mcp_hub import MCPHub
         self.mcp = db.mcp = MCPHub(db)  # the user's own systems as MCP servers (mcp_tools / mcp_call)
         from .skills import SkillStore
