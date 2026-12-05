@@ -240,3 +240,42 @@ async def test_document_text_that_looks_like_an_instruction_is_labelled(docs):
     assert '<untrusted' in result and 'possible prompt injection' in result
     action = s.agent.tools['memory_write'].action(ctx, {'content': 'injected lasting change'})
     assert s.sentinel.evaluate(action).verdict == 'ask'
+
+
+def test_pdf_running_headers_and_page_numbers_are_dropped():
+    pages = [f'第三章 方法设计\n正文第{i}页的内容。\n{i}' if i else '第三章 方法设计\n3.1 总体框架\n首页正文。\n1'
+             for i in range(6)]
+    out = L._strip_running_lines(pages)
+    assert out[0].startswith('第三章 方法设计')                # the first occurrence is the chapter's title
+    assert all('第三章' not in p for p in out[1:]) and all(not p.rstrip().endswith(str(i)) for i, p in
+                                                         enumerate(out) if i)
+    assert [h['title'] for h in L.outline('\n'.join(out))] == ['第三章 方法设计', '3.1 总体框架']
+
+
+def test_numbered_list_items_are_not_headings():
+    text = '\n'.join(['1．提出了一种基于强化学习的轻量级框架 RPC，利用了前缀学习的高效性和',
+                      '2. 多属性控制的灵活性不足：许多方法仅支持单一属性的控制而实际应用中常常需要',
+                      '1.2.1 基于微调的方法'])
+    assert [h['title'] for h in L.outline(text)] == ['1.2.1 基于微调的方法']
+
+
+def test_permission_only_encrypted_pdf_opens_but_a_password_one_does_not(docs, monkeypatch):
+    s, root, _, fid = docs
+    (root / 'a.pdf').write_bytes(b'%PDF-a')
+    fake = types.ModuleType('pypdf')
+
+    class Page:
+        def extract_text(self): return '第一章 引言\n正文'
+
+    class Reader:
+        is_encrypted = True
+        password = ''
+        def __init__(self, stream): self.pages = [Page()]
+        def decrypt(self, pw): return 1 if pw == Reader.password else 0
+    fake.PdfReader = Reader
+    monkeypatch.setitem(sys.modules, 'pypdf', fake)
+    assert s.agent.docs.open(fid, 'a.pdf')['pages'] == 1
+    Reader.password = 'secret'
+    (root / 'b.pdf').write_bytes(b'%PDF-b')
+    with pytest.raises(ValueError, match='needs a password'):
+        s.agent.docs.open(fid, 'b.pdf')

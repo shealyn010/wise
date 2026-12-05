@@ -55,7 +55,46 @@ _SENTENCE_END = tuple('。！？；，,!?;：:')  # "19。" or "第一部分是�
 def _is_heading(s: str) -> bool:
     if not _HEADING.match(s):
         return False
-    return s.startswith('#') or not (s.endswith(_SENTENCE_END) or s.count('，') >= 2)
+    if s.startswith('#'):
+        return True
+    # Sentences and list items: sentence punctuation inside, or a numbered line too long for a heading.
+    if s.endswith(_SENTENCE_END) or any(p in s for p in '，。；'):
+        return False
+    return not (re.match(r'[\d' + _CN_NUM + r']', s) and len(s) > 32)
+
+
+def _strip_running_lines(pages: list[str]) -> list[str]:
+    """Drop page headers/footers: a line at the top or bottom of many pages ("第三章 … 33", "电子科技大学硕士论文")."""
+    if len(pages) < 4:
+        return pages
+    def key(line):
+        return re.sub(r'\d+', '#', squeeze(line))
+    def edges(lines):
+        idx = [i for i, l in enumerate(lines) if l.strip()]
+        return set(idx[:2] + idx[-2:])
+    counts: dict[str, int] = {}
+    split = [p.split('\n') for p in pages]
+    for lines in split:
+        for k in {key(lines[i]) for i in edges(lines)}:
+            if k and k != '#':
+                counts[k] = counts.get(k, 0) + 1
+    # Chapter headers repeat only over their chapter's pages, so three pages are enough. The first occurrence is
+    # kept: it is usually the chapter's own title at the top of its first page.
+    common = {k for k, v in counts.items() if v >= 3}
+    kept: set[str] = set()
+    out = []
+    for lines in split:
+        drop = set()
+        for i in sorted(edges(lines)):
+            k = key(lines[i])
+            if re.fullmatch(r'\s*[-—–]?\s*\d{1,4}\s*[-—–]?\s*', lines[i]):
+                drop.add(i)
+            elif k in common:
+                if k in kept:
+                    drop.add(i)
+                kept.add(k)
+        out.append('\n'.join(l for i, l in enumerate(lines) if i not in drop))
+    return out
 
 
 def squeeze(text: str) -> str:
@@ -101,7 +140,14 @@ def _pdf_pages(raw: bytes) -> list[str]:
         raise ValueError(PDF_MISSING) from None
     reader = PdfReader(io.BytesIO(raw))
     if reader.is_encrypted:
-        raise ValueError('The PDF is encrypted')
+        # Many PDFs (CNKI papers, for one) only carry permission flags with an empty open password: any viewer opens
+        # them without asking. A PDF that needs a real password is not opened.
+        try:
+            opened = reader.decrypt('')
+        except Exception as e:  # e.g. AES without the optional crypto package
+            raise ValueError(f'The PDF is encrypted and could not be opened ({type(e).__name__})') from None
+        if not opened:
+            raise ValueError('The PDF needs a password to open')
     return [(page.extract_text() or '') for page in reader.pages]
 
 
@@ -109,7 +155,7 @@ def extract(name: str, raw: bytes) -> tuple[str, list[int]]:
     """Text and the offset where each page starts ([] when the format has no pages)."""
     suffix = Path(name).suffix.lower()
     if suffix == '.pdf':
-        pages, starts, parts, pos = _pdf_pages(raw), [], [], 0
+        pages, starts, parts, pos = _strip_running_lines(_pdf_pages(raw)), [], [], 0
         for text in pages:
             starts.append(pos)
             parts.append(text)
@@ -292,7 +338,11 @@ class LongDocs:
     def _summary(self, row: sqlite3.Row) -> dict:
         heads = json.loads(row['outline'] or '[]')
         starts = json.loads(row['page_starts'] or '[]')
-        body = [h for h in heads if not h['toc']]
+        body, seen = [], set()
+        for h in heads:  # the same title twice (a cover page, a repeated header) is shown once
+            if not h['toc'] and squeeze(h['title']) not in seen:
+                seen.add(squeeze(h['title']))
+                body.append(h)
         shown = [{'title': h['title'], 'start': h['start'], **({'page': _page(starts, h['start'])} if starts else {})}
                  for h in body[:OUTLINE_MAX]]
         out = {'doc': row['id'], 'name': row['name'], 'kind': row['kind'], 'chars': row['chars'],
