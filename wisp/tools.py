@@ -51,6 +51,8 @@ class RunContext:
     # Model tiers (P4): why the next step goes to the planner, and calls already made (loop detection).
     escalate: str | None = None
     call_sigs: set = field(default_factory=set)
+    # In-run compaction: originals of tool results cleared from the prompt, by tool_call_id (the reviewer sees them).
+    cleared: dict = field(default_factory=dict)
     cap_escalated: bool = False
     force_planner: bool = False  # the user asked for the stronger model for this request ("/pro ...")
     # Computer control: the latest numbered element list (computer_look / computer_act) and actions taken this run.

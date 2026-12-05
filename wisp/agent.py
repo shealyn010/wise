@@ -50,6 +50,13 @@ COMPRESS_AT = 40
 COMPRESS_CHARS = 24000
 KEEP_RECENT = 16
 HISTORY_CAP = 120  # safety net if summarizing fails: plain truncation, as before
+# In-run compaction: within one request, tool results pile up in the prompt. Past RUN_TOOL_CHARS characters of them,
+# the oldest are replaced by a short note (the call itself stays, so the model knows what it did) until at most
+# RUN_TOOL_KEEP remain; the newest result is never cleared. One batch well below the trigger keeps the prompt prefix
+# stable for many steps (prefix cache). A single result is cut at RESULT_MAX_CHARS.
+RUN_TOOL_CHARS = 60_000
+RUN_TOOL_KEEP = 24_000
+RESULT_MAX_CHARS = 48_000
 # What deserves long-term memory: memory goes into every prompt, so it holds only what stays true.
 MEMORY_RULE = ("Save only what stays true for months: who they are, or a preference they state as lasting ('always', "
                "'never', 'from now on') or repeat. A decision about one current thing (pause this, skip that, not now, "
@@ -426,13 +433,15 @@ class Agent:
                 self.set_status("Thinking")
                 if not ctx.tainted and self.memory_text():
                     self._taint(ctx)  # always-on memory: the user's private facts are in this context
+                compact_tool_results(scratch, ctx)
                 messages = [{"role": "system", "content": self.system_prompt(thread_id=thread_id, memory=True)
                              + summary_text}] + base + [now_note] + scratch
                 reply = await self._step(ctx, messages)
                 if not reply.tool_calls and (reply.content or used_tools or steps > 1):
                     offer = strip_trailing_offer(reply.content) != (reply.content or '').rstrip()
                     if used_tools or steps > 1 or offer:
-                        accepted, feedback = (await self._review_result(ctx, ctx.request, scratch, reply.content)
+                        accepted, feedback = (await self._review_result(ctx, ctx.request, full_evidence(scratch, ctx),
+                                                                        reply.content)
                                               if used_tools or steps > 1 else (True, ''))
                         if offer:
                             accepted = False
@@ -442,8 +451,9 @@ class Agent:
                         if not accepted and not repairs:
                             repairs = 1
                             if steps >= self.cfg.max_steps:
-                                reply.content = await self._repair_result(ctx, ctx.request, scratch, reply.content, feedback)
-                                await self._review_result(ctx, ctx.request, scratch, reply.content)
+                                evidence = full_evidence(scratch, ctx)
+                                reply.content = await self._repair_result(ctx, ctx.request, evidence, reply.content, feedback)
+                                await self._review_result(ctx, ctx.request, evidence, reply.content)
                             else:
                                 scratch.append({'role': 'assistant', 'content': reply.content})
                                 scratch.append({'role': 'system', 'content':
@@ -752,6 +762,9 @@ class Agent:
         except Exception as e:
             result = f"ERROR: {e}"
         result = self.sentinel.redact_secrets(result)  # covers errors and echoes alike
+        if len(result) > RESULT_MAX_CHARS:  # before labelling, so the closing tag survives
+            result = (result[:RESULT_MAX_CHARS] + f"\n…(truncated: {len(result)} characters in all. For a long file "
+                      "use doc_open / doc_search / doc_read to read it in parts.)")
         if tool.reads_user_data:
             self._taint(ctx)
         if tool.untrusted and not result.startswith(("ERROR", "DENIED")):
@@ -855,6 +868,7 @@ class Agent:
                         break
                     ctx.cap_escalated, ctx.escalate = True, "step limit reached"  # planner gets the last word
                 ctx.steps += 1
+                compact_tool_results(messages, ctx)
                 reply = await self._step(ctx, messages, goal_run=goal_id is not None, first=i == 0)
                 if not reply.tool_calls:
                     final = reply.content
@@ -913,6 +927,49 @@ def split_pro(text: str) -> tuple[str, bool]:
 
 def _label(brain) -> str:
     return getattr(brain, "label", None) or getattr(brain, "name", "brain")
+
+
+def compact_tool_results(messages: list[dict], ctx: RunContext) -> int:
+    """Clear the oldest tool results of this run once they outgrow RUN_TOOL_CHARS (see the constants).
+
+    Only the prompt copy changes: the original goes to ctx.cleared for the result reviewer, the run's labels
+    (tainted, untrusted) stay as they are, and the call's signature leaves loop detection so the model may
+    repeat the call to see the exact text again. Returns how many results were cleared."""
+    live = [m for m in messages if m.get("role") == "tool" and m.get("tool_call_id") not in ctx.cleared]
+    total = sum(len(m.get("content") or "") for m in live)
+    if total <= RUN_TOOL_CHARS:
+        return 0
+    sigs = {}
+    for m in messages:
+        for tc in m.get("tool_calls") or []:
+            try:
+                args = json.loads(tc["function"]["arguments"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            sigs[tc.get("id")] = tc["function"]["name"] + json.dumps(args, sort_keys=True, ensure_ascii=False,
+                                                                       default=str)
+    cleared = 0
+    for m in live[:-1]:
+        if total <= RUN_TOOL_KEEP:
+            break
+        original = m.get("content") or ""
+        m["content"] = (f"[Earlier {m.get('name', 'tool')} result cleared to save space ({len(original)} characters). "
+                        "Rely on what you already took from it; call the tool again only if you need the exact text.]")
+        ctx.cleared[m.get("tool_call_id")] = original
+        ctx.call_sigs.discard(sigs.get(m.get("tool_call_id")))
+        total -= len(original) - len(m["content"])
+        cleared += 1
+    if cleared:
+        ctx.db.log("compact", f"Cleared {cleared} earlier tool result(s) from this run's prompt", ctx.run_id)
+    return cleared
+
+
+def full_evidence(messages: list[dict], ctx: RunContext) -> list[dict]:
+    """The run's messages with cleared tool results restored: what the result reviewer checks against."""
+    if not ctx.cleared:
+        return messages
+    return [{**m, "content": ctx.cleared[m["tool_call_id"]]}
+            if m.get("role") == "tool" and m.get("tool_call_id") in ctx.cleared else m for m in messages]
 
 
 def _call_sig(c: ToolCall) -> str:
