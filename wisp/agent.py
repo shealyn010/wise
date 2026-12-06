@@ -52,11 +52,14 @@ KEEP_RECENT = 16
 HISTORY_CAP = 120  # safety net if summarizing fails: plain truncation, as before
 # In-run compaction: within one request, tool results pile up in the prompt. Past RUN_TOOL_CHARS characters of them,
 # the oldest are replaced by a short note (the call itself stays, so the model knows what it did) until at most
-# RUN_TOOL_KEEP remain; the newest result is never cleared. One batch well below the trigger keeps the prompt prefix
-# stable for many steps (prefix cache). A single result is cut at RESULT_MAX_CHARS.
+# RUN_TOOL_KEEP remain; the latest step's results are never cleared. One batch well below the trigger keeps the
+# prompt prefix stable for many steps (prefix cache). A single result is cut at RESULT_MAX_CHARS.
 RUN_TOOL_CHARS = 60_000
 RUN_TOOL_KEEP = 24_000
 RESULT_MAX_CHARS = 48_000
+# Kept through compaction: a document's number and outline, and a skill's instructions, guide the rest of the run
+# (seen live: with the outline cleared, the model reopened the document and searched again, wasting steps).
+KEEP_RESULTS = {"doc_open", "skill_load"}
 # What deserves long-term memory: memory goes into every prompt, so it holds only what stays true.
 MEMORY_RULE = ("Save only what stays true for months: who they are, or a preference they state as lasting ('always', "
                "'never', 'from now on') or repeat. A decision about one current thing (pause this, skip that, not now, "
@@ -939,7 +942,7 @@ def compact_tool_results(messages: list[dict], ctx: RunContext) -> int:
     total = sum(len(m.get("content") or "") for m in live)
     if total <= RUN_TOOL_CHARS:
         return 0
-    sigs = {}
+    sigs, shown = {}, {}
     for m in messages:
         for tc in m.get("tool_calls") or []:
             try:
@@ -948,12 +951,21 @@ def compact_tool_results(messages: list[dict], ctx: RunContext) -> int:
                 continue
             sigs[tc.get("id")] = tc["function"]["name"] + json.dumps(args, sort_keys=True, ensure_ascii=False,
                                                                        default=str)
+            shown[tc.get("id")] = json.dumps(args, ensure_ascii=False, default=str)[:200]
+    # The latest step's results are never cleared, however large: the model hasn't used them yet. (Seen live: eight
+    # parallel doc_reads of 64k characters were cleared before the answer, re-read, cleared again, until the step
+    # limit.) A step is one assistant message; its parallel calls belong together.
+    last = next((m for m in reversed(messages) if m.get("tool_calls")), None)
+    newest = {tc.get("id") for tc in (last or {}).get("tool_calls") or []}
     cleared = 0
-    for m in live[:-1]:
+    for m in live:
         if total <= RUN_TOOL_KEEP:
             break
+        if m.get("name") in KEEP_RESULTS or m.get("tool_call_id") in newest:
+            continue
         original = m.get("content") or ""
-        m["content"] = (f"[Earlier {m.get('name', 'tool')} result cleared to save space ({len(original)} characters). "
+        call = f"{m.get('name', 'tool')} {shown.get(m.get('tool_call_id'), '')}".strip()
+        m["content"] = (f"[Earlier result of {call} cleared to save space ({len(original)} characters). "
                         "Rely on what you already took from it; call the tool again only if you need the exact text.]")
         ctx.cleared[m.get("tool_call_id")] = original
         ctx.call_sigs.discard(sigs.get(m.get("tool_call_id")))

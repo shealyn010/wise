@@ -75,3 +75,26 @@ async def test_one_huge_result_is_cut_but_stays_labelled(cfg, tmp_path):
     tool = [m for m in brain.seen[-1] if m['role'] == 'tool'][0]['content']
     assert tool.startswith('<untrusted') and tool.rstrip().endswith('</untrusted>')
     assert 'truncated' in tool and 'doc_open' in tool and len(tool) < A.RESULT_MAX_CHARS + 600
+
+
+def test_outline_and_skill_instructions_survive_and_cleared_calls_are_named(stack):
+    ctx = RunContext(stack.db, stack.bus, stack.sentinel, stack.cfg.workspace, 'r', stack.main)
+    msgs = tool_turn(0, 'doc_open', 30_000) + tool_turn(1, 'skill_load', 30_000) + \
+        [m for i in range(2, 5) for m in tool_turn(i, size=20_000)]
+    A.compact_tool_results(msgs, ctx)
+    tools = {m['tool_call_id']: m['content'] for m in msgs if m['role'] == 'tool'}
+    assert tools['c0'] == '0' * 30_000 and tools['c1'] == '1' * 30_000
+    assert tools['c2'].startswith('[Earlier result of doc_read {"doc": 1, "start": 2} cleared')
+    assert tools['c4'] == '4' * 20_000
+
+
+def test_the_latest_step_is_kept_even_when_it_alone_is_over_the_trigger(stack):
+    ctx = RunContext(stack.db, stack.bus, stack.sentinel, stack.cfg.workspace, 'r', stack.main)
+    older = tool_turn(0, size=10_000)
+    batch = {'role': 'assistant', 'content': '', 'tool_calls': [
+        {'id': f'p{i}', 'type': 'function', 'function': {'name': 'doc_read', 'arguments': json.dumps({'doc': 1, 'start': i})}}
+        for i in range(8)]}
+    results = [{'role': 'tool', 'tool_call_id': f'p{i}', 'name': 'doc_read', 'content': 'x' * 8000} for i in range(8)]
+    msgs = older + [batch] + results                                  # 8 parallel reads: 64k in one step
+    assert A.compact_tool_results(msgs, ctx) == 1                     # only the older result goes
+    assert all(m['content'] == 'x' * 8000 for m in results)

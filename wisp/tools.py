@@ -1434,7 +1434,8 @@ def build_tools() -> dict[str, Tool]:
              _obj({'doc': I, 'query': S, 'limit': I}, ['doc', 'query']), h_doc_search, _doc_action('search'),
              reads_user_data=True, untrusted=True, check=_doc_check('search')),
         Tool('doc_read', 'Read part of an opened document from a character offset (from the outline or a search '
-             'hit), default 4000 and at most 8000 characters. The reply says where the next part starts.',
+             'hit), default 4000 and at most 8000 characters. The reply says where the next part starts. To read a long '
+             'section straight through, request its consecutive parts as several doc_read calls in one step.',
              _obj({'doc': I, 'start': I, 'chars': I}, ['doc']), h_doc_read, _doc_action('read'),
              reads_user_data=True, untrusted=True, check=_doc_check('read')),
         Tool("mail_list", "List emails (newest first).",
