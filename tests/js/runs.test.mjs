@@ -1,10 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { OUTCOME, dagLayout, fitText, flagText, fmtMs, spanLevel, timelineBars } from '../../web/runs.js';
+import { OUTCOME, buildFlow, dagLayout, firstProblem, fitText, fmtMs, spanLevel, stepLevel } from '../../web/runs.js';
 import { translate, useDictionary } from '../../web/i18n.js';
 
 useDictionary(JSON.parse(readFileSync(new URL('../../web/i18n/zh.json', import.meta.url), 'utf8')));
+
+const model = (id, started, output, detail = {}, name = 'executor') => ({ id, kind: 'model', name, started, ms: 500, status: 'ok', output, detail });
+const tool = (id, name, started, ms, status = 'ok', extra = {}) => ({ id, kind: 'tool', name, started, ms, status, input: `{"q": ${id}}`, output: 'ok', detail: {}, ...extra });
+
+// Shaped like a real run: weather failed on a Chinese place name (its geocoding fetch ran inside it), worked on
+// retry; the result review sent the first answer back and approved the rewrite.
+const real = [
+  model(1, 100, '→ weather', { said: '先查天气' }),
+  tool(2, 'weather', 101, 1640, 'error'),
+  tool(3, 'web_fetch', 101.01, 1600),
+  model(4, 103, '→ weather'),
+  tool(5, 'weather', 104, 3000),
+  tool(6, 'web_fetch', 104.1, 1500),
+  model(7, 108, '江门明天有雨'),
+  model(8, 109, 'REJECT: 周六降雨概率说错了', { reason: 'result review' }, 'planner'),
+  model(9, 120, '江门明天有雨（已更正）'),
+  model(10, 121, 'ACCEPT', { reason: 'result review' }, 'planner'),
+];
 
 test('durations read naturally', () => {
   assert.equal(fmtMs(250), '250 ms');
@@ -12,7 +30,7 @@ test('durations read naturally', () => {
   assert.equal(fmtMs(125000), '2 m 5 s');
 });
 
-test('a span is alarming when it failed, was refused or is the third identical call', () => {
+test('a call is alarming when it failed, was refused, cut or repeated', () => {
   assert.equal(spanLevel({ status: 'ok', repeat: 1 }), '');
   assert.equal(spanLevel({ status: 'ok', repeat: 2 }), 'warn');
   assert.equal(spanLevel({ status: 'ok', repeat: 1, after_clear: true }), 'warn');
@@ -22,38 +40,30 @@ test('a span is alarming when it failed, was refused or is the third identical c
   assert.equal(spanLevel({ status: 'error' }), 'crit');
 });
 
-test('timeline bars sit on the run axis and short spans stay visible', () => {
-  const run = { started: 100, ended: 110, spans: [
-    { kind: 'model', started: 100, ms: 5000, status: 'ok' },
-    { kind: 'tool', started: 105, ms: 1, status: 'ok', repeat: 2 },
-  ] };
-  const [a, b] = timelineBars(run);
-  assert.deepEqual([a.lane, a.left, a.width], ['model', 0, 50]);
-  assert.equal(b.lane, 'tool');
-  assert.equal(b.left, 50);
-  assert.equal(b.width, 0.4);
-  assert.equal(b.level, 'warn');
+test('the flow: one step per model call, its tool calls under it, a call made inside another nested', () => {
+  const steps = buildFlow(real);
+  assert.deepEqual(steps.map((s) => s.role), ['executor', 'executor', 'executor', 'review', 'executor', 'review']);
+  assert.deepEqual(steps[0].calls.map((c) => [c.span.name, c.inner.map((x) => x.span.name)]), [['weather', ['web_fetch']]]);
+  assert.equal(steps[0].said, '先查天气');
+  assert.equal(steps[2].answer, '江门明天有雨');
+  assert.deepEqual([steps[3].verdict, steps[3].verdictReason], ['reject', '周六降雨概率说错了']);
+  assert.equal(steps[5].verdict, 'accept');
+  assert.equal(steps[5].answer, '');
 });
 
-test('overlapping spans get their own row, so a failed call is not hidden under the call it made', () => {
-  const run = { started: 100, ended: 110, spans: [
-    { kind: 'tool', started: 101, ms: 1600, status: 'error' },   // weather, failed
-    { kind: 'tool', started: 101, ms: 1600, status: 'ok' },      // web_fetch inside it
-    { kind: 'tool', started: 103, ms: 1000, status: 'ok' },      // later call: back on the first row
-    { kind: 'model', started: 101, ms: 500, status: 'ok' },      // other lane, own rows
-  ] };
-  assert.deepEqual(timelineBars(run).map((b) => [b.lane, b.row, b.level]),
-    [['tool', 0, 'crit'], ['tool', 1, ''], ['tool', 0, ''], ['model', 0, '']]);
+test('parallel calls the model asked for stay side by side', () => {
+  const steps = buildFlow([model(1, 0, '→ doc_read, doc_read'), tool(2, 'doc_read', 1, 900), tool(3, 'doc_read', 1.01, 900)]);
+  assert.equal(steps[0].calls.length, 2);
+  assert.ok(steps[0].calls.every((c) => !c.inner.length));
 });
 
-test('the run outcome and recovered problems read clearly in Chinese', () => {
-  assert.equal(translate(flagText({ kind: 'error', step: 1, name: 'weather', recovered_step: 2 })), '第 1 步：weather 出错，第 2 步重试成功');
-  assert.equal(translate(flagText({ kind: 'error', step: 1, name: 'weather', recovered_step: null })), '第 1 步：weather 出错');
-  assert.equal(translate(flagText({ kind: 'review', step: 4, reason: '周六降雨概率说错了' })), '第 4 步：结果审查打回重写（周六降雨概率说错了）');
-  assert.equal(translate(flagText({ kind: 'acceptance', step: 3, reason: 'x' })), '第 3 步：验收检查认为目标还没完成（x）');
-  for (const o of Object.values(OUTCOME)) assert.match(translate(o.text), /[一-鿿]/);
-  assert.equal(translate('5 / 12 steps'), '5 / 12 步');
-  assert.equal(translate('8 steps, 10 model / 6 tool calls, 146716 tokens, 1 m 10 s'), '8 步，模型调用 10 次 / 工具调用 6 次，146716 token，1 m 10 s');
+test('the first step that went off course is marked', () => {
+  const steps = buildFlow(real);
+  assert.deepEqual(steps.map(stepLevel), ['crit', '', '', 'warn', '', '']);
+  assert.equal(firstProblem(steps), 0);
+  assert.equal(firstProblem(buildFlow([model(1, 0, '→ x'), tool(2, 'x', 1, 1), model(3, 2, 'done')])), -1);
+  const escalated = buildFlow([model(1, 0, '→ x'), tool(2, 'x', 1, 1), model(3, 2, 'done', { escalated: true, reason: 'invalid arguments for x' }, 'planner')]);
+  assert.equal(firstProblem(escalated), 1);
 });
 
 test('node labels are shortened by display width, so Chinese text stays inside the box', () => {
@@ -71,14 +81,15 @@ test('the graph puts a step right of what it depends on', () => {
   assert.ok(width > pos.c.x && height > pos.b.y);
 });
 
-test('flags are translated, and tool names stay as they are', () => {
-  assert.equal(translate(flagText({ kind: 'repeat', name: 'doc_read', n: 3 })), 'doc_read 以相同参数调用了 3 次');
-  assert.equal(translate(flagText({ kind: 'step_limit', n: 12 })), '到了步数上限（12）');
-  assert.equal(translate(flagText({ kind: 'escalation', step: 4, reason: 'repeated identical call to x' })),
-    '第 4 步：交给规划模型（repeated identical call to x）');
-  assert.equal(translate(flagText({ kind: 'denied', step: 2, name: 'mail_send' })), '第 2 步：mail_send 被拒绝');
-  assert.equal(translate(flagText({ kind: 'truncated', step: 5, name: 'web_fetch' })), '第 5 步：web_fetch 的结果被截断');
-  assert.equal(translate(flagText({ kind: 'after_clear', n: 2 })), '2 次调用在压缩清掉原结果后又重复了');
+test('the page reads in Chinese', () => {
+  for (const o of Object.values(OUTCOME)) assert.match(translate(o.text), /[一-鿿]/);
+  for (const k of ['Executor', 'Planner', 'Result review', 'Acceptance check', 'Request', '⚠ Problems start here',
+    '✓ Approved the answer', '✕ Sent the answer back', 'Called', 'Answered', 'inside', 'refused']) {
+    assert.match(translate(k), /[一-鿿]/, k);
+  }
+  assert.equal(translate('same call, time 3'), '相同调用第 3 次');
+  assert.equal(translate('First trouble at step 1'), '第 1 步开始出问题');
+  assert.equal(translate('Sent out 3 sub-agents'), '派出了 3 个子代理');
+  assert.equal(translate('5 / 12 steps'), '5 / 12 步');
   assert.equal(translate('Runs'), '运行记录');
-  assert.equal(translate('Parallelism'), '并行度');
 });

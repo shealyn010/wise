@@ -41,11 +41,11 @@ def tool_status(result: str) -> str:
 
 def origin(db, run_id: str, thread_id=None, task_id=None, goal_id=None) -> dict:
     """What started the run: a workflow step, a background task, a goal, or a conversation."""
-    node = db.one("SELECT n.workflow_id, n.node_id, w.title FROM wf_nodes n JOIN workflows w ON w.id = n.workflow_id "
-                  "WHERE n.run_id = ?", (run_id,))
-    if node:
+    node = db.one("SELECT n.workflow_id, n.node_id, n.task, w.title FROM wf_nodes n "
+                  "JOIN workflows w ON w.id = n.workflow_id WHERE n.run_id = ?", (run_id,))
+    if node:  # a sub-agent: its request is the step it was given
         return {"kind": "workflow", "workflow_id": node["workflow_id"], "node_id": node["node_id"],
-                "label": f"{node['title']} · {node['node_id']}"}
+                "label": f"{node['title']} · {node['node_id']}", "task": node["task"][:PREVIEW]}
     if task_id and (t := db.get("tasks", task_id)):
         return {"kind": "task", "label": t["title"]}
     if goal_id and (g := db.get("goals", goal_id)):

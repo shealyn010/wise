@@ -1,7 +1,9 @@
-// Runs page: what a run did, step by step, and where it went wrong (see wisp/trace.py for the data).
+// Runs page: what the agent did, drawn as a flow (see wisp/trace.py for the data).
 //   #/runs           recent runs, with warning badges
-//   #/runs/<run_id>  one run: flags, a timeline (model / tools / events), the prompt size per model call, every step
-//   #/runs/wf-<id>   a workflow: its steps as a graph with the critical path, and whether splitting paid off
+//   #/runs/<run_id>  one run, top to bottom: the request, every step (who thought, what it decided, which tools it
+//                    called and how they went), the sub-agents it sent out, and how it ended. The first step where
+//                    something went off course is marked; click a step or a call to see its input and result.
+//   #/runs/wf-<id>   a workflow: its sub-agents as a graph, with the critical path
 // Everything from the server is data: it goes in with textContent and data-no-i18n, never as HTML.
 
 // ---------------------------------------------------------------- pure helpers (tested in tests/js/runs.test.mjs)
@@ -11,32 +13,62 @@ export function fmtMs(ms) {
   return s < 60 ? `${s.toFixed(1)} s` : `${Math.floor(s / 60)} m ${Math.round(s % 60)} s`;
 }
 
-// How alarming a span is: "crit" (failed, refused, or the same call a third time), "warn" (the same call again,
-// or called again after compaction cleared it), else "".
+// How alarming a call is: "crit" (failed, refused, or the same call a third time), "warn" (the same call again,
+// called again after compaction cleared it, or its result was cut), else "".
 export function spanLevel(s) {
   if (s.status === "error" || s.status === "denied" || (s.repeat || 0) >= 3) return "crit";
-  if ((s.repeat || 0) === 2 || s.after_clear || s.detail?.truncated || s.detail?.escalated) return "warn";
+  if ((s.repeat || 0) === 2 || s.after_clear || s.detail?.truncated) return "warn";
   return "";
 }
 
-// Position every span on a 0..100% axis from the run's start to its end; short spans stay visible (min width).
-// Spans that overlap in time (parallel calls, or a tool calling another one inside it) go to separate rows of the
-// lane, so neither hides the other.
-export function timelineBars(run) {
-  const t0 = run.started, total = Math.max(run.ended - run.started, 0.001);
-  const ends = { model: [], tool: [] };  // per lane: where each row's last bar ends
-  return run.spans.map((s) => {
-    const lane = s.kind === "model" ? "model" : "tool";
-    const left = Math.min(Math.max(((s.started - t0) / total) * 100, 0), 99.6);
-    const width = Math.max((s.ms / 1000 / total) * 100, 0.4);
-    let row = ends[lane].findIndex((end) => end <= left + 1e-9);
-    if (row < 0) row = ends[lane].push(0) - 1;
-    ends[lane][row] = left + width;
-    return { span: s, lane, row, left, width, level: spanLevel(s) };
-  });
+const VERDICT = /^\s*(ACCEPT|REJECT)\b\s*:?\s*/;
+
+// Every model call is a step; the tool calls after it are what it decided to do. A call the model didn't ask for
+// (a tool calling another one inside it, like weather → web_fetch) goes under the call it happened in.
+export function buildFlow(spans) {
+  const steps = [];
+  for (const sp of spans) {
+    if (sp.kind === "model") {
+      const d = sp.detail || {};
+      const out = sp.output || "";
+      const v = VERDICT.exec(out);
+      const asked = out.startsWith("→") ? out.slice(1).split(",").map((x) => x.trim()).filter(Boolean) : [];
+      steps.push({
+        span: sp, asked, left: [...asked], calls: [],
+        role: d.reason === "result review" ? "review" : d.reason === "acceptance check" ? "acceptance" : sp.name,
+        escalated: Boolean(d.escalated), reason: d.reason || "", said: d.said || "",
+        verdict: v ? v[1].toLowerCase() : null, verdictReason: v ? out.slice(v[0].length).trim() : "",
+        answer: !asked.length && !v ? out : "",
+      });
+      continue;
+    }
+    if (!steps.length) steps.push({ span: null, role: "tools", asked: [], left: [], calls: [] });
+    const step = steps[steps.length - 1];
+    const call = { span: sp, inner: [] };
+    const i = step.left.indexOf(sp.name);
+    if (i >= 0 || !step.calls.length) {
+      if (i >= 0) step.left.splice(i, 1);
+      step.calls.push(call);
+    } else {
+      const t = sp.started;
+      const host = [...step.calls].reverse().find((c) => t >= c.span.started - 1e-6 && t <= c.span.started + c.span.ms / 1000 + 1e-6);
+      (host || step.calls[step.calls.length - 1]).inner.push(call);
+    }
+  }
+  for (const st of steps) delete st.left;
+  return steps;
 }
 
-// Columns by depth (a step sits right of everything it depends on), rows in creation order within a column.
+// A step went off course when one of its calls failed, was refused, repeated or cut, the planner had to take over,
+// or the review sent the answer back. The first such step is where to start reading.
+export function stepLevel(step) {
+  const levels = step.calls.flatMap((c) => [c, ...c.inner]).map((c) => spanLevel(c.span));
+  if (step.verdict === "reject" || step.escalated) levels.push("warn");
+  return levels.includes("crit") ? "crit" : levels.includes("warn") ? "warn" : "";
+}
+
+export const firstProblem = (steps) => steps.findIndex((st) => stepLevel(st) !== "");
+
 // Shorten text to fit a box `units` half-width characters wide: CJK and other full-width characters count twice.
 export function fitText(text, units) {
   const w = (ch) => (/[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]/.test(ch) ? 2 : 1);
@@ -51,6 +83,7 @@ export function fitText(text, units) {
   return `${out}…`;
 }
 
+// Columns by depth (a step sits right of everything it depends on), rows in creation order within a column.
 export function dagLayout(nodes, { col = 220, row = 92, pad = 16 } = {}) {
   const cols = new Map();
   const pos = {};
@@ -64,7 +97,7 @@ export function dagLayout(nodes, { col = 220, row = 92, pad = 16 } = {}) {
   return { pos, width, height };
 }
 
-// How the run ended; shown above the flags so a problem on the way isn't read as the run failing.
+// How the run ended, so a problem on the way isn't read as the run failing.
 export const OUTCOME = {
   answered: { level: "ok", icon: "✓", text: "Finished with an answer." },
   step_limit: { level: "crit", icon: "✕", text: "Stopped at the step limit; the answer may be incomplete." },
@@ -73,20 +106,8 @@ export const OUTCOME = {
   open: { level: "warn", icon: "…", text: "No answer recorded: still running, or it ended without one." },
 };
 
-export function flagText(f) {
-  switch (f.kind) {
-    case "repeat": return `${f.name} was called ${f.n} times with the same arguments`;
-    case "step_limit": return `Reached the step limit (${f.n})`;
-    case "escalation": return `Step ${f.step}: handed to the planner (${f.reason || "escalation"})`;
-    case "error": return `Step ${f.step}: ${f.name} failed` + (f.recovered_step ? `, then worked at step ${f.recovered_step}` : "");
-    case "denied": return `Step ${f.step}: ${f.name} was refused` + (f.recovered_step ? `, then worked at step ${f.recovered_step}` : "");
-    case "review": return `Step ${f.step}: the result review sent the answer back (${f.reason || "no reason given"})`;
-    case "acceptance": return `Step ${f.step}: the acceptance check said the goal isn't done (${f.reason || "no reason given"})`;
-    case "truncated": return `Step ${f.step}: ${f.name}'s result was cut`;
-    case "after_clear": return `${f.n} call(s) repeated after compaction cleared their earlier result`;
-    default: return f.text || f.kind;
-  }
-}
+const WHO = { executor: "Executor", planner: "Planner", single: "Model", review: "Result review",
+  acceptance: "Acceptance check", tools: "Tools" };
 
 // ---------------------------------------------------------------- DOM
 function h(tag, attrs = {}, ...kids) {
@@ -94,7 +115,6 @@ function h(tag, attrs = {}, ...kids) {
   for (const [k, v] of Object.entries(attrs)) {
     if (v === undefined || v === null || v === false) continue;
     if (k === "class") el.className = v;
-    else if (k === "data") Object.assign(el.dataset, v);
     else if (k === "style") el.style.cssText = v;
     else if (k.startsWith("on")) el[k] = v;
     else el.setAttribute(k, v === true ? "" : v);
@@ -110,41 +130,24 @@ function s(tag, attrs = {}) {
   return el;
 }
 const when = (ts) => new Date(ts * 1000).toLocaleString();
-const ICON = { crit: "✕", warn: "⚠" };
+const ICON = { crit: "✕", warn: "⚠", "": "✓" };
 
-// One tooltip for the page, filled on hover / focus, so every mark explains itself.
-function tooltip(root) {
-  const tip = h("div", { class: "rt-tip", role: "tooltip", hidden: true, "data-no-i18n": true });
-  root.append(tip);
-  return {
-    show(ev, lines) {
-      tip.replaceChildren(...lines.map((l, i) => h(i ? "div" : "b", {}, l)));
-      tip.hidden = false;
-      const box = root.getBoundingClientRect();
-      const r = (ev.currentTarget || ev.target).getBoundingClientRect();
-      tip.style.left = `${Math.min(r.left - box.left, box.width - 320)}px`;
-      tip.style.top = `${r.bottom - box.top + 6}px`;
-    },
-    hide() { tip.hidden = true; },
+// A header that opens a details box below it: the input and the result, for whoever wants the specifics.
+function expandable(head, rows) {
+  const box = h("dl", { class: "fl-detail", hidden: true });
+  for (const [label, value] of rows) if (value) box.append(h("dt", {}, label), data("dd", value));
+  head.setAttribute("aria-expanded", "false");
+  head.onclick = () => {
+    box.hidden = !box.hidden;
+    head.setAttribute("aria-expanded", String(!box.hidden));
   };
-}
-
-function spanLines(sp) {
-  const lines = [`${sp.kind === "model" ? "Model" : "Tool"} · ${sp.name} · step ${sp.step} · ${fmtMs(sp.ms)} · ${sp.status}`];
-  if (sp.repeat > 1) lines.push(`same call, time ${sp.repeat}${sp.after_clear ? " (after compaction cleared it)" : ""}`);
-  if (sp.kind === "model") {
-    lines.push(`prompt ${sp.prompt_tokens} tokens (cached ${sp.cached_tokens}), reply ${sp.completion_tokens}`);
-    if (sp.detail?.reason) lines.push(`why: ${sp.detail.reason}`);
-  }
-  if (sp.input) lines.push(`in: ${sp.input.slice(0, 200)}`);
-  if (sp.output) lines.push(`out: ${sp.output.slice(0, 200)}`);
-  return lines;
+  return [head, box];
 }
 
 // ---------------------------------------------------------------- list
 async function viewList(root, GET) {
   root.append(h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Runs"),
-    h("p", {}, "Each run step by step: what the model decided, which tools it called, and where it repeated itself or was stopped. Kept for 30 days."))));
+    h("p", {}, "How the agent worked through each request, step by step, and where it went off course. Kept for 30 days."))));
   const list = await GET("/api/runs?limit=60").catch(() => []);
   if (!root.isConnected) return;
   if (!list.length) return root.append(h("div", { class: "empty" }, "No runs recorded yet. Send a message and come back."));
@@ -165,98 +168,75 @@ async function viewList(root, GET) {
   root.append(ul);
 }
 
-// ---------------------------------------------------------------- one run
-function contextChart(run, tip) {
-  const pts = run.curve;
-  const W = 640, H = 180, L = 52, R = 90, T = 12, B = 26;
-  const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, class: "rt-chart", role: "img",
-    "aria-label": "Prompt size per model call, with the part served from cache" });
-  if (!pts.length) return svg;
-  const max = Math.max(...pts.map((p) => p.prompt), 1);
-  const x = (i) => L + (pts.length === 1 ? (W - L - R) / 2 : (i / (pts.length - 1)) * (W - L - R));
-  const y = (v) => T + (1 - v / max) * (H - T - B);
-  for (const f of [0, 0.5, 1]) {  // recessive grid with three ticks
-    svg.append(s("line", { x1: L, x2: W - R, y1: y(max * f), y2: y(max * f), class: "rt-grid" }));
-    const t = s("text", { x: L - 6, y: y(max * f) + 4, class: "rt-axis", "text-anchor": "end" });
-    t.textContent = Math.round(max * f).toLocaleString();
-    svg.append(t);
-  }
-  run.compacts.forEach((ts) => {  // compaction points: the prompt should drop right after
-    const i = pts.findIndex((p) => p.t >= ts);
-    if (i < 0) return;
-    svg.append(s("line", { x1: x(i) - 4, x2: x(i) - 4, y1: T, y2: H - B, class: "rt-compact" }));
-  });
-  for (const [key, cls, label] of [["prompt", "rt-line model", "prompt"], ["cached", "rt-line tool", "cached"]]) {
-    svg.append(s("polyline", { points: pts.map((p, i) => `${x(i)},${y(p[key])}`).join(" "), class: cls }));
-    const last = pts[pts.length - 1];
-    const t = s("text", { x: x(pts.length - 1) + 8, y: y(last[key]) + 4, class: "rt-axis" });
-    t.textContent = label;  // direct label at the line end
-    svg.append(t);
-  }
-  pts.forEach((p, i) => {  // hover targets wider than the marks
-    const dot = s("circle", { cx: x(i), cy: y(p.prompt), r: 4, class: "rt-dot" });
-    const hit = s("rect", { x: x(i) - 10, y: T, width: 20, height: H - T - B, class: "rt-hit", tabindex: 0 });
-    const show = (ev) => tip.show(ev, [`model call ${i + 1} · ${p.name} · step ${p.step}`, `prompt ${p.prompt} tokens`, `cached ${p.cached} tokens`]);
-    hit.addEventListener("mouseenter", show); hit.addEventListener("focus", show);
-    hit.addEventListener("mouseleave", () => tip.hide()); hit.addEventListener("blur", () => tip.hide());
-    svg.append(dot, hit);
-  });
-  return svg;
+// ---------------------------------------------------------------- one run, as a flow
+function callNote(sp) {
+  if (sp.status === "error") return "failed";
+  if (sp.status === "denied") return "refused";
+  if (sp.repeat >= 2) return `same call, time ${sp.repeat}`;
+  if (sp.after_clear) return "read again after compaction";
+  if (sp.detail?.truncated) return "result cut";
+  return "";
 }
 
-const ROW = 20;  // px between rows of overlapping bars in one lane
+function callItem(c, inner = false) {
+  const sp = c.span;
+  const lvl = spanLevel(sp);
+  const note = callNote(sp);
+  const head = h("button", { class: `fl-call ${lvl}`, type: "button" },
+    h("span", { class: "fl-icon", "aria-hidden": "true" }, ICON[lvl]), data("span", sp.name, { class: "name" }),
+    data("span", fitText(sp.input || "", 90), { class: "arg" }),
+    inner ? h("span", { class: "fl-tag" }, "inside") : "",
+    note ? h("span", { class: "st" }, note) : "");
+  const li = h("li", {}, ...expandable(head, [["Input", sp.input], ["Result", sp.output], ["Time", fmtMs(sp.ms)]]));
+  if (c.inner.length) li.append(h("ul", { class: "fl-calls" }, ...c.inner.map((x) => callItem(x, true))));
+  return li;
+}
 
-function timeline(run, tip, select) {
-  const box = h("div", { class: "rt-timeline", role: "group", "aria-label": "Timeline" });
-  const lanes = { model: h("div", { class: "rt-track" }), tool: h("div", { class: "rt-track" }), event: h("div", { class: "rt-track" }) };
-  const bars = timelineBars(run);
-  for (const lane of ["model", "tool"]) {
-    const rows = 1 + Math.max(0, ...bars.filter((b) => b.lane === lane).map((b) => b.row));
-    lanes[lane].style.height = `${22 + (rows - 1) * ROW}px`;
-  }
-  for (const b of bars) {
-    const bar = h("button", { class: `rt-bar ${b.lane} ${b.level}`, style: `left:${b.left}%;width:${b.width}%;top:${2 + b.row * ROW}px`,
-      "aria-label": `${b.span.name}, step ${b.span.step}, ${b.span.status}`, "data-no-i18n": true },
-      b.level ? ICON[b.level] : "");
-    const show = (ev) => tip.show(ev, spanLines(b.span));
-    bar.addEventListener("mouseenter", show); bar.addEventListener("focus", show);
-    bar.addEventListener("mouseleave", () => tip.hide()); bar.addEventListener("blur", () => tip.hide());
-    bar.onclick = () => select(b.span.id);
-    lanes[b.lane].append(bar);
-  }
-  const total = Math.max(run.ended - run.started, 0.001);
-  for (const e of run.events) {
-    const left = Math.min(Math.max(((e.ts - run.started) / total) * 100, 0), 99.4);
-    const m = h("span", { class: `rt-event ev-${e.kind}`, style: `left:${left}%`, tabindex: 0, "aria-label": e.summary, "data-no-i18n": true });
-    const show = (ev) => tip.show(ev, [e.kind, e.summary]);
-    m.addEventListener("mouseenter", show); m.addEventListener("focus", show);
-    m.addEventListener("mouseleave", () => tip.hide()); m.addEventListener("blur", () => tip.hide());
-    lanes.event.append(m);
-  }
-  for (const [k, label] of [["model", "Model"], ["tool", "Tools"], ["event", "Events"]]) {
-    box.append(h("div", { class: "rt-lane" }, h("span", { class: "rt-lane-name" }, label), lanes[k]));
-  }
-  box.append(h("div", { class: "rt-scale faint" }, h("span", {}, "0 s"), data("span", fmtMs(total * 1000))));
+// The sub-agents a workflow_create call sent out, each linking to its own run.
+function subAgents(sp, GET) {
+  const m = /Started workflow #(\d+)/.exec(sp.output || "");
+  if (!m) return null;
+  const box = h("div", { class: "fl-subs-box" });
+  GET(`/api/workflows/${m[1]}/trace`).then((t) => {
+    if (!t) return;
+    const cards = t.nodes.map((n) => {
+      const icon = n.status === "done" ? "✓" : n.status === "failed" || n.status === "skipped" ? "✕" : "…";
+      const kids = [h("b", {}, `${icon} `, data("span", n.node_id)), data("span", ` · ${n.seconds} s`, { class: "faint" }),
+        data("div", fitText(n.task, 40), { class: "faint" })];
+      return n.run_id ? h("a", { class: `fl-sub ${n.status}`, href: `#/runs/${encodeURIComponent(n.run_id)}` }, ...kids)
+        : h("div", { class: `fl-sub ${n.status}` }, ...kids);
+    });
+    box.append(h("div", { class: "fl-subs-head" }, h("span", {}, `Sent out ${t.nodes.length} sub-agents`), " · ",
+      h("a", { href: `#/runs/wf-${m[1]}` }, "See the graph")), h("div", { class: "fl-subs" }, ...cards));
+  }).catch(() => {});
   return box;
 }
 
-function stepTable(run, selected) {
-  const tbody = h("tbody");
-  for (const sp of run.spans) {
-    const lvl = spanLevel(sp);
-    const tr = h("tr", { class: `${lvl} ${sp.id === selected ? "on" : ""}`, id: `span-${sp.id}` },
-      data("td", sp.step), h("td", {}, sp.kind === "model" ? "Model" : "Tool"),
-      data("td", sp.name + (sp.repeat > 1 ? ` ×${sp.repeat}` : "")),
-      data("td", fmtMs(sp.ms)),
-      data("td", sp.kind === "model" ? `${sp.prompt_tokens} / ${sp.cached_tokens} / ${sp.completion_tokens}` : ""),
-      data("td", (lvl ? `${ICON[lvl]} ` : "") + sp.status + (sp.after_clear ? " · after clear" : "") + (sp.detail?.truncated ? " · cut" : "")),
-      h("td", {}, h("details", {}, data("summary", (sp.input || sp.output || "").slice(0, 80)),
-        data("div", `in: ${sp.input}`, { class: "rt-pre" }), data("div", `out: ${sp.output}`, { class: "rt-pre" }))));
-    tbody.append(tr);
+function stepItem(st, n, problem, GET) {
+  const sp = st.span;
+  const lvl = stepLevel(st);
+  const what = [];
+  if (st.verdict === "accept") what.push(h("span", { class: "fl-ok" }, "✓ Approved the answer"));
+  else if (st.verdict === "reject") what.push(h("span", {}, "✕ Sent the answer back"), data("span", `: ${st.verdictReason}`));
+  else if (st.answer) what.push(h("span", {}, "Answered"), data("span", `: ${fitText(st.answer, 110)}`));
+  else if (st.asked.length) what.push(h("span", {}, "Called"), data("span", ` ${st.asked.join(", ")}`));
+  const head = h("button", { class: "fl-head", type: "button" },
+    h("span", { class: "fl-who" }, WHO[st.role] || st.role),
+    st.escalated ? h("span", { class: "fl-tag" }, h("span", {}, "took over"), data("span", `: ${st.reason}`)) : "",
+    h("span", { class: "fl-what" }, ...what),
+    sp ? data("span", fmtMs(sp.ms), { class: "fl-time" }) : "");
+  const card = h("div", { class: "fl-card" },
+    problem ? h("div", { class: "fl-mark" }, "⚠ Problems start here") : "",
+    ...(sp ? expandable(head, [["What it read last", sp.input], ["What it wrote", sp.output], ["Time", fmtMs(sp.ms)]]) : [head]),
+    st.said ? data("p", `“${fitText(st.said, 240)}”`, { class: "fl-said" }) : "");
+  if (st.calls.length) {
+    card.append(h("ul", { class: "fl-calls" }, ...st.calls.map((c) => callItem(c))));
+    for (const c of st.calls) if (c.span.name === "workflow_create") card.append(subAgents(c.span, GET) || "");
   }
-  return h("table", { class: "rt-table" },
-    h("thead", {}, h("tr", {}, ...["Step", "Kind", "Name", "Time", "Prompt / cached / reply tokens", "Outcome", "Details"].map((t) => h("th", {}, t)))),
-    tbody);
+  const cls = ["executor", "single", "tools"].includes(st.role) ? "self" : "check";
+  // The dot shows the agent's own step number (as in "5 / 12 steps"); a check shares the number of what it checked.
+  return h("li", { class: `fl-step ${cls} ${lvl} ${problem ? "problem" : ""}`, id: `flow-${n}` },
+    data("span", String(sp ? sp.step : ""), { class: "fl-dot" }), card);
 }
 
 async function viewRun(root, GET, runId) {
@@ -265,38 +245,28 @@ async function viewRun(root, GET, runId) {
   root.append(h("p", {}, h("a", { href: "#/runs" }, "← All runs")));
   if (!run) return root.append(h("div", { class: "empty" }, "This run isn't recorded (runs are kept for 30 days)."));
   const o = run.origin;
+  const steps = buildFlow(run.spans);
+  const first = firstProblem(steps);
+  const end = OUTCOME[run.outcome] || OUTCOME.open;
   root.append(h("div", { class: "page-head" }, h("div", {}, data("h1", o.label),
     h("p", {}, data("span", `${when(run.started)} · `), h("span", {}, `${run.steps} / ${run.max_steps} steps`),
-      data("span", ` · ${fmtMs((run.ended - run.started) * 1000)} · ${run.run_id}`),
-      o.kind === "workflow" ? h("span", {}, " · ", h("a", { href: `#/runs/wf-${o.workflow_id}` }, "Workflow graph")) : "",
+      data("span", ` · ${fmtMs((run.ended - run.started) * 1000)}`),
+      o.kind === "workflow" ? h("span", {}, " · ", h("span", {}, "A sub-agent of a workflow"), " · ",
+        h("a", { href: `#/runs/wf-${o.workflow_id}` }, "Workflow graph")) : "",
       o.kind === "chat" ? h("span", {}, " · ", h("a", { href: `#/chat/${o.thread_id}` }, "Open the chat")) : ""))));
-  const end = OUTCOME[run.outcome] || OUTCOME.open;
   root.append(h("p", { class: `rt-outcome ${end.level}` }, `${end.icon} `, h("span", {}, end.text),
-    run.outcome === "answered" && run.flags.length ? h("span", { class: "faint" }, " ", "The items below happened along the way.") : ""));
-  const flags = h("ul", { class: "rt-flags" });
-  for (const f of run.flags) {
-    const fine = f.recovered_step || f.kind === "review" || f.kind === "acceptance";  // already dealt with in the run
-    flags.append(h("li", { class: f.level === "red" ? "crit" : fine ? "note" : "warn" }, `${f.level === "red" ? "✕" : fine ? "↻" : "⚠"} `, h("span", {}, flagText(f))));
-  }
-  if (!run.flags.length) flags.append(h("li", { class: "ok" }, "✓ No repeated calls, errors, refusals or cut results."));
-  root.append(h("section", {}, h("h2", {}, "What to look at"), flags));
-  const tip = tooltip(root);
-  let selected = null;
-  const tableBox = h("div");
-  const select = (id) => {
-    selected = id;
-    tableBox.replaceChildren(stepTable(run, selected));
-    document.getElementById(`span-${id}`)?.scrollIntoView({ block: "center" });
-  };
-  root.append(h("section", {}, h("h2", {}, "Timeline"),
-    h("div", { class: "rt-legend faint" }, key("model", "Model call"), key("tool", "Tool call"),
-      h("span", {}, "⚠ same call again, or a result cut · ✕ third identical call, failed or refused · ◆ event (compaction, refusal, review…)")),
-    timeline(run, tip, select)));
-  root.append(h("section", {}, h("h2", {}, "Prompt size per model call"),
-    h("div", { class: "rt-legend faint" }, key("model", "prompt tokens"), key("tool", "served from cache · dashed line: compaction")),
-    contextChart(run, tip)));
-  tableBox.append(stepTable(run, selected));
-  root.append(h("section", {}, h("h2", {}, "Every step"), tableBox));
+    first >= 0 ? h("span", { class: "rt-jump" }, " · ", h("a", { href: `#/runs/${encodeURIComponent(runId)}`,
+      onclick: (e) => { e.preventDefault(); root.querySelector(`#flow-${first + 1}`)?.scrollIntoView({ block: "center" }); } },
+    `First trouble at step ${steps[first].span?.step ?? first + 1}`)) : ""));
+  root.append(h("p", { class: "faint" }, "Click a step or a call to see the command, URL or result."));
+  const flow = h("ol", { class: "fl" });
+  const request = o.task || steps.find((st) => st.span)?.span.input || "";
+  flow.append(h("li", { class: "fl-step start" }, h("span", { class: "fl-dot", "aria-hidden": "true" }, "▶"),
+    h("div", { class: "fl-card" }, h("span", { class: "fl-who" }, "Request"), data("p", fitText(request, 300), { class: "fl-said plain" }))));
+  steps.forEach((st, i) => flow.append(stepItem(st, i + 1, i === first, GET)));
+  flow.append(h("li", { class: `fl-step end ${end.level}` }, h("span", { class: "fl-dot", "aria-hidden": "true" }, end.icon),
+    h("div", { class: "fl-card" }, h("span", { class: "fl-who" }, end.text))));
+  root.append(flow);
 }
 
 // ---------------------------------------------------------------- a workflow
@@ -307,16 +277,11 @@ async function viewWorkflow(root, GET, wid) {
   if (!t) return root.append(h("div", { class: "empty" }, "No such workflow."));
   const m = t.metrics;
   root.append(h("div", { class: "page-head" }, h("div", {}, data("h1", t.workflow.title),
-    h("p", {}, data("span", `${m.steps} steps · ${t.workflow.status}`)))));
-  const stats = h("dl", { class: "rt-stats" });
-  for (const [label, value, hint] of [
-    ["Parallelism", m.parallelism ?? "–", "all step time ÷ critical path; near 1 means the split ran in series"],
-    ["Critical path", `${m.critical_seconds} s`, "the longest chain of dependent steps"],
-    ["Wall time", `${m.wall_seconds} s`, "first step start to last step end"],
-    ["Overhead", m.overhead_seconds === null ? "–" : `${m.overhead_seconds} s`, "wall time − critical path: waiting and scheduling"],
-    ["Tokens", m.tokens, "all steps together"],
-  ]) stats.append(h("div", {}, h("dt", {}, label), data("dd", value), h("dd", { class: "faint" }, hint)));
-  root.append(stats);
+    h("p", {}, h("span", {}, `${m.steps} sub-agents`), data("span", ` · ${t.workflow.status} · ${m.wall_seconds} s · ${m.tokens} tokens`)))));
+  if (m.parallelism) {
+    root.append(h("p", { class: "faint" }, h("span", {}, `Parallelism ${m.parallelism}`), data("span", ` · `),
+      h("span", {}, `critical path ${m.critical_seconds} s`)));
+  }
   const { pos, width, height } = dagLayout(t.nodes);
   const svg = s("svg", { viewBox: `0 0 ${width} ${height}`, class: "rt-dag", role: "img", "aria-label": "Workflow steps and dependencies" });
   const BW = 180, BH = 64;
@@ -332,7 +297,7 @@ async function viewWorkflow(root, GET, wid) {
     const full = s("title");
     full.textContent = n.task;
     g.append(full);
-    const lines = [fitText(`${n.node_id}${n.critical ? " ★" : ""}`, 22), `${n.status} · ${n.seconds} s · ${n.tokens} tok`, fitText(n.task, 26)];
+    const lines = [fitText(`${n.node_id}${n.critical ? " ★" : ""}`, 22), `${n.status} · ${n.seconds} s`, fitText(n.task, 26)];
     lines.forEach((text, i) => {
       const tx = s("text", { x: pos[n.node_id].x + 10, y: pos[n.node_id].y + 20 + i * 17, class: i ? "rt-axis" : "rt-node-title" });
       tx.textContent = text;
@@ -345,13 +310,9 @@ async function viewWorkflow(root, GET, wid) {
     }
     svg.append(g);
   }
-  root.append(h("section", {}, h("h2", {}, "Steps"),
-    h("p", { class: "faint" }, "★ and the thick line: the critical path. Click a step to see its own run."),
+  root.append(h("section", {}, h("p", { class: "faint" }, "★ and the thick line: the longest chain. Click a sub-agent to see how it worked."),
     h("div", { class: "rt-dag-box", "data-no-i18n": true }, svg)));
 }
-
-// A swatch and its label stay on one line when the legend wraps.
-const key = (kind, label) => h("span", { class: "rt-item" }, h("span", { class: `rt-key ${kind}` }), label);
 
 export async function viewRuns(view, GET, arg) {
   const root = h("div", { class: "page runs" });

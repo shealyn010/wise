@@ -629,7 +629,9 @@ class Agent:
                          input=(messages[-1].get("content") or "")[-300:] if messages else "",
                          output=f"→ {calls}" if calls else (reply.content or ""), usage=usage,
                          cached=int(getattr(reply, "cached_tokens", 0) or 0), reason=reason, escalated=escalated,
-                         brain=_label(brain), tools=len(tools))
+                         brain=_label(brain), tools=len(tools),
+                         # what the model wrote alongside its tool calls: its visible line of thought between steps
+                         said=(reply.content or "")[:trace.PREVIEW] if calls else "")
             ctx.tokens += sum(usage.values())
             self.db.insert("brain_usage", ts=self.db.clock.now(), run_id=ctx.run_id, thread_id=ctx.thread_id,
                            task_id=ctx.task_id, goal_id=ctx.goal_id, step=ctx.steps, role=role, brain=_label(brain),

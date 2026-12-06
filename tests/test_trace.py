@@ -30,6 +30,17 @@ async def test_model_and_tool_calls_become_spans(cfg):
     assert {m["name"] for m in models} >= {"single"} and all(m["ms"] >= 0 for m in spans)
 
 
+async def test_what_the_model_wrote_alongside_its_calls_is_kept(cfg):
+    from wisp.brain import ToolCall
+    brain = ScriptedBrain([BrainReply("先看看有哪些文件", [ToolCall("file_list", {})]), BrainReply("done")])
+    s = Stack(cfg, brain)
+    await s.agent.send(s.main, 'what files do I have')
+    await s.idle()
+    first, last = [x for x in s.db.all("SELECT * FROM spans WHERE kind='model' ORDER BY id")][:2]
+    assert first["output"] == "→ file_list" and first["detail"]["said"] == "先看看有哪些文件"
+    assert last["detail"]["said"] == ""                                  # an answer has nothing beside it
+
+
 async def test_run_detail_flags_the_repeated_call(cfg):
     s = await looping_run(cfg)
     run_id = s.db.one("SELECT run_id FROM spans")["run_id"]
@@ -122,7 +133,7 @@ def test_workflow_trace_finds_the_critical_path_and_parallelism(stack):
     m = t["metrics"]
     assert m["critical_seconds"] == 15.0 and m["total_seconds"] == 19.0 and m["parallelism"] == round(19 / 15, 2)
     assert m["wall_seconds"] == 15.0 and m["overhead_seconds"] == 0.0 and m["tokens"] == 180
-    assert trace.origin(db, "run-b")["label"] == "compare · b"
+    assert trace.origin(db, "run-b")["label"] == "compare · b" and trace.origin(db, "run-b")["task"] == "step b"
     assert trace.workflow_trace(db, 999) is None
 
 
