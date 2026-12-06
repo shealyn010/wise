@@ -57,6 +57,45 @@ async def test_failures_refusals_and_the_step_limit_are_flagged(cfg):
     assert next(x for x in d["spans"] if x["name"] == "no_such_tool")["status"] == "error"
 
 
+def test_outcome_and_problems_the_run_got_past(stack):
+    """Like a real run: weather failed on a Chinese place name, worked with an English one; the result review sent
+    the first answer back and accepted the rewrite. The run finished, and the page must say so."""
+    db = stack.db
+
+    class Ctx:
+        run_id, thread_id, task_id, goal_id, steps = "r2", stack.main, None, None, 1
+    trace.record(db, Ctx, "model", "executor", 100.0, 5, output="→ weather")
+    trace.record(db, Ctx, "tool", "weather", 101.0, 5, status="error", sig="weather{a}", output="ERROR: no matching location")
+    trace.record(db, Ctx, "tool", "web_fetch", 101.0, 5, sig="web_fetch{a}")  # the lookup inside weather
+    Ctx.steps = 2
+    trace.record(db, Ctx, "tool", "weather", 103.0, 5, sig="weather{b}")
+    Ctx.steps = 4
+    trace.record(db, Ctx, "model", "executor", 105.0, 5, output="江门明天有雨")
+    trace.record(db, Ctx, "model", "planner", 106.0, 5, output="REJECT: 周六降雨概率说错了", reason="result review")
+    Ctx.steps = 5
+    trace.record(db, Ctx, "model", "executor", 107.0, 5, output="江门明天有雨（已更正）")
+    trace.record(db, Ctx, "model", "planner", 108.0, 5, output="ACCEPT", reason="result review")
+    d = trace.run_detail(db, "r2", 12)
+    assert d["outcome"] == "answered"
+    err = next(f for f in d["flags"] if f["kind"] == "error")
+    assert err["name"] == "weather" and err["step"] == 1 and err["recovered_step"] == 2
+    assert err["text"] == "Step 1: weather failed, then worked at step 2"
+    review = next(f for f in d["flags"] if f["kind"] == "review")
+    assert review["step"] == 4 and review["reason"] == "周六降雨概率说错了"
+    assert sum(f["kind"] == "review" for f in d["flags"]) == 1                  # ACCEPT is not a flag
+
+
+def test_outcome_when_the_run_did_not_finish():
+    def span(kind, status="ok", output=""):
+        return {"kind": kind, "status": status, "output": output}
+    assert trace.outcome([span("model", output="→ x"), span("tool", "error")], False) == "open"
+    assert trace.outcome([span("model", output="→ x"), span("tool", "stopped")], False) == "stopped"
+    assert trace.outcome([span("model", output="→ x"), span("model", "error")], False) == "failed"
+    assert trace.outcome([span("model", output="partial answer")], True) == "step_limit"
+    assert trace.outcome([span("model", output="ACCEPT")], False) == "open"   # a verdict is not an answer
+    assert trace.outcome([span("model", output="done")], False) == "answered"
+
+
 def test_a_call_repeated_after_compaction_is_marked(stack):
     db = stack.db
 

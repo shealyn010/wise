@@ -20,15 +20,20 @@ export function spanLevel(s) {
 }
 
 // Position every span on a 0..100% axis from the run's start to its end; short spans stay visible (min width).
+// Spans that overlap in time (parallel calls, or a tool calling another one inside it) go to separate rows of the
+// lane, so neither hides the other.
 export function timelineBars(run) {
   const t0 = run.started, total = Math.max(run.ended - run.started, 0.001);
-  return run.spans.map((s) => ({
-    span: s,
-    lane: s.kind === "model" ? "model" : "tool",
-    left: Math.min(Math.max(((s.started - t0) / total) * 100, 0), 99.6),
-    width: Math.max((s.ms / 1000 / total) * 100, 0.4),
-    level: spanLevel(s),
-  }));
+  const ends = { model: [], tool: [] };  // per lane: where each row's last bar ends
+  return run.spans.map((s) => {
+    const lane = s.kind === "model" ? "model" : "tool";
+    const left = Math.min(Math.max(((s.started - t0) / total) * 100, 0), 99.6);
+    const width = Math.max((s.ms / 1000 / total) * 100, 0.4);
+    let row = ends[lane].findIndex((end) => end <= left + 1e-9);
+    if (row < 0) row = ends[lane].push(0) - 1;
+    ends[lane][row] = left + width;
+    return { span: s, lane, row, left, width, level: spanLevel(s) };
+  });
 }
 
 // Columns by depth (a step sits right of everything it depends on), rows in creation order within a column.
@@ -59,13 +64,24 @@ export function dagLayout(nodes, { col = 220, row = 92, pad = 16 } = {}) {
   return { pos, width, height };
 }
 
+// How the run ended; shown above the flags so a problem on the way isn't read as the run failing.
+export const OUTCOME = {
+  answered: { level: "ok", icon: "✓", text: "Finished with an answer." },
+  step_limit: { level: "crit", icon: "✕", text: "Stopped at the step limit; the answer may be incomplete." },
+  failed: { level: "crit", icon: "✕", text: "Ended with an error." },
+  stopped: { level: "crit", icon: "✕", text: "Stopped before it finished." },
+  open: { level: "warn", icon: "…", text: "No answer recorded: still running, or it ended without one." },
+};
+
 export function flagText(f) {
   switch (f.kind) {
     case "repeat": return `${f.name} was called ${f.n} times with the same arguments`;
     case "step_limit": return `Reached the step limit (${f.n})`;
     case "escalation": return `Step ${f.step}: handed to the planner (${f.reason || "escalation"})`;
-    case "error": return `Step ${f.step}: ${f.name} failed`;
-    case "denied": return `Step ${f.step}: ${f.name} was refused`;
+    case "error": return `Step ${f.step}: ${f.name} failed` + (f.recovered_step ? `, then worked at step ${f.recovered_step}` : "");
+    case "denied": return `Step ${f.step}: ${f.name} was refused` + (f.recovered_step ? `, then worked at step ${f.recovered_step}` : "");
+    case "review": return `Step ${f.step}: the result review sent the answer back (${f.reason || "no reason given"})`;
+    case "acceptance": return `Step ${f.step}: the acceptance check said the goal isn't done (${f.reason || "no reason given"})`;
     case "truncated": return `Step ${f.step}: ${f.name}'s result was cut`;
     case "after_clear": return `${f.n} call(s) repeated after compaction cleared their earlier result`;
     default: return f.text || f.kind;
@@ -143,7 +159,7 @@ async function viewList(root, GET) {
     ul.append(h("li", {}, h("a", { href: `#/runs/${encodeURIComponent(r.run_id)}` },
       data("b", r.origin.label),
       h("span", { class: "faint" }, " · ", data("span", when(r.started)), " · ",
-        data("span", `${r.steps} steps, ${r.model_calls} model / ${r.tool_calls} tool calls, ${r.tokens} tokens, ${fmtMs((r.ended - r.started) * 1000)}`)),
+        h("span", {}, `${r.steps} steps, ${r.model_calls} model / ${r.tool_calls} tool calls, ${r.tokens} tokens, ${fmtMs((r.ended - r.started) * 1000)}`)),
       " ", ...badges)));
   }
   root.append(ul);
@@ -188,11 +204,18 @@ function contextChart(run, tip) {
   return svg;
 }
 
+const ROW = 20;  // px between rows of overlapping bars in one lane
+
 function timeline(run, tip, select) {
   const box = h("div", { class: "rt-timeline", role: "group", "aria-label": "Timeline" });
   const lanes = { model: h("div", { class: "rt-track" }), tool: h("div", { class: "rt-track" }), event: h("div", { class: "rt-track" }) };
-  for (const b of timelineBars(run)) {
-    const bar = h("button", { class: `rt-bar ${b.lane} ${b.level}`, style: `left:${b.left}%;width:${b.width}%`,
+  const bars = timelineBars(run);
+  for (const lane of ["model", "tool"]) {
+    const rows = 1 + Math.max(0, ...bars.filter((b) => b.lane === lane).map((b) => b.row));
+    lanes[lane].style.height = `${22 + (rows - 1) * ROW}px`;
+  }
+  for (const b of bars) {
+    const bar = h("button", { class: `rt-bar ${b.lane} ${b.level}`, style: `left:${b.left}%;width:${b.width}%;top:${2 + b.row * ROW}px`,
       "aria-label": `${b.span.name}, step ${b.span.step}, ${b.span.status}`, "data-no-i18n": true },
       b.level ? ICON[b.level] : "");
     const show = (ev) => tip.show(ev, spanLines(b.span));
@@ -204,7 +227,7 @@ function timeline(run, tip, select) {
   const total = Math.max(run.ended - run.started, 0.001);
   for (const e of run.events) {
     const left = Math.min(Math.max(((e.ts - run.started) / total) * 100, 0), 99.4);
-    const m = h("span", { class: `rt-event ${e.kind}`, style: `left:${left}%`, tabindex: 0, "aria-label": e.summary, "data-no-i18n": true });
+    const m = h("span", { class: `rt-event ev-${e.kind}`, style: `left:${left}%`, tabindex: 0, "aria-label": e.summary, "data-no-i18n": true });
     const show = (ev) => tip.show(ev, [e.kind, e.summary]);
     m.addEventListener("mouseenter", show); m.addEventListener("focus", show);
     m.addEventListener("mouseleave", () => tip.hide()); m.addEventListener("blur", () => tip.hide());
@@ -243,11 +266,18 @@ async function viewRun(root, GET, runId) {
   if (!run) return root.append(h("div", { class: "empty" }, "This run isn't recorded (runs are kept for 30 days)."));
   const o = run.origin;
   root.append(h("div", { class: "page-head" }, h("div", {}, data("h1", o.label),
-    h("p", {}, data("span", `${when(run.started)} · ${run.steps} / ${run.max_steps} steps · ${fmtMs((run.ended - run.started) * 1000)} · run ${run.run_id}`),
+    h("p", {}, data("span", `${when(run.started)} · `), h("span", {}, `${run.steps} / ${run.max_steps} steps`),
+      data("span", ` · ${fmtMs((run.ended - run.started) * 1000)} · ${run.run_id}`),
       o.kind === "workflow" ? h("span", {}, " · ", h("a", { href: `#/runs/wf-${o.workflow_id}` }, "Workflow graph")) : "",
       o.kind === "chat" ? h("span", {}, " · ", h("a", { href: `#/chat/${o.thread_id}` }, "Open the chat")) : ""))));
+  const end = OUTCOME[run.outcome] || OUTCOME.open;
+  root.append(h("p", { class: `rt-outcome ${end.level}` }, `${end.icon} `, h("span", {}, end.text),
+    run.outcome === "answered" && run.flags.length ? h("span", { class: "faint" }, " ", "The items below happened along the way.") : ""));
   const flags = h("ul", { class: "rt-flags" });
-  for (const f of run.flags) flags.append(h("li", { class: f.level === "red" ? "crit" : "warn" }, `${f.level === "red" ? "✕" : "⚠"} `, h("span", {}, flagText(f))));
+  for (const f of run.flags) {
+    const fine = f.recovered_step || f.kind === "review" || f.kind === "acceptance";  // already dealt with in the run
+    flags.append(h("li", { class: f.level === "red" ? "crit" : fine ? "note" : "warn" }, `${f.level === "red" ? "✕" : fine ? "↻" : "⚠"} `, h("span", {}, flagText(f))));
+  }
   if (!run.flags.length) flags.append(h("li", { class: "ok" }, "✓ No repeated calls, errors, refusals or cut results."));
   root.append(h("section", {}, h("h2", {}, "What to look at"), flags));
   const tip = tooltip(root);

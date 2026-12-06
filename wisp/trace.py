@@ -8,10 +8,12 @@ Previews are local, like the rest of the database; arguments are shown as descri
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 KEEP_DAYS = 30
 PREVIEW = 400
+VERDICT = re.compile(r"^\s*(ACCEPT|REJECT)\b\s*:?\s*")  # the reply of a result review or acceptance check
 
 
 def record(db, ctx, kind: str, name: str, started: float, ms: float, *, status: str = "ok", sig: str = "",
@@ -110,8 +112,22 @@ def run_detail(db, run_id: str, max_steps: int) -> dict | None:
                           "text": f"Step {s['step']}: handed to the planner "
                           f"({d.get('reason') or 'escalation'})"})
         if s["status"] in ("error", "denied"):
+            # Did the run get past it? A later successful call of the same tool means it was retried and worked.
+            later = next((x for x in spans if x["kind"] == s["kind"] and x["name"] == s["name"] and x["status"] == "ok"
+                          and (x["started"], x["id"]) > (s["started"], s["id"])), None)
+            verb = "failed" if s["status"] == "error" else "was refused"
             flags.append({"level": "yellow", "kind": s["status"], "step": s["step"], "name": s["name"],
-                          "text": f"Step {s['step']}: {s['name']} {'failed' if s['status'] == 'error' else 'was refused'}"})
+                          "recovered_step": later["step"] if later else None,
+                          "text": f"Step {s['step']}: {s['name']} {verb}"
+                          + (f", then worked at step {later['step']}" if later else "")})
+        verdict = VERDICT.match(s["output"] or "") if s["kind"] == "model" else None
+        if verdict and verdict.group(1) == "REJECT":
+            reason = (s["output"] or "")[verdict.end():].strip()[:200]
+            check = "acceptance" if d.get("reason") == "acceptance check" else "review"
+            flags.append({"level": "yellow", "kind": check, "step": s["step"], "reason": reason,
+                          "text": f"Step {s['step']}: the "
+                          + ("acceptance check said the goal isn't done" if check == "acceptance"
+                             else "result review sent the answer back") + f" ({reason})"})
         if d.get("truncated"):
             flags.append({"level": "yellow", "kind": "truncated", "step": s["step"], "name": s["name"], "text": f"Step {s['step']}: {s['name']}'s result was cut"})
     if s_after := [s for s in spans if s.get("after_clear")]:
@@ -122,8 +138,24 @@ def run_detail(db, run_id: str, max_steps: int) -> dict | None:
     first = spans[0]
     return {"run_id": run_id, "origin": origin(db, run_id, first["thread_id"], first["task_id"], first["goal_id"]),
             "started": first["started"], "ended": max(s["started"] + s["ms"] / 1000 for s in spans),
-            "steps": steps, "max_steps": max_steps, "spans": spans, "events": events, "flags": flags,
-            "curve": curve, "compacts": compacts}
+            "steps": steps, "max_steps": max_steps, "outcome": outcome(spans, steps >= max_steps),
+            "spans": spans, "events": events, "flags": flags, "curve": curve, "compacts": compacts}
+
+
+def outcome(spans: list[dict], at_limit: bool) -> str:
+    """How the run ended, so a problem on the way ("step 1: weather failed") isn't read as the run failing.
+    stopped (cancelled), failed (the last model call errored), step_limit, answered, or open (no answer recorded:
+    still running, or it ended without one)."""
+    if spans[-1]["status"] == "stopped":
+        return "stopped"
+    models = [s for s in spans if s["kind"] == "model"]
+    if models and models[-1]["status"] == "error":
+        return "failed"
+    if at_limit:
+        return "step_limit"
+    answered = any(m["status"] == "ok" and (m["output"] or "").strip() and not m["output"].startswith("→")
+                   and not VERDICT.match(m["output"]) for m in models)
+    return "answered" if answered else "open"
 
 
 def workflow_trace(db, wid: int) -> dict | None:
