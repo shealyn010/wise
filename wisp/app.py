@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import avatar, connectors, feed, habits, handoff, ideas, proactive, todos
+from . import avatar, connectors, feed, habits, handoff, ideas, proactive, todos, trace
 from .agent import Agent, workspace_listing
 from .brain import Brain, DemoBrain, OpenAIBrain, RoutedBrain
 from .clock import Clock, available_zones, resolve_tz
@@ -733,6 +733,25 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
     @app.get("/api/activity")
     def activity(limit: int = 200):
         return db.all("SELECT * FROM activity ORDER BY id DESC LIMIT ?", (limit,))
+
+    # ---------------------------------------------------------------- run traces (debugging)
+    @app.get("/api/runs")
+    def list_runs(limit: int = 40):
+        return trace.runs(db, limit)
+
+    @app.get("/api/runs/{run_id}")
+    def get_run(run_id: str):
+        detail = trace.run_detail(db, run_id, cfg.max_steps)
+        if not detail:
+            raise HTTPException(404, "no such run")
+        return detail
+
+    @app.get("/api/workflows/{wid}/trace")
+    def workflow_trace(wid: int):
+        detail = trace.workflow_trace(db, wid)
+        if not detail:
+            raise HTTPException(404, "no such workflow")
+        return detail
 
     # ---------------------------------------------------------------- goals
     @app.get("/api/goals")

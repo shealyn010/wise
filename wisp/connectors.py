@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 
 import httpx
 
+from .clip import clip
 from .db import DB
 
 ME = "me@wisp.local"
@@ -252,7 +253,7 @@ def html_to_text(raw: str) -> str:
 
 
 async def web_fetch(url: str, headers: dict[str, str] | None = None, method: str = "GET",
-                    body: str | None = None, max_chars: int = 6000) -> str:
+                    body: str | None = None, max_chars: int = 6000, start: int = 0) -> str:
     async with httpx.AsyncClient(timeout=20, follow_redirects=False,
                                  headers={"User-Agent": "WispAgent/0.1 (+personal agent)"}) as client:
         resp = await client.request(method, url, headers=headers or {}, content=body)
@@ -260,5 +261,9 @@ async def web_fetch(url: str, headers: dict[str, str] | None = None, method: str
     text = html_to_text(resp.text) if "html" in ctype else resp.text
     if resp.is_redirect:
         text = f"(redirect to {resp.headers.get('location')} — fetch that URL explicitly if needed)"
-    out = f"HTTP {resp.status_code} {url}\n{text}"
-    return out[:max_chars] + ("\n…(truncated)" if len(out) > max_chars else "")
+    head = f"HTTP {resp.status_code} {url}\n"
+    if start:
+        if start >= len(text):
+            return head + f"(nothing from character {start + 1}: the page has {len(text)} characters)"
+        text = text[start:]
+    return head + clip(text, max_chars, "Call web_fetch again with the same url and start={next} to read on.", start)

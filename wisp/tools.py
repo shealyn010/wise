@@ -12,6 +12,7 @@ from typing import Any, Awaitable, Callable
 from urllib.parse import urlparse
 
 from . import connectors as C
+from .clip import clip
 from .db import DB
 from .events import EventBus
 from . import avatar as AV
@@ -328,7 +329,8 @@ async def h_web_fetch(ctx, a):
     url = inject(a["url"])
     headers = {k: inject(v) for k, v in (a.get("headers") or {}).items()}
     body = inject(a["body"]) if a.get("body") is not None else None
-    out = await C.web_fetch(url, headers=headers, method=str(a.get("method", "GET")).upper(), body=body)
+    out = await C.web_fetch(url, headers=headers, method=str(a.get("method", "GET")).upper(), body=body,
+                            start=max(int(a.get("start") or 0), 0))
     # Never hand real credentials back to the model, even if the site echoes them.
     return ctx.sentinel.redact_secrets(out.replace(url, a["url"]))
 
@@ -365,7 +367,11 @@ async def h_file_read(ctx, a):
     p = _safe_file(ctx, a["path"])
     if not p.is_file():
         return f"No file files/{a['path']}."
-    return p.read_text(encoding="utf-8")[:8000]
+    start = max(int(a.get("start") or 0), 0)
+    text = p.read_text(encoding="utf-8")
+    if start and start >= len(text):
+        return f"(nothing from character {start + 1}: files/{a['path']} has {len(text)} characters)"
+    return clip(text[start:], 8000, "Call file_read again with start={next} to read on.", start)
 
 
 async def h_file_list(ctx, a):
@@ -1032,7 +1038,7 @@ async def h_mcp_tools(ctx, a):
     out = [f"{s['name']}: {s['description']}".rstrip(": ")]
     for t in rows:
         label = "read-only, runs freely" if t["mode"] == "read" else "changes things or not yet classified: needs the user's OK"
-        out.append(f"- {t['name']} ({label}): {t['description'][:300]}\n  arguments: {t['schema'][:1200]}")
+        out.append(f"- {t['name']} ({label}): {clip(t['description'], 300)}\n  arguments: {_schema_text(t['schema'])}")
     return "\n".join(out)
 
 
@@ -1065,6 +1071,33 @@ def _mcp_action(ctx: RunContext, a: dict) -> Action:
     return Action("mcp", f"{server}.{tool}", cls, target=f"{server}/{tool}", purpose=f"{server}: {tool} {shown}",
                   params=a, tainted=ctx.tainted, run_id=ctx.run_id, task_id=ctx.task_id,
                   untrusted_seen=ctx.untrusted_seen, goal_id=ctx.goal_id, source=ctx.source)
+
+
+def _schema_text(raw: str, limit: int = 1200) -> str:
+    """A tool's input schema for the model: the JSON itself when short; otherwise one entry per argument (name, type,
+    required, allowed values, a short description), so a long schema loses descriptions, not arguments."""
+    if len(raw) <= limit:
+        return raw
+    try:
+        schema = json.loads(raw)
+    except ValueError:
+        return clip(raw, limit)
+    props = schema.get("properties") if isinstance(schema, dict) else None
+    if not isinstance(props, dict):
+        return clip(raw, limit)
+    required = set(schema.get("required") or [])
+    parts = []
+    for name, spec in props.items():
+        spec = spec if isinstance(spec, dict) else {}
+        kind = str(spec.get("type") or ("one of " + "/".join(map(str, spec["enum"][:8])) if spec.get("enum") else "any"))
+        if spec.get("enum") and spec.get("type"):
+            kind += " in " + "/".join(map(str, spec["enum"][:8]))
+        desc = str(spec.get("description") or "")[:80]
+        parts.append((f"{name}{' (required)' if name in required else ''}: {kind}", desc))
+    text = "; ".join(p + (f" — {d}" if d else "") for p, d in parts)
+    if len(text) > limit * 2:  # too long with descriptions: keep every argument, drop the descriptions
+        text = "; ".join(p for p, _ in parts) + " (descriptions left out to keep the list short)"
+    return clip(text, limit * 2, "mcp_call lists every argument name if one is wrong.")
 
 
 def _check_mcp_args(ctx: RunContext, a: dict) -> str | None:
@@ -1459,8 +1492,10 @@ def build_tools() -> dict[str, Tool]:
              "For ambiguous names include the country or region; inspect the resolved location.",
              _obj({"city": S, "days": {"type": "integer", "minimum": 1, "maximum": 7}}, ["city"]),
              weather.lookup, None, untrusted=True, validate=weather.validate),
-        Tool("web_fetch", "Fetch a web page or call a web API. Use surrogate tokens from secret_list in headers.",
-             _obj({"url": S, "method": S, "headers": {"type": "object"}, "body": S}, ["url"]), h_web_fetch,
+        Tool("web_fetch", "Fetch a web page or call a web API. Use surrogate tokens from secret_list in headers. "
+             "Pages are cut at 6000 characters; the cut says which start to pass to read on.",
+             _obj({"url": S, "method": S, "headers": {"type": "object"}, "body": S,
+                   "start": {"type": "integer", "minimum": 0}}, ["url"]), h_web_fetch,
              None, untrusted=True, validate=_need_safe_url),
         Tool("shop_search", "Search products in connected stores.", _obj({"query": S}, ["query"]),
              h_shop_search, _act("shop", "search", "read")),
@@ -1474,7 +1509,8 @@ def build_tools() -> dict[str, Tool]:
              _act("self", "file_write", "write", lambda a: str(a.get("path", "")),
                   lambda a: f"Save the file files/{a.get('path')}"),
              write_path=lambda ctx, a: _safe_file(ctx, a["path"])),
-        Tool("file_read", "Read a text file from your workspace.", _obj({"path": S}, ["path"]), h_file_read,
+        Tool("file_read", "Read a text file from your workspace (8000 characters at a time; pass start to read on).",
+             _obj({"path": S, "start": {"type": "integer", "minimum": 0}}, ["path"]), h_file_read,
              reads_user_data=True),
         Tool("file_list", "List files in your workspace.", _obj({}), h_file_list),
         Tool("memory_read", "Read a memory file (user.md holds facts about the user).", _obj({"file": S}),

@@ -34,6 +34,7 @@ from langgraph.graph import END, START, StateGraph  # noqa: E402
 from langgraph.types import Command, interrupt  # noqa: E402
 
 from . import computer  # noqa: E402
+from .clip import clip  # noqa: E402
 from .guard import wrap_untrusted  # noqa: E402
 from .lang import say  # noqa: E402
 
@@ -438,7 +439,7 @@ class WorkflowEngine:
         row = self.node(wid, nid)
         if row and row["status"] in NODE_FINAL:
             return  # already closed by cancel()
-        self._set_node(wid, nid, status=status, result=result[:20000], error=error[:500],
+        self._set_node(wid, nid, status=status, result=clip(result, 20000, "The step's answer was longer than a step result may be."), error=error[:500],
                        finished=self.db.clock.now(),
                        untrusted=int(bool(row["untrusted"] or (ctx and ctx.untrusted_seen))),
                        tainted=int(bool(row["tainted"] or (ctx and ctx.tainted))))

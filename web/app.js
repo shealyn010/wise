@@ -4,6 +4,7 @@ import { t as tr } from "./i18n.js";  // for text that isn't in the page (confir
 import { defaultScope, describe, headline, scopeLabel } from "./approval-text.js";
 import { md } from "./markdown.js";
 import { hydrateWorkflowCard as refreshWorkflowCard } from "./workflow-card.js";
+import { viewRuns } from "./runs.js";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -149,7 +150,8 @@ function renderBanner() {
 $("#approval-banner").onclick = () => openDrawer("approvals");
 
 // ------------------------------------------------------------------ router
-const views = { chat: viewChat, goals: viewGoals, workflows: viewWorkflows, feed: viewFeed, ideas: viewIdeas, library: viewLibrary, connections: viewConnections, settings: viewSettings };
+const views = { chat: viewChat, goals: viewGoals, workflows: viewWorkflows, feed: viewFeed, ideas: viewIdeas, library: viewLibrary, connections: viewConnections, settings: viewSettings,
+  runs: () => viewRuns($("#view"), GET, S.viewArg) };
 async function route() {
   const [, name = "chat", arg] = location.hash.replace(/^#/, "").split("/");
   if (name === "soul" || name === "memory") {  // the desktop menu's Soul / Memory entries
@@ -159,6 +161,7 @@ async function route() {
     return openDrawer("identity");
   }
   S.view = views[name] ? name : "chat";
+  S.viewArg = arg;
   if (S.profile?.onboarded && !$("#modal").hidden) closeModal();
   $$("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.view === S.view));
   if (S.view === "chat") S.threadId = Number(arg) || S.state.threads.find((t) => t.kind === "main").id;
@@ -319,6 +322,8 @@ async function renderWorkflows() {
     const st = document.createElement("span"); st.className = `faint wf-st wf-${wf.status}`; st.textContent = WF_STATUS[wf.status] || wf.status;
     const time = document.createElement("span"); time.className = "faint"; time.dataset.noI18n = ""; time.textContent = elapsed(wf.created, wf.finished);
     head.append(title, " ", st, " ", time);
+    const graph = document.createElement("a"); graph.className = "link"; graph.href = `#/runs/wf-${Number(wf.id)}`; graph.textContent = "Graph";
+    head.append(" ", graph);
     if (wf.status === "running" || wf.status === "waiting") {
       const c = document.createElement("button"); c.className = "link"; c.textContent = "Cancel"; c.dataset.wfCancel = wf.id;
       head.append(" ", c);

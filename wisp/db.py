@@ -189,6 +189,16 @@ CREATE TABLE IF NOT EXISTS mcp_calls (
     outcome TEXT NOT NULL, created REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_mcp_calls_created ON mcp_calls(created);
+CREATE TABLE IF NOT EXISTS spans (
+    id INTEGER PRIMARY KEY, run_id TEXT NOT NULL, thread_id INTEGER, task_id INTEGER, goal_id INTEGER,
+    step INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL, name TEXT NOT NULL, started REAL NOT NULL,
+    ms INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'ok', sig TEXT NOT NULL DEFAULT '',
+    input TEXT NOT NULL DEFAULT '', output TEXT NOT NULL DEFAULT '', prompt_tokens INTEGER NOT NULL DEFAULT 0,
+    completion_tokens INTEGER NOT NULL DEFAULT 0, cached_tokens INTEGER NOT NULL DEFAULT 0,
+    detail TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS ix_spans_run ON spans(run_id);
+CREATE INDEX IF NOT EXISTS ix_spans_started ON spans(started);
 CREATE TABLE IF NOT EXISTS mcp_tools (
     id INTEGER PRIMARY KEY, server_id INTEGER NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
     schema TEXT NOT NULL DEFAULT '{}', hint_read INTEGER NOT NULL DEFAULT 0, mode TEXT NOT NULL DEFAULT 'ask',

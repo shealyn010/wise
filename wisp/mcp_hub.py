@@ -21,6 +21,8 @@ import time
 from contextlib import suppress
 from typing import Any
 
+from .clip import clip_json
+
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 MODES = ("ask", "read", "off")
 IDLE = 300.0
@@ -238,7 +240,7 @@ class MCPHub:
                 continue
             names.add(t.name)
             hint = int(bool(t.annotations and t.annotations.read_only_hint))
-            schema = json.dumps(t.input_schema or {"type": "object"}, ensure_ascii=False)[:8000]
+            schema = json.dumps(t.input_schema or {"type": "object"}, ensure_ascii=False)  # whole: it is parsed later
             self.db.execute(
                 "INSERT INTO mcp_tools (server_id, name, description, schema, hint_read, mode) VALUES (?,?,?,?,?, 'ask') "
                 "ON CONFLICT(server_id, name) DO UPDATE SET description=excluded.description, schema=excluded.schema, "
@@ -270,8 +272,7 @@ class MCPHub:
         if result.structured_content and not parts:
             parts.append(json.dumps(result.structured_content, ensure_ascii=False))
         text = "\n".join(parts) or "(empty result)"
-        if len(text) > MAX_RESULT:
-            text = text[:MAX_RESULT] + f"\n…(truncated, {len(text)} characters in all)"
+        text = clip_json(text, MAX_RESULT, "Ask the tool for the next page or fewer fields.")
         return text, bool(result.is_error)
 
     # -- statistics ------------------------------------------------------------------------

@@ -14,15 +14,17 @@ import hashlib
 import json
 import os
 import re
+import time
 import uuid
 from contextlib import AsyncExitStack
 from pathlib import Path
 
 from .brain import (ACCEPT_PROMPT, SUMMARIZER_PROMPT, SUMMARIZER_UNTRUSTED_NOTE, SUMMARY_CHARS, SUMMARY_CHECK_PROMPT,
                     SUMMARY_REPAIR_NOTE, Brain, BrainReply, ToolCall)
+from .clip import MARK as CLIP_MARK, clip
 from .config import Config
 from .db import DB
-from . import computer, habits
+from . import computer, habits, trace
 from .lang import say
 from .events import EventBus
 from .guard import detect_injection, wrap_untrusted
@@ -82,6 +84,7 @@ class Agent:
     def __init__(self, cfg: Config, db: DB, bus: EventBus, sentinel: Sentinel, brain: Brain):
         self.cfg, self.db, self.bus, self.sentinel, self.brain = cfg, db, bus, sentinel, brain
         db.brain = brain  # tools that need a model of their own (vision) reach it here
+        trace.prune(db, db.clock.now())  # run traces are for debugging recent runs: 30 days
         self.tools = TOOLS
         self.runs: dict[int, asyncio.Task] = {}
         self.parked: dict[asyncio.Task, tuple[int | None, int]] = {}  # task -> (thread_id, approval_id)
@@ -493,6 +496,7 @@ class Agent:
                                           "I've taken a lot of steps on this — pausing here. Tell me how to continue.")
                         break
                 steps += 1
+                ctx.steps = steps  # usage rows and run traces record which step of the request this is
                 self.set_status("Thinking")
                 if not ctx.tainted and self.memory_text():
                     self._taint(ctx)  # always-on memory: the user's private facts are in this context
@@ -610,9 +614,22 @@ class Agent:
         if ctx is not None and ctx.stop_check is not None and (why := ctx.stop_check()):
             raise WorkflowStopped(why)
         brain = self.brain.pick(role) if role in ("planner", "executor") and hasattr(self.brain, 'pick') else self.brain
-        reply = await brain.complete(messages, tools)
+        started, t0 = self.db.clock.now(), time.perf_counter()
+        try:
+            reply = await brain.complete(messages, tools)
+        except Exception as e:
+            if ctx is not None:
+                trace.record(self.db, ctx, "model", role, started, (time.perf_counter() - t0) * 1000, status="error",
+                             output=str(e), reason=reason, escalated=escalated, brain=_label(brain))
+            raise
         if ctx is not None:
             usage = reply.usage or {}
+            calls = ", ".join(c.name for c in reply.tool_calls)
+            trace.record(self.db, ctx, "model", role, started, (time.perf_counter() - t0) * 1000,
+                         input=(messages[-1].get("content") or "")[-300:] if messages else "",
+                         output=f"→ {calls}" if calls else (reply.content or ""), usage=usage,
+                         cached=int(getattr(reply, "cached_tokens", 0) or 0), reason=reason, escalated=escalated,
+                         brain=_label(brain), tools=len(tools))
             ctx.tokens += sum(usage.values())
             self.db.insert("brain_usage", ts=self.db.clock.now(), run_id=ctx.run_id, thread_id=ctx.thread_id,
                            task_id=ctx.task_id, goal_id=ctx.goal_id, step=ctx.steps, role=role, brain=_label(brain),
@@ -682,6 +699,21 @@ class Agent:
         return fixed.content.strip() if fixed.content and not fixed.tool_calls else candidate
 
     async def execute_tool(self, ctx: RunContext, name: str, args: dict, approval_thread: int | None) -> str:
+        """Run one tool call (see _execute_tool) and record it as a span: arguments, time (including any wait for
+        approval), outcome and a preview of the result, so the Runs page can show the step."""
+        started, t0 = self.db.clock.now(), time.perf_counter()
+        status, result = "stopped", ""
+        try:
+            result = await self._execute_tool(ctx, name, args, approval_thread)
+            status = trace.tool_status(result)
+            return result
+        finally:
+            sig = _call_sig(ToolCall(name, args)) if isinstance(args, dict) else ""
+            trace.record(self.db, ctx, "tool", name, started, (time.perf_counter() - t0) * 1000, status=status,
+                         sig=sig, input=describe_args(args) if isinstance(args, dict) else str(args),
+                         output=result, truncated=CLIP_MARK in result)
+
+    async def _execute_tool(self, ctx: RunContext, name: str, args: dict, approval_thread: int | None) -> str:
         ctx.call_tool = lambda tool_name, tool_args: self.execute_tool(ctx, tool_name, tool_args, approval_thread)
         tool = self.tools.get(name)
         if tool is None:
@@ -825,9 +857,10 @@ class Agent:
         except Exception as e:
             result = f"ERROR: {e}"
         result = self.sentinel.redact_secrets(result)  # covers errors and echoes alike
-        if len(result) > RESULT_MAX_CHARS:  # before labelling, so the closing tag survives
-            result = (result[:RESULT_MAX_CHARS] + f"\n…(truncated: {len(result)} characters in all. For a long file "
-                      "use doc_open / doc_search / doc_read to read it in parts.)")
+        # Before labelling, so the closing tag survives.
+        result = clip(result, RESULT_MAX_CHARS, "For a long file use doc_open / doc_search / doc_read to read it in parts.")
+        if CLIP_MARK in result:  # cut here or by the tool itself: visible when debugging the run
+            self.db.log("truncated", f"{name}: the result was shortened before the model saw it", ctx.run_id, tool=name)
         if tool.reads_user_data:
             self._taint(ctx)
         if tool.untrusted and not result.startswith(("ERROR", "DENIED")):

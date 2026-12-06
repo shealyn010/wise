@@ -19,6 +19,7 @@ import asyncio
 import difflib
 import re
 
+from .clip import clip
 from .guard import wrap_untrusted
 from .lang import say
 
@@ -121,7 +122,7 @@ def submit(db, origin: str, origin_id: int | None, title: str, artifact: str, re
     refs = list(dict.fromkeys([*views, *(r for r in refs if isinstance(r, str))]))[:MAX_REFS]
     opts = [re.sub(r"\s+", " ", str(o)).strip()[:60] for o in options if str(o).strip()][:MAX_OPTIONS]
     return db.insert("handoffs", origin=origin, origin_id=origin_id, title=str(title)[:120],
-                     artifact=str(artifact)[:20000], question=str(question).strip()[:300] if opts or question else "",
+                     artifact=clip(str(artifact), 20000), question=str(question).strip()[:300] if opts or question else "",
                      options=opts, kind=kind, refs={r: views.get(r) or view(db, r) for r in refs},
                      untrusted=int(bool(untrusted)),
                      tainted=int(bool(tainted)), status="pending", created=db.clock.now())
