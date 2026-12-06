@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 
 from wisp.agent import Agent
-from wisp.brain import BrainReply, DemoBrain, ToolCall
+from wisp.brain import SUMMARY_CHECK_PROMPT, BrainReply, DemoBrain, ToolCall
 from wisp.config import Config
 from wisp.connectors import seed
 from wisp.db import DB
@@ -27,6 +27,8 @@ class ScriptedBrain:
         self.seen: list[list[dict]] = []
 
     async def complete(self, messages, tools):
+        if messages[0].get('content', '').startswith(SUMMARY_CHECK_PROMPT):  # compression's check: passes
+            return BrainReply('ACCEPT')
         if messages[0].get('content', '').startswith(REVIEW_PROMPT):
             self.review_seen.append([dict(m) for m in messages]); self.review_tools.append(tools)
             return self.reviews.pop(0) if self.reviews else BrainReply('ACCEPT')

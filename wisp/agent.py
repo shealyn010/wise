@@ -13,12 +13,13 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import uuid
 from contextlib import AsyncExitStack
 from pathlib import Path
 
-from .brain import (ACCEPT_PROMPT, SUMMARIZER_PROMPT, SUMMARIZER_UNTRUSTED_NOTE, SUMMARY_CHARS, Brain, BrainReply,
-                    ToolCall)
+from .brain import (ACCEPT_PROMPT, SUMMARIZER_PROMPT, SUMMARIZER_UNTRUSTED_NOTE, SUMMARY_CHARS, SUMMARY_CHECK_PROMPT,
+                    SUMMARY_REPAIR_NOTE, Brain, BrainReply, ToolCall)
 from .config import Config
 from .db import DB
 from . import computer, habits
@@ -333,8 +334,8 @@ class Agent:
         prev_t = summ["trusted_summary"] if summ else ""
         prev_u = summ["untrusted_summary"] if summ else ""
         try:
-            trusted = await self._summarize(prev_t, lanes[False], False) if lanes[False] else prev_t
-            untrusted = await self._summarize(prev_u, lanes[True], True) if lanes[True] else prev_u
+            trusted = await self._fold(prev_t, lanes[False], False, thread_id) if lanes[False] else prev_t
+            untrusted = await self._fold(prev_u, lanes[True], True, thread_id) if lanes[True] else prev_u
         except Exception as e:  # keep the raw history; truncation (HISTORY_CAP) is the fallback
             self.db.log("error", f"Couldn't summarise older messages: {e}")
             return False
@@ -349,22 +350,81 @@ class Agent:
         self.db.log("summary", f"Summarised {len(old)} older messages of this conversation", thread_id=thread_id)
         return True
 
-    async def _summarize(self, previous: str, msgs: list[dict], untrusted: bool) -> str:
+    async def _fold(self, previous: str, msgs: list[dict], untrusted: bool, thread_id: int) -> str:
+        """One lane of compression: the executor writes the notes, the planner checks them against their sources
+        (the previous notes and the messages being folded), and the executor rewrites them once if the check found
+        problems. Each lane is checked on its own, so the trusted check never sees outside content."""
+        lane = "outside-content" if untrusted else "trusted"
+        draft = await self._summarize(previous, msgs, untrusted)
+        problems = await self._check_summary(previous, msgs, draft, untrusted, thread_id)
+        if len(draft) > SUMMARY_CHARS:  # measured here, not left to the checker
+            problems.append(f"The notes are {len(draft)} characters; the limit is {SUMMARY_CHARS}. Shorten or merge "
+                            "Done and Errors items first; keep every goal, preference and open item.")
+        if problems:
+            try:
+                draft = await self._summarize(previous, msgs, untrusted, draft=draft,
+                                              feedback="\n".join(problems)) or draft
+                self.db.log("summary", f"Summary check found problems in the {lane} notes; they were rewritten once",
+                            thread_id=thread_id)
+            except Exception as e:  # the checked draft still beats raw truncation
+                self.db.log("error", f"Couldn't rewrite the {lane} notes after the summary check: {e}",
+                            thread_id=thread_id)
+        fitted = fit_summary(draft)
+        if fitted != draft:
+            self.db.log("summary", f"The {lane} notes were still over {SUMMARY_CHARS} characters: dropped the oldest "
+                        "Done and Errors lines, kept goals, preferences and open items", thread_id=thread_id)
+        return fitted
+
+    @staticmethod
+    def _lane_text(previous: str, msgs: list[dict], untrusted: bool) -> tuple[str, str]:
         lines = "\n".join(f"[{m['role']}] {m['content']}" for m in msgs)
         if untrusted:
             lines = wrap_untrusted("conversation", lines)
             previous = wrap_untrusted("summary", previous) if previous else ""
+        return previous, lines
+
+    async def _summarize(self, previous: str, msgs: list[dict], untrusted: bool,
+                         draft: str = "", feedback: str = "") -> str:
+        previous, lines = self._lane_text(previous, msgs, untrusted)
         body = (f"Previous summary:\n{previous}\n\n" if previous else "") + f"Messages to fold in:\n{lines}"
         system = SUMMARIZER_PROMPT + (SUMMARIZER_UNTRUSTED_NOTE if untrusted else "")
+        if feedback:  # the repair round: same sources, plus the draft and what the check found wrong with it
+            if untrusted:  # both may quote outside content
+                draft, feedback = wrap_untrusted("summary-draft", draft), wrap_untrusted("summary-check", feedback)
+            body += f"\n\nDraft notes:\n{draft}\n\nChecker feedback:\n{feedback}"
+            system += SUMMARY_REPAIR_NOTE
         brain = self.brain.pick("executor")
         reply = await brain.complete([{"role": "system", "content": system},
                                       {"role": "user", "content": body}], [])  # no tools: nothing can run
         usage = reply.usage or {}
         self.db.insert("brain_usage", ts=self.db.clock.now(), role="summarizer", brain=_label(brain),
                        prompt_tokens=int(usage.get("prompt_tokens", 0)),
+                       completion_tokens=int(usage.get("completion_tokens", 0)),
+                       reason="compress repair" if feedback else "compress")
+        return (reply.content or "").strip()
+
+    async def _check_summary(self, previous: str, msgs: list[dict], draft: str, untrusted: bool,
+                             thread_id: int) -> list[str]:
+        """The planner's tool-free check of new notes. A failed check call never blocks compression."""
+        previous, lines = self._lane_text(previous, msgs, untrusted)
+        notes = wrap_untrusted("summary-draft", draft) if untrusted else draft
+        body = (f"Previous notes:\n{previous or '(none)'}\n\nMessages folded in:\n{lines}\n\n"
+                f"New notes ({len(draft)} characters, limit {SUMMARY_CHARS}):\n{notes}")
+        brain = self.brain.pick("planner")
+        try:
+            reply = await brain.complete([{"role": "system", "content": SUMMARY_CHECK_PROMPT},
+                                          {"role": "user", "content": body}], [])
+        except Exception as e:
+            self.db.log("error", f"Summary check failed, keeping the notes unchecked: {e}", thread_id=thread_id)
+            return []
+        usage = reply.usage or {}
+        self.db.insert("brain_usage", ts=self.db.clock.now(), role="summary_check", brain=_label(brain),
+                       prompt_tokens=int(usage.get("prompt_tokens", 0)),
                        completion_tokens=int(usage.get("completion_tokens", 0)), reason="compress")
-        text = (reply.content or "").strip()
-        return text[-SUMMARY_CHARS:] if len(text) > SUMMARY_CHARS else text
+        verdict = (reply.content or "").strip()
+        if not verdict.upper().startswith("REJECT"):
+            return []
+        return [verdict[6:].lstrip(" :：\n").strip() or "The check rejected the notes without saying why."]
 
     @staticmethod
     def summary_block(summ: dict | None) -> str:
@@ -982,6 +1042,41 @@ def full_evidence(messages: list[dict], ctx: RunContext) -> list[dict]:
         return messages
     return [{**m, "content": ctx.cleared[m["tool_call_id"]]}
             if m.get("role") == "tool" and m.get("tool_call_id") in ctx.cleared else m for m in messages]
+
+
+_SUMMARY_HEADINGS = {
+    "user goals & preferences": "keep", "user goals and preferences": "keep", "goals & preferences": "keep",
+    "用户目标与偏好": "keep", "用户目标和偏好": "keep", "open items": "keep", "待办事项": "keep", "未完成事项": "keep",
+    "待办": "keep", "done": "done", "已完成": "done", "errors & fixes": "errors", "errors and fixes": "errors",
+    "errors": "errors", "错误与修复": "errors", "错误和修复": "errors",
+}
+
+
+def fit_summary(text: str, limit: int = SUMMARY_CHARS) -> str:
+    """Last resort after the check and its rewrite: notes still over the limit lose whole lines, the oldest Done lines
+    first, then the oldest Errors lines, then lines under no known heading. Goals, preferences and open items go only
+    if nothing else is left, and then from the end (the old character cut kept the end and lost the goals)."""
+    if len(text) <= limit:
+        return text
+    lines: list[str | None] = text.splitlines()
+    kinds, section = [], None
+    for line in lines:
+        name = line.strip().strip("#*_:： ").lower()
+        if name in _SUMMARY_HEADINGS:
+            section = _SUMMARY_HEADINGS[name]
+            kinds.append("heading")
+        else:
+            kinds.append(section)
+    size = len(text)
+    for drop in ("done", "errors", None):
+        for i, kind in enumerate(kinds):
+            if size <= limit:
+                break
+            if kind == drop and lines[i] is not None and lines[i].strip():
+                size -= len(lines[i]) + 1
+                lines[i] = None
+    out = "\n".join(line for line in lines if line is not None)
+    return out if len(out) <= limit else out[:limit].rstrip()
 
 
 def _call_sig(c: ToolCall) -> str:
