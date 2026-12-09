@@ -93,3 +93,14 @@ async def test_plain_text_that_is_not_json_is_left_alone(site):
 def test_json_lines_round_trips():
     data = {"a": [1, {"b": ["x", []]}, None], "c": {}, "中": "文"}
     assert json.loads(C.json_lines(data)) == data
+
+
+def test_links_mode_lists_each_link_once_as_an_absolute_url():
+    """The text of a page has no link targets; links=true is how the model opens a posting from a job board."""
+    from wisp.connectors import page_links
+    raw = ('<html><title>岗位</title><body><a href="/jobs/1">地平线 · <b>AI</b> 实习</a><a href="#top">top</a>'
+           '<a href="javascript:void(0)">j</a><a href="/jobs/1">again</a><a class="x" href="https://o.example/2?a=1&amp;b=2">'
+           'o</a><script>var s = "<a href=/hidden>x</a>"</script></body></html>')
+    assert page_links(raw, "http://h.example/list") == (
+        "# 岗位\nLinks on this page (2):\n- 地平线 · AI 实习: http://h.example/jobs/1\n- o: https://o.example/2?a=1&b=2")
+    assert page_links("<p>plain</p>", "http://h.example/") == "No links on this page."

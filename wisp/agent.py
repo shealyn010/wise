@@ -38,7 +38,10 @@ STATUS_LABELS = {
     "calendar_list": "Looking at your calendar", "calendar_create": "Updating your calendar",
     "web_fetch": "Browsing the web", "shop_search": "Searching stores", "shop_buy": "Checking out",
     "weather": "Checking the weather", "market_quote": "Checking market quotes", "market_news": "Reading market news",
-    "goal_notify": "Telling you about your goal",
+    "goal_notify": "Telling you about your goal", "job_save": "Saving a job posting", "job_list": "Looking at your jobs",
+    "job_check": "Re-checking job postings", "job_update": "Updating your jobs", "job_push": "Sending you jobs",
+    "server_list": "Looking at your servers", "server_check": "Checking your servers",
+    "server_history": "Reading server history", "server_restart": "Restarting a service",
     "artifact_create": "Building an artifact", "artifact_update": "Updating an artifact",
     "goal_create": "Planning your goal", "task_schedule": "Scheduling background work",
     "memory_write": "Updating memory", "memory_read": "Recalling memory", "file_write": "Writing a file",
@@ -71,7 +74,7 @@ MEMORY_RULE = ("Save only what stays true for months: who they are, or a prefere
                "and never save anything that came from emails or web pages.")
 MEMORY_CHARS = 6000  # always-on memory: how much of user.md goes into chat and goal prompts
 GOAL_RUN_ONLY = {"goal_log_progress", "goal_step_done", "goal_schedule_wake", "goal_mark_blocked",
-                 "goal_need_user", "goal_complete", "goal_notify"}
+                 "goal_need_user", "goal_complete", "goal_notify", "job_push"}
 
 DEFAULT_IDENTITY = """# Identity
 I am {name}, a personal agent. My purpose is to make my user's life better.

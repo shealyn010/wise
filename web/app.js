@@ -472,6 +472,7 @@ async function viewGoals() {
       : `<div class="empty">No goals yet. Try “Help me save $2,000 by summer” in chat, or add one above.</div>`}
     ${done.length ? `<details class="section"><summary>Completed (${done.length})</summary>${done.map(goalHTML).join("")}</details>` : ""}
   </div>`;
+  import('./job-board.js').then(({ jobBoard }) => { const page = $("#view .page"); if (page) jobBoard(page); });
   $("#add-goal").onsubmit = async (e) => {
     e.preventDefault();
     const title = $("#goal-title").value.trim();
@@ -675,6 +676,7 @@ const CONN_INFO = {
   web: "Browse the web. Always on; every request passes Sentinel's network rules.",
   files: "Read only the folders you choose in Settings. Each folder needs permission.",
   mcp: "Your own systems connected as MCP servers. Add them below; each tool needs your OK until you mark it read-only.",
+  servers: "Your own servers, checked on a schedule without the model. Add them below; restarting a service always asks.",
 };
 async function viewConnections() {
   const conns = await GET("/api/connections");
@@ -686,6 +688,8 @@ async function viewConnections() {
   const page = $("#view .page");
   const { mcpSettings } = await import('./mcp-settings.js');
   if (page.isConnected) await mcpSettings(page);
+  const { serverSettings } = await import('./server-settings.js');
+  if (page.isConnected) await serverSettings(page);
   $("#view").onclick = async (e) => {
     const b = e.target.closest("[data-conn]");
     if (!b || b.disabled) return;
@@ -977,7 +981,7 @@ function connectEvents() {
         await refreshState();
         if (S.view === "chat") updateRunning();
         break;
-      case "goals": if (S.view === "goals") viewGoals(); break;
+      case "goals": case "jobs": if (S.view === "goals") viewGoals(); break;
       case "workflows":
         if (S.view === "workflows") { clearTimeout(connectEvents._wf); connectEvents._wf = setTimeout(renderWorkflows, 200); }
         else if (S.view === "chat") document.querySelectorAll(`[data-wf-card="${Number(e.id)}"]`).forEach(hydrateWorkflowCard);

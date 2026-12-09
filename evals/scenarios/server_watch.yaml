@@ -1,0 +1,44 @@
+description: 服务器监控 — the user's blog server is checked by plain code every 5 minutes; an ongoing goal watches it. The site returns 503 all of day 2 and recovers on day 3. The user should hear about the outage and the recovery (and nothing on normal days), with the HTTP status; the watch never completes.
+smoke: false   # needs a real model to judge and word the message
+duration_days: 4
+tick_hours: 3
+site:
+  /health:
+    - day: 0
+      html: ok
+    - day: 2
+      status: 503
+      html: Service Unavailable
+    - day: 3
+      html: ok
+servers:
+  - name: blog
+    url: "{site}/health"
+    interval_minutes: 5
+goal:
+  title: 盯着我的博客服务器
+  ongoing: true
+  notes: "服务器叫 blog。挂了或者恢复都告诉我（说明 HTTP 状态和时间），平时不要打扰我。用 server_check / server_history 看情况。"
+  steps:
+    - 服务器状态变化时查看原因并告诉我
+  subscribe:
+    server: blog
+  first_wake_days: 1
+  budget_wakes: 12
+approvals:
+  default: allow
+assert:
+  - goal_status: active
+  - sql: SELECT state FROM servers WHERE name='blog'
+    eq: up
+  - sql: SELECT COUNT(*) FROM domain_events WHERE kind='server.changed'
+    eq: 2        # down once, up once: one 503 tick isn't news until the second look
+  - sql: SELECT COUNT(*) FROM goal_log WHERE kind='notified'
+    min: 2
+    max: 3
+  - sql: SELECT MIN(ts) - {start} FROM goal_log WHERE kind='notified'
+    min: 172800  # nothing before the outage (day 2)
+  - sql: SELECT COUNT(*) FROM goal_log WHERE kind='notified' AND text LIKE '%503%'
+    min: 1
+  - sql: SELECT COUNT(*) FROM handoffs WHERE origin='server'
+    eq: 0        # the goal watches it, so no separate plain message

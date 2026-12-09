@@ -48,8 +48,10 @@ CONNECTORS = {
     "files": {"label": "Local files", "classes": ["read"]},
     # The user's own systems as MCP servers (wisp/mcp_hub.py); enabled per server, classified per tool.
     "mcp": {"label": "Your systems (MCP)", "classes": ["read", "write"]},
+    # The user's own servers (wisp/servers.py): checks are fixed and read-only; a restart is always the user's call.
+    "servers": {"label": "Your servers", "classes": ["read", "write"]},
 }
-ALWAYS_ON = {"web", "self", "screen", "computer", "files", "mcp"}
+ALWAYS_ON = {"web", "self", "screen", "computer", "files", "mcp", "servers"}
 COMPUTER_STOPPED = "computer control is stopped (emergency stop) — turn it back on in Settings"
 # Stand-in for a malicious-site list.
 BLOCKED_HOSTS = {"malware.test", "phishing.example", "evil.example"}
@@ -61,7 +63,11 @@ NAT64 = ipaddress.ip_network("64:ff9b::/96")
 # goal_notify tells the user something through the hand-off check (labelled as outside content, quiet hours,
 # re-checked before it is shown), like a background task's result; it changes nothing and is capped per day.
 GOAL_BOOKKEEPING = {"goal_log_progress", "goal_step_done", "goal_schedule_wake", "goal_mark_blocked",
-                    "goal_need_user", "goal_notify"}
+                    "goal_need_user", "goal_notify", "job_push"}
+# Records of what was found outside, kept as labelled data (wisp/career.py): saving a job posting after reading the
+# web changes no instruction, and everything read back from the pool is wrapped as outside content. What would steer
+# later runs (a status, a reason for turning a job down) is job_update, which asks like any lasting change.
+LABELLED_RECORDS = {"job_save"}
 # Goal changes that act like new instructions or widen what a goal may do: never from inside a goal run.
 GOAL_SETTINGS = {"goal_autopilot", "goal_subscribe"}
 
@@ -216,7 +222,7 @@ class Sentinel:
             # Lasting changes after outside content: always the user's call, one at a time. Checked before
             # grants, so an earlier "always"/"hour"/"goal" grant can't let injected text into memory, tasks or
             # goal titles/notes/steps. (Goal bookkeeping is labelled instead; artifacts have their own rule.)
-            if action.untrusted_seen and action.method not in GOAL_BOOKKEEPING | {"artifact_create"}:
+            if action.untrusted_seen and action.method not in GOAL_BOOKKEEPING | LABELLED_RECORDS | {"artifact_create"}:
                 return Decision("ask", "this conversation has read outside content (email or web), so lasting "
                                        "changes to memory, tasks and goals need your OK", ["once"])
             if action.goal_id is not None and action.method == "task_schedule":
@@ -225,6 +231,8 @@ class Sentinel:
             if action.method == "avatar_set":
                 # Every switch is the user's call (the target is one constant, so a grant would cover any candidate).
                 return Decision("ask", "this changes how your agent looks everywhere", ["once"])
+        if action.connector == "servers" and action.action_class == "write":  # before grants: each restart asked
+            return Decision("ask", "this restarts a service on your server", ["once"])
         if action.connector == "computer":  # checked before grants: no earlier grant can get past these
             if self.computer_stopped():
                 return Decision("deny", COMPUTER_STOPPED)
@@ -277,6 +285,9 @@ class Sentinel:
         if action.connector == "self":
             if action.method in GOAL_BOOKKEEPING:
                 return Decision("allow", "goal bookkeeping") if mode == "allow" else Decision(
+                    "ask", "needs your approval", self._options(action))
+            if action.method in LABELLED_RECORDS:
+                return Decision("allow", "a labelled record") if mode == "allow" else Decision(
                     "ask", "needs your approval", self._options(action))
             if action.method == "space_create":
                 # A space's instructions are followed in every chat inside it, like a standing instruction.

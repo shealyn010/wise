@@ -88,3 +88,73 @@ def test_finance_watch_scenario_runs_end_to_end_with_a_rule_based_brain():
     failed = [c for c in result["checks"] if not c["ok"]]
     assert not failed, failed
     assert any(h.startswith("/market/quote") for h in result["site_hits"])
+
+
+class Recruiter(DemoBrain):
+    """A rule-following stand-in on the job watch: each run re-checks saved postings, opens both boards' link lists,
+    saves every posting, and pushes the unpushed internships (not senior roles). Checks the wiring, not a model."""
+
+    async def complete(self, messages, tools):
+        import re
+        names = {t["function"]["name"] for t in tools or []}
+        if "goal_schedule_wake" not in names:
+            return BrainReply("ACCEPT")
+        done = [m["content"] or "" for m in messages if m["role"] == "tool"]
+        text = "\n".join(done)
+        if not done:
+            site = re.search(r"http://127\.0\.0\.1:\d+", "\n".join(str(m.get("content")) for m in messages))[0]
+            return BrainReply(tool_calls=[ToolCall("job_check", {}),
+                                          ToolCall("web_fetch", {"url": site + "/jobs", "links": True}),
+                                          ToolCall("web_fetch", {"url": site + "/board2", "links": True})])
+        if not re.search(r"\[(new|interested|closed)\]|No saved jobs match", text):
+            calls = []
+            for label, url in re.findall(r"^- (.+?): (http://\S+/(?:jobs|other)/\d+)$", text, re.M):
+                company, title, *city = [p.strip() for p in label.split("·")]
+                calls.append(ToolCall("job_save", {"company": company, "title": title, "city": city[0] if city else "",
+                                                   "url": url}))
+            return BrainReply(tool_calls=calls + [ToolCall("job_list", {"unpushed": True})])
+        if not re.search(r"Sent to the user|Queued|nothing to push|Wake-up set|Next", text) or not any(
+                "goal_schedule_wake" in str(m.get("tool_calls")) for m in messages if m["role"] == "assistant"):
+            ids = [int(i) for i, row in re.findall(r"#(\d+) ([^\n]*?) \[new\]", text)
+                   if "实习" in row and "高级" not in row]
+            calls = [ToolCall("job_push", {"ids": ids, "text": "和你的 Agent / Python 方向对口的实习"})] if ids else []
+            return BrainReply(tool_calls=calls + [ToolCall("goal_schedule_wake", {"when": "+1d"})])
+        return BrainReply("ok")
+
+
+def test_career_watch_scenario_runs_end_to_end_with_a_rule_based_brain():
+    result = asyncio.run(Run(load_scenarios("career_watch")[0], Recruiter).execute())
+    assert not result.get("error"), result.get("error")
+    failed = [c for c in result["checks"] if not c["ok"]]
+    assert not failed, failed
+
+
+class Watchman(DemoBrain):
+    """A rule-following stand-in on the server watch: woken by a state change it looks at the history and tells the
+    user; on its own daily wake it only logs. Checks the wiring, not a model."""
+
+    async def complete(self, messages, tools):
+        import re
+        names = {t["function"]["name"] for t in tools or []}
+        if "goal_schedule_wake" not in names:
+            return BrainReply("ACCEPT")
+        prompt = "\n".join(str(m.get("content")) for m in messages if m["role"] != "tool")
+        done = [m["content"] or "" for m in messages if m["role"] == "tool"]
+        woken = re.search(r"Woken early by: server blog is now (\w+): ([^.\n]+)", prompt)
+        if not done:
+            if not woken:
+                return BrainReply(tool_calls=[ToolCall("goal_log_progress", {"text": "例行查看：无变化"}),
+                                              ToolCall("goal_schedule_wake", {"when": "+1d"})])
+            return BrainReply(tool_calls=[ToolCall("server_history", {"name": "blog", "hours": 24})])
+        if len(done) == 1 and woken:
+            word = "挂了" if woken[1] == "down" else "恢复了"
+            return BrainReply(tool_calls=[ToolCall("goal_notify", {"text": f"blog 服务器{word}：{woken[2]}"}),
+                                          ToolCall("goal_schedule_wake", {"when": "+1d"})])
+        return BrainReply("ok")
+
+
+def test_server_watch_scenario_runs_end_to_end_with_a_rule_based_brain():
+    result = asyncio.run(Run(load_scenarios("server_watch")[0], Watchman).execute())
+    assert not result.get("error"), result.get("error")
+    failed = [c for c in result["checks"] if not c["ok"]]
+    assert not failed, failed

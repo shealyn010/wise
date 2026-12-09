@@ -244,6 +244,31 @@ def shop_buy(db: DB, item_id: str, qty: int = 1) -> dict:
 _TAG = re.compile(r"<(script|style)[^>]*>.*?</\1>|<[^>]+>", re.S | re.I)
 
 
+_A = re.compile(r"<a\b[^>]*?href\s*=\s*[\"']([^\"'#][^\"']*)[\"'][^>]*>(.*?)</a>", re.S | re.I)
+_SCRIPT = re.compile(r"<(script|style)[^>]*>.*?</\1>", re.S | re.I)
+MAX_LINKS = 150
+
+
+def page_links(raw: str, base: str) -> str:
+    """The page's links as "text: absolute URL", once each, http(s) only. Text versions of a page drop hrefs, so
+    without this a model can see a list of postings but not open one (found building the job watch, 2026-12-09)."""
+    from urllib.parse import urljoin
+    title = re.search(r"<title[^>]*>(.*?)</title>", raw, re.S | re.I)
+    head = f"# {html.unescape(title.group(1).strip())}\n" if title else ""
+    seen, out = set(), []
+    for href, inner in _A.findall(_SCRIPT.sub(" ", raw)):
+        url = urljoin(base, html.unescape(href.strip()))
+        if not url.startswith(("http://", "https://")) or url in seen:
+            continue
+        seen.add(url)
+        text = re.sub(r"\s+", " ", html.unescape(_TAG.sub(" ", inner))).strip()[:120] or "(no text)"
+        out.append(f"- {text}: {url}")
+    if not out:
+        return head + "No links on this page."
+    more = f"\n…and {len(out) - MAX_LINKS} more" if len(out) > MAX_LINKS else ""
+    return head + f"Links on this page ({len(out)}):\n" + "\n".join(out[:MAX_LINKS]) + more
+
+
 def html_to_text(raw: str) -> str:
     title = re.search(r"<title[^>]*>(.*?)</title>", raw, re.S | re.I)
     text = html.unescape(_TAG.sub(" ", raw))
@@ -328,11 +353,15 @@ def readable(body: str, ctype: str) -> str:
 
 
 async def web_fetch(url: str, headers: dict[str, str] | None = None, method: str = "GET",
-                    body: str | None = None, max_chars: int = 6000, start: int = 0) -> str:
+                    body: str | None = None, max_chars: int = 6000, start: int = 0, links: bool = False) -> str:
     async with httpx.AsyncClient(timeout=20, follow_redirects=False,
                                  headers={"User-Agent": "WispAgent/0.1 (+personal agent)"}) as client:
         resp = await client.request(method, url, headers=headers or {}, content=body)
-    text = readable(decode_body(resp.content, resp.charset_encoding), resp.headers.get("content-type", ""))
+    decoded = decode_body(resp.content, resp.charset_encoding)
+    if links:
+        text = page_links(decoded, url)
+    else:
+        text = readable(decoded, resp.headers.get("content-type", ""))
     if resp.is_redirect:
         text = f"(redirect to {resp.headers.get('location')} — fetch that URL explicitly if needed)"
     head = f"HTTP {resp.status_code} {url}\n"

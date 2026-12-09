@@ -12,7 +12,7 @@ from typing import Any, Awaitable, Callable
 from urllib.parse import urlparse
 
 from . import connectors as C
-from . import handoff
+from . import career, handoff, servers
 from .clip import clip
 from .db import DB
 from .events import EventBus
@@ -333,7 +333,8 @@ async def h_web_fetch(ctx, a):
     headers = {k: inject(v) for k, v in (a.get("headers") or {}).items()}
     body = inject(a["body"]) if a.get("body") is not None else None
     out = await C.web_fetch(url, headers=headers, method=str(a.get("method", "GET")).upper(), body=body,
-                            start=max(int(a.get("start") or 0), 0), max_chars=max(6000, C.NESTED_FETCH_CHARS.get()))
+                            start=max(int(a.get("start") or 0), 0), max_chars=max(6000, C.NESTED_FETCH_CHARS.get()),
+                            **({"links": True} if a.get("links") else {}))
     # Never hand real credentials back to the model, even if the site echoes them.
     return ctx.sentinel.redact_secrets(out.replace(url, a["url"]))
 
@@ -1391,6 +1392,12 @@ async def h_goal_notify(ctx, a):
             "discarded": "Not sent: the re-check found it no longer holds."}.get(status, f"Queued ({status}).")
 
 
+async def h_job_push(ctx, a):
+    if _in_goal_run(ctx) is None:
+        return "ERROR: job_push only works while advancing a goal; in a chat, just tell the user"
+    return await career.push(ctx, a, h_goal_notify)
+
+
 async def h_goal_autopilot(ctx, a):
     goal = ctx.db.get("goals", int(a["goal_id"]))
     if goal is None or goal["parent_id"] is not None:
@@ -1414,6 +1421,15 @@ async def h_goal_subscribe(ctx, a):
     goal = ctx.db.get("goals", int(a["goal_id"]))
     if goal is None or goal["parent_id"] is not None:
         return f"ERROR: no top-level goal #{a['goal_id']}"
+    if a.get("server"):  # one of the user's servers changed state (wisp/servers.py)
+        name = str(a["server"]).strip()
+        if name != "*" and not ctx.db.one("SELECT 1 FROM servers WHERE lower(name)=lower(?)", (name,)):
+            return f"ERROR: no server named {name!r} (see server_list)"
+        sid = add_subscription(ctx.db, "goal", goal["id"], name, None, a.get("debounce_minutes") or 1,
+                               event="server.changed")
+        ctx.bus.publish("goals")
+        return (f"Subscription #{sid}: goal #{goal['id']} wakes when " + ("any server" if name == "*" else name)
+                + " goes down, degrades or comes back" + ("" if goal["autopilot"] else " (once autopilot is on)") + ".")
     sid = add_subscription(ctx.db, "goal", goal["id"], a.get("sender"), a.get("keywords"), a.get("debounce_minutes"))
     ctx.bus.publish("goals")
     return (f"Subscription #{sid}: goal #{goal['id']} wakes when a matching email arrives"
@@ -1421,12 +1437,12 @@ async def h_goal_subscribe(ctx, a):
 
 
 def add_subscription(db: DB, owner_kind: str, owner_id: int, sender=None, keywords=None,
-                     debounce_minutes=None) -> int:
+                     debounce_minutes=None, event: str = "mail.received") -> int:
     if isinstance(keywords, str):
         keywords = keywords.split(",")
     words = [str(k).strip().lower()[:60] for k in (keywords or []) if str(k).strip()][:10]
     minutes = max(1, min(int(debounce_minutes or 30), 1440))
-    return db.insert("subscriptions", owner_kind=owner_kind, owner_id=owner_id, event="mail.received",
+    return db.insert("subscriptions", owner_kind=owner_kind, owner_id=owner_id, event=event,
                      match_sender=str(sender or "").strip().lower()[:200], match_keywords=",".join(words),
                      debounce_seconds=minutes * 60, created=db.clock.now())
 
@@ -1532,10 +1548,55 @@ def build_tools() -> dict[str, Tool]:
              "keyword such as a company or sector. Each line has its time and link. Prefer this to news websites.",
              _obj({"keyword": S, "limit": {"type": "integer", "minimum": 1, "maximum": finance.MAX_NEWS}}),
              finance.news, None, untrusted=True, validate=finance.validate_news),
+        Tool("job_save", "Save a job posting to the user's job pool (their own job search). Deduped on company + title "
+             "+ city: a repeat adds the link as another source and reports a changed JD. url: the posting's own page, "
+             "not the list it was found on (web_fetch links=true on the list gives each posting's link); jd: the "
+             "posting's duties and requirements as written (if the page says it's taken down, include that: the job "
+             "is closed); fit: one line on how it matches the user. Never applies for anything.",
+             _obj({"company": S, "title": S, "city": S, "url": S, "jd": S, "source": S, "fit": S},
+                  ["company", "title"]), career.save,
+             _act("self", "job_save", "write", "jobs", lambda a: f"Save the job {a.get('company')} · {a.get('title')}"),
+             validate=career.validate_save),
+        Tool("job_list", "List saved jobs. status: one of new, interested, applied, interview, offer, declined, "
+             "rejected, closed, or 'open' for all still in play; unpushed=true for jobs not yet sent to the user. "
+             "Also lists the user's reasons for jobs they turned down: use them when judging fit.",
+             _obj({"status": S, "unpushed": {"type": "boolean"}, "query": S, "limit": I}), career.list_jobs,
+             None, untrusted=True),
+        Tool("job_check", "Re-open saved postings (ids, or else the open ones checked longest ago, up to 8) to see "
+             "whether they were taken down or their JD changed; records what it finds.",
+             _obj({"ids": {"type": "array", "items": I, "minItems": 1, "maxItems": 20}}), career.check, None, untrusted=True),
+        Tool("job_update", "Record the user's own decision on jobs: status (interested, applied, interview, offer, "
+             "declined, rejected, closed), the reason when they turn one down, or notes. Only on the user's word.",
+             _obj({"ids": {"type": "array", "items": I, "minItems": 1, "maxItems": 20}, "status": S, "reason": S, "notes": S}, ["ids"]), career.update,
+             _act("self", "job_update", "write", "jobs",
+                  lambda a: f"Mark job(s) {', '.join(f'#{i}' for i in a.get('ids') or [])}"
+                            + (f" {a['status']}" if a.get("status") else "")
+                            + (f" ({a['reason']})" if a.get("reason") else "")),
+             validate=career.validate_update),
+        Tool("server_list", "The user's servers (only the user adds them): state, what is checked, the last look.",
+             _obj({}), servers.h_list, _act("servers", "list", "read", "servers", "List your servers")),
+        Tool("server_check", "Check the user's servers now (name, or all): HTTP status and latency, certificate, "
+             "and over ssh load, memory, disk and the listed services; with break-in watch on, also signs of an intrusion "
+             "against the user's accepted baseline (SECURITY: lines; state 'alert' until the user accepts them). Fixed "
+             "read-only checks. Report SECURITY findings plainly to the user; you can't clear them, only the user can.",
+             _obj({"name": S}), servers.h_check,
+             _act("servers", "check", "read", lambda a: a.get("name") or "all", "Check your servers"),
+             validate=servers.validate_name),
+        Tool("server_history", "A server's state changes and latest check over the last hours (default 24).",
+             _obj({"name": S, "hours": I}, ["name"]), servers.h_history,
+             _act("servers", "history", "read", lambda a: a.get("name", ""), "Read a server's check history"),
+             validate=servers.validate_name),
+        Tool("server_restart", "Restart one of the services the user listed for a server (always needs their OK). "
+             "If it reports UNKNOWN, run server_check before trying again.",
+             _obj({"name": S, "service": S}, ["name", "service"]), servers.h_restart,
+             _act("servers", "restart", "write", lambda a: f"{a.get('name')}/{a.get('service')}",
+                  lambda a: f"Restart {a.get('service')} on {a.get('name')}"),
+             validate=servers.validate_name),
         Tool("web_fetch", "Fetch a web page or call a web API. Use surrogate tokens from secret_list in headers. "
-             "Pages are cut at 6000 characters; the cut says which start to pass to read on.",
+             "Pages are cut at 6000 characters; the cut says which start to pass to read on. The page text has no "
+             "link targets: links=true returns the page's links instead (text: URL), to open one.",
              _obj({"url": S, "method": S, "headers": {"type": "object"}, "body": S,
-                   "start": {"type": "integer", "minimum": 0}}, ["url"]), h_web_fetch,
+                   "start": {"type": "integer", "minimum": 0}, "links": {"type": "boolean"}}, ["url"]), h_web_fetch,
              None, untrusted=True, validate=_need_safe_url),
         Tool("shop_search", "Search products in connected stores.", _obj({"query": S}, ["query"]),
              h_shop_search, _act("shop", "search", "read")),
@@ -1701,10 +1762,13 @@ def build_tools() -> dict[str, Tool]:
              _act("self", "mail_unmute", "write", lambda a: "mail-mutes", lambda a: f"Remove mail mute rule #{a.get('id')}")),
         Tool("mail_mute_list", "List the email mute rules.", _obj({}), h_mail_mute_list),
         Tool("goal_subscribe", "Wake a top-level goal early when a matching email arrives (sender substring "
-                               "and/or keywords; debounced).",
-             _obj({"goal_id": I, "sender": S, "keywords": {"type": "array", "items": S}, "debounce_minutes": I},
-                  ["goal_id"]), h_goal_subscribe,
-             _goal_act("goal_subscribe", lambda a: f"Wake goal #{a.get('goal_id')} on new email"
+                               "and/or keywords; debounced), or with server='name' (or '*') when one of the user's "
+                               "servers goes down, degrades or comes back.",
+             _obj({"goal_id": I, "sender": S, "keywords": {"type": "array", "items": S}, "debounce_minutes": I,
+                   "server": S}, ["goal_id"]), h_goal_subscribe,
+             _goal_act("goal_subscribe", lambda a: (f"Wake goal #{a.get('goal_id')} when server {a['server']} "
+                                                    "changes state") if a.get("server") else
+                       f"Wake goal #{a.get('goal_id')} on new email"
                        + (f" from {a['sender']}" if a.get("sender") else "")
                        + (f" mentioning {', '.join(map(str, a['keywords']))}" if a.get("keywords") else ""),
                        target=lambda ctx, a: f"goal:{a.get('goal_id')}")),
@@ -1735,6 +1799,12 @@ def build_tools() -> dict[str, Tool]:
              _obj({"text": S}, ["text"]), h_goal_notify,
              _goal_act("goal_notify", lambda a: f"Tell the user: {str(a.get('text', ''))[:120]}"),
              validate=_need_text("text", 2000)),
+        Tool("job_push", "Tell the user about new matching jobs from the pool (ids from job_list unpushed=true) and "
+                         "mark them sent, so no job reaches them twice. text: why these fit. Counts as a goal_notify.",
+             _obj({"ids": {"type": "array", "items": I, "minItems": 1, "maxItems": 10}, "text": S},
+                  ["ids", "text"]), h_job_push,
+             _goal_act("job_push", lambda a: f"Send the user job(s) {', '.join(f'#{i}' for i in a.get('ids') or [])}"),
+             validate=career.validate_push),
         Tool("goal_complete", "Finish the goal you are advancing (all steps must be done).",
              _obj({"summary": S}), h_goal_complete,
              _goal_act("goal_complete", lambda a: f"Mark this goal complete: {str(a.get('summary', ''))[:120]}")),

@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import avatar, connectors, feed, habits, handoff, ideas, proactive, todos, trace
+from . import avatar, career, connectors, feed, habits, handoff, ideas, proactive, servers, todos, trace
 from .agent import Agent, workspace_listing
 from .brain import Brain, DemoBrain, OpenAIBrain, RoutedBrain
 from .clock import Clock, available_zones, resolve_tz
@@ -694,6 +694,115 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         await agent.mcp.remove(sid)
         db.log("settings", f"Removed MCP server “{s['name']}”")
         return {"ok": True}
+
+    # -- the user's servers (wisp/servers.py): only the user adds or changes them ----------------------------------
+    def _server_view(s: dict) -> dict:
+        last = db.one("SELECT ts, state, summary FROM server_checks WHERE server_id=? ORDER BY id DESC LIMIT 1",
+                      (s["id"],))
+        watched = db.one("SELECT COUNT(*) n FROM subscriptions WHERE event='server.changed' AND match_sender IN "
+                         "('', '*', ?)", (s["name"].lower(),))["n"]
+        return {**{k: v for k, v in s.items() if k not in ("baseline", "snapshot")}, "last": last,
+                "watched_by_goals": watched, "alerts": json.loads(s["alerts"] or "[]"),
+                "baseline_set": bool(s["baseline"])}
+
+    def _server_fields(data: dict, old: dict | None = None) -> dict:
+        merged = {**(old or {}), **{k: data[k] for k in ("name", "url", "ssh", "ssh_key", "services",
+                                                          "interval_minutes", "security") if k in data}}
+        merged["security"] = 1 if merged.get("security") and merged.get("ssh") else 0
+        merged["services"] = ",".join(u.strip() for u in str(merged.get("services") or "").split(",") if u.strip())
+        err = servers.validate_server(merged)
+        if err:
+            raise HTTPException(400, err)
+        return {"name": merged["name"], "url": str(merged.get("url") or "").strip(),
+                "ssh": str(merged.get("ssh") or "").strip(), "ssh_key": str(merged.get("ssh_key") or "").strip()[:500],
+                "services": merged["services"], "interval_minutes": int(merged.get("interval_minutes") or 5),
+                "security": merged["security"]}
+
+    @app.get("/api/servers")
+    def servers_list():
+        return [_server_view(s) for s in db.all("SELECT * FROM servers ORDER BY id")]
+
+    @app.post("/api/servers")
+    def servers_add(data: dict = Body(...)):
+        fields = _server_fields(data)
+        if db.one("SELECT 1 FROM servers WHERE lower(name)=lower(?)", (fields["name"],)):
+            raise HTTPException(400, f"a server named {fields['name']} already exists")
+        sid = db.insert("servers", **fields, created=db.clock.now(), next_check=db.clock.now())
+        db.log("settings", f"Added server “{fields['name']}”")
+        agent.bus.publish("servers")
+        return _server_view(db.get("servers", sid))
+
+    @app.patch("/api/servers/{sid}")
+    def servers_edit(sid: int, data: dict = Body(...)):
+        s = need(db.get("servers", sid), "server")
+        changes = _server_fields(data, s) if set(data) - {"enabled"} else {}
+        if "enabled" in data:
+            changes["enabled"] = _bool01(data, "enabled")
+        if changes:
+            db.update("servers", sid, **changes, next_check=db.clock.now())
+        agent.bus.publish("servers")
+        return _server_view(db.get("servers", sid))
+
+    @app.delete("/api/servers/{sid}")
+    def servers_delete(sid: int):
+        s = need(db.get("servers", sid), "server")
+        db.execute("DELETE FROM server_checks WHERE server_id=?", (sid,))
+        db.execute("DELETE FROM servers WHERE id=?", (sid,))
+        db.log("settings", f"Removed server “{s['name']}”")
+        agent.bus.publish("servers")
+        return {"ok": True}
+
+    @app.post("/api/servers/{sid}/check")
+    async def servers_check_now(sid: int):
+        s = need(db.get("servers", sid), "server")
+        await servers.check(db, s, manual=True)
+        agent.bus.publish("servers")
+        return _server_view(db.get("servers", sid))
+
+    @app.post("/api/servers/{sid}/accept")
+    def servers_accept(sid: int):
+        """The user's word that the open security alerts were them: what the server looks like now becomes normal."""
+        s = need(db.get("servers", sid), "server")
+        servers.accept(db, s)
+        agent.bus.publish("servers")
+        return _server_view(db.get("servers", sid))
+
+    @app.get("/api/servers/{sid}/checks")
+    def servers_checks(sid: int, limit: int = 50):
+        need(db.get("servers", sid), "server")
+        return db.all("SELECT id, ts, state, summary FROM server_checks WHERE server_id=? ORDER BY id DESC LIMIT ?",
+                      (sid, max(1, min(limit, 500))))
+
+    # -- the job pool (wisp/career.py) --------------------------------------------------------------------------
+    @app.get("/api/jobs")
+    def jobs_list(status: str = ""):
+        where = "WHERE status=?" if status else ""
+        rows = db.all(f"SELECT * FROM jobs {where} ORDER BY id DESC LIMIT 500", (status,) if status else ())
+        return {"jobs": rows, **career.summary(db)}
+
+    @app.get("/api/jobs/{jid}/events")
+    def jobs_events(jid: int):
+        need(db.get("jobs", jid), "job")
+        return db.all("SELECT * FROM job_events WHERE job_id=? ORDER BY id", (jid,))
+
+    @app.patch("/api/jobs/{jid}")
+    def jobs_edit(jid: int, data: dict = Body(...)):
+        j = need(db.get("jobs", jid), "job")
+        changes = {}
+        if "status" in data:
+            if data["status"] not in career.STATUSES:
+                raise HTTPException(400, "status must be one of " + ", ".join(career.STATUSES))
+            changes["status"] = data["status"]
+        for f in ("reason", "notes"):
+            if f in data:
+                changes[f] = _str(data, f, max_len=1000) or ""
+        if changes:
+            db.update("jobs", jid, **changes, updated=db.clock.now())
+            career.log(db, jid, "status" if "status" in changes else "note",
+                       f"by you: {j['status']} → {changes.get('status', j['status'])}"
+                       + (f" ({changes['reason']})" if changes.get("reason") else ""))
+            agent.bus.publish("jobs")
+        return db.get("jobs", jid)
 
     @app.get("/api/secrets")
     def secrets_list():

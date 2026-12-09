@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import re
 
-from . import habits, handoff, holidays, proactive, reminders, repeat
+from . import habits, handoff, holidays, proactive, reminders, repeat, servers
 from .agent import Agent
 from .clip import clip
 from .connectors import mail_matches
@@ -52,6 +52,7 @@ class Scheduler:
         self.lookback = LookBack(db, agent)
         self._syncing = False  # a holiday-calendar fetch is in flight
         self.checkin = CheckIn(db, agent)
+        self.checking: set[int] = set()  # servers with a check in flight
 
     def start(self) -> None:
         if self._task is None:
@@ -102,6 +103,8 @@ class Scheduler:
         blocks no other."""
         now = now or self.db.clock.now()
         await reminders.fire_due(self.agent, now)  # instant, no model run: before anything slower
+        if servers.due(self.db, now):  # plain checks, no model; a real change becomes a server.changed event
+            await servers.poll(self.agent, now, self.checking)
         self.process_events(now)
         if self.db.one("SELECT 1 FROM handoffs WHERE status IN ('waiting','pending') LIMIT 1") and (
                 proactive.in_window(self.db) or self.db.one("SELECT 1 FROM handoffs WHERE status='pending' LIMIT 1")):
@@ -160,27 +163,36 @@ class Scheduler:
                 for sub in self.db.all("SELECT * FROM subscriptions WHERE event='mail.received' ORDER BY id"):
                     if mail_matches(sub, mail):
                         self._fire(sub, f"new email #{mail['id']} matched subscription #{sub['id']}", now)
+            elif ev["kind"] == "server.changed" and (chk := self.db.get("server_checks", ev["ref_id"])):
+                server = self.db.get("servers", chk["server_id"])
+                subs = [s for s in self.db.all("SELECT * FROM subscriptions WHERE event='server.changed' ORDER BY id")
+                        if server and servers.matches(s, server)]
+                woke = [self._fire(sub, f"server {server['name']} is now {chk['state']}: {chk['summary'][:200]}", now)
+                        for sub in subs]
+                if server and not any(woke):  # nobody's goal watches it (or none can run): a plain message
+                    servers.notify_unwatched(self.agent, chk, server)
             self.db.update("domain_events", ev["id"], processed=1)
         return len(events)
 
-    def _fire(self, sub: dict, reason: str, now: float) -> None:
+    def _fire(self, sub: dict, reason: str, now: float) -> bool:
+        """Wake the owner early. True when it will run (now or folded into a pending wake-up)."""
         goal = sub["owner_kind"] == "goal"
         table, col = ("goals", "next_wake_at") if goal else ("tasks", "next_run")
         owner = self.db.get(table, sub["owner_id"])
         if owner is None or owner["created"] > sub["created"]:  # gone, or a newer owner reusing the id
             self.db.execute("DELETE FROM subscriptions WHERE id=?", (sub["id"],))
-            return
+            return False
         if goal and not (owner["autopilot"] and owner["status"] == "active" and owner["run_state"] == "active"):
-            return
+            return False
         if not goal and not owner["enabled"]:
-            return
+            return False
         if owner["wake_reason"]:  # an event wake-up is already pending: fold this one in (debounce)
             self.db.update(table, owner["id"], wake_reason=(owner["wake_reason"] + "; " + reason)[:500])
-            return
+            return True
         key = f"wake:{sub['owner_kind']}:{owner['id']}"
         if self.db.one("SELECT COUNT(*) n FROM activity WHERE kind='event' AND run_id=? AND ts>?",
                        (key, now - 86400))["n"] >= EVENT_WAKES_PER_DAY:
-            return  # each event wake spends budget: a flood of matching mail must not burn it all
+            return False  # each event wake spends budget: a flood of matching mail must not burn it all
         # Debounce per owner, not per subscription: several subscriptions can't multiply the rate.
         last = self.db.one("SELECT MAX(last_fired) m FROM subscriptions WHERE owner_kind=? AND owner_id=?",
                            (sub["owner_kind"], owner["id"]))["m"]
@@ -191,6 +203,7 @@ class Scheduler:
         self.db.log("event", f"{reason[:1].upper() + reason[1:]}: waking “{owner['title']}”", key,
                     **({"goal_id": owner["id"]} if goal else {"task_id": owner["id"]}))
         self.agent.bus.publish("goals" if goal else "tasks")
+        return True
 
     def _last_result_context(self, task: dict) -> tuple[str, bool, bool]:
         """What the previous run found, fed back so this run can tell what's new.

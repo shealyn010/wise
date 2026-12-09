@@ -112,7 +112,7 @@ class FixtureSite:
                 # A page is HTML, or JSON (`json:`) for an API such as the market data the finance tools read.
                 is_json = "json" in page
                 body = (json.dumps(page["json"]) if is_json else page["html"]).encode()
-                self.send_response(200 if versions else 404)
+                self.send_response(page.get("status", 200) if versions else 404)  # e.g. a server that is down
                 self.send_header("Content-Type", "application/json" if is_json else "text/html; charset=utf-8")
                 self.end_headers()
                 self.wfile.write(body)
@@ -163,6 +163,8 @@ class Run:
         self.site = site
         spec = _fill(spec, {"site": site.url if site else "", "start": str(START.timestamp())})
         self.spec = spec
+        if site:
+            site.pages = spec["site"]  # pages can link to each other with {site}
         cfg = Config(data_dir=tmp, scheduler_enabled=False, allow_private_egress=site is not None)
         self.clock = SimClock(START.timestamp())
         app = create_app(cfg, self.make(), self.clock)
@@ -245,6 +247,9 @@ class Run:
             db.update("profile", 1, proactivity=seed["proactivity"])
         if seed.get("proactive"):  # push window, check-in times, look-back (see wisp/proactive.py)
             proactive.put(db, seed["proactive"])
+        for srv in spec.get("servers", []):  # the user's own servers (wisp/servers.py), checked without a model
+            db.insert("servers", name=srv["name"], url=srv.get("url", ""), services=srv.get("services", ""),
+                      interval_minutes=srv.get("interval_minutes", 5), created=now, next_check=now)
         if g := spec.get("goal"):
             gid = create_goal(db, g["title"], g.get("steps", []), g.get("category", "Personal"), None, g.get("notes", ""),
                               bool(g.get("ongoing")))
@@ -253,7 +258,12 @@ class Run:
                           budget_tokens=g.get("budget_tokens", 0),
                           next_wake_at=now + float(g.get("first_wake_days", 0)) * 86400)
             if sub := g.get("subscribe"):
-                add_subscription(db, "goal", gid, sub.get("sender"), sub.get("keywords"), sub.get("debounce_minutes"))
+                if sub.get("server"):
+                    add_subscription(db, "goal", gid, sub["server"], None, sub.get("debounce_minutes", 1),
+                                     event="server.changed")
+                else:
+                    add_subscription(db, "goal", gid, sub.get("sender"), sub.get("keywords"),
+                                     sub.get("debounce_minutes"))
             self.goal_id = gid
         else:
             self.goal_id = None

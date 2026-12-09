@@ -105,6 +105,15 @@ class GoalRunner:
             if goal["budget_tokens"]:
                 budget += f" Tokens used so far: {goal['tokens_used']} of {goal['budget_tokens']}."
             lines.append(f"Budget: {budget}")
+        # What wakes it without a schedule. Found in a real run (2026-12-09): not knowing it would be woken when the
+        # server changed, the model polled every hour and spent the week's wake-ups in a day.
+        subs = self.db.all("SELECT * FROM subscriptions WHERE owner_kind='goal' AND owner_id=? ORDER BY id", (gid,))
+        if subs:
+            lines.append("Wakes on its own (no need to poll for these; they don't use the wake-up budget):")
+            lines += [f"- when server {s['match_sender'] or 'any'} goes down, degrades or comes back"
+                      if s["event"] == "server.changed" else
+                      "- when an email arrives" + (f" from {s['match_sender']}" if s["match_sender"] else "")
+                      + (f" mentioning {s['match_keywords']}" if s["match_keywords"] else "") for s in subs]
         lines.append("Recent progress log (oldest first):")
         if not log:
             lines.append("(empty: this is the first run)")
@@ -125,7 +134,9 @@ class GoalRunner:
             if reason := self._over_budget(goal):
                 self._block(goal, reason)
                 return None
-            if goal["ongoing"] and self._rest(goal):
+            # A week's budget rests scheduled wake-ups only: something that happened (an email, a server going
+            # down) still gets its run, capped per day by the scheduler, like for every other goal.
+            if goal["ongoing"] and not goal["wake_reason"] and self._rest(goal):
                 return None
             now = self.db.clock.now()
             reason = goal["wake_reason"]
@@ -138,8 +149,10 @@ class GoalRunner:
             self.db.update("goals", goal_id, wakes_used=used, next_wake_at=None, wake_reason="")
             goal = self.db.get("goals", goal_id)
             extra, untrusted = self.state_prompt(goal)
-            if reason:  # composed by Wisp from ids only, so it is trusted text
-                extra += f"\n\nWoken early by: {reason}. Read it with mail_read if it matters."
+            if reason:  # composed by Wisp from ids and its own measurements, so it is trusted text
+                extra += (f"\n\nWoken early by: {reason}. "
+                          + ("Look closer with server_check / server_history." if reason.startswith("server ")
+                             else "Read it with mail_read if it matters."))
             run_id = uuid.uuid4().hex[:12]
             grun = self.db.insert("goal_runs", goal_id=goal_id, run_id=run_id, trigger=trigger, started=now,
                                   untrusted=int(untrusted))

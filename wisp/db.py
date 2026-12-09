@@ -227,6 +227,34 @@ CREATE TABLE IF NOT EXISTS side_effects (
 CREATE TABLE IF NOT EXISTS accessible_folders (
     id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, identity TEXT NOT NULL, created REAL NOT NULL
 );
+-- Job search (wisp/career.py): postings the agent keeps for the user's own search, deduped on company+title+city.
+CREATE TABLE IF NOT EXISTS jobs (
+    id INTEGER PRIMARY KEY, dedupe_key TEXT NOT NULL UNIQUE, company TEXT NOT NULL, title TEXT NOT NULL,
+    city TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', other_urls TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '', jd TEXT NOT NULL DEFAULT '', jd_hash TEXT NOT NULL DEFAULT '',
+    fit TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'new', reason TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '', untrusted INTEGER NOT NULL DEFAULT 1, pushed_at REAL, first_seen REAL NOT NULL,
+    last_checked REAL, changed_at REAL, closed_at REAL, updated REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS job_events (
+    id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL DEFAULT '',
+    run_id TEXT NOT NULL DEFAULT '', ts REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_job_events_job ON job_events(job_id);
+-- The user's own servers (wisp/servers.py): only the user adds them; checks run without a model.
+CREATE TABLE IF NOT EXISTS servers (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, url TEXT NOT NULL DEFAULT '', ssh TEXT NOT NULL DEFAULT '',
+    ssh_key TEXT NOT NULL DEFAULT '', services TEXT NOT NULL DEFAULT '', interval_minutes INTEGER NOT NULL DEFAULT 5,
+    enabled INTEGER NOT NULL DEFAULT 1, state TEXT NOT NULL DEFAULT 'unknown', state_since REAL,
+    fails INTEGER NOT NULL DEFAULT 0, last_check REAL, next_check REAL, created REAL NOT NULL,
+    security INTEGER NOT NULL DEFAULT 0, baseline TEXT NOT NULL DEFAULT '', alerts TEXT NOT NULL DEFAULT '',
+    snapshot TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS server_checks (
+    id INTEGER PRIMARY KEY, server_id INTEGER NOT NULL, ts REAL NOT NULL, state TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ix_server_checks ON server_checks(server_id, ts);
 """
 
 JSON_COLUMNS = {"meta", "detail", "params", "options", "refs", "depends_on", "resources"}
@@ -290,6 +318,10 @@ class DB:
                         "ALTER TABLE grants ADD COLUMN goal_id INTEGER",
                         # P2: was this message written after outside content was read? -1 = unknown (older rows)
                         "ALTER TABLE messages ADD COLUMN untrusted INTEGER NOT NULL DEFAULT -1",
+                        "ALTER TABLE servers ADD COLUMN security INTEGER NOT NULL DEFAULT 0",
+                        "ALTER TABLE servers ADD COLUMN baseline TEXT NOT NULL DEFAULT ''",
+                        "ALTER TABLE servers ADD COLUMN alerts TEXT NOT NULL DEFAULT ''",
+                        "ALTER TABLE servers ADD COLUMN snapshot TEXT NOT NULL DEFAULT ''",
                         # P3: why the next run happens early (an event), built by Wisp itself: trusted text.
                         "ALTER TABLE goals ADD COLUMN wake_reason TEXT NOT NULL DEFAULT ''",
                         "ALTER TABLE tasks ADD COLUMN wake_reason TEXT NOT NULL DEFAULT ''",
