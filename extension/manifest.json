@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Wisp 只读浏览器",
+  "version": "0.1.0",
+  "minimum_chrome_version": "120",
+  "description": "为本机 Wisp 打开指定网页、读取文字并关闭标签页。网站由你逐个授权。",
+  "permissions": ["tabs", "scripting", "storage", "alarms"],
+  "optional_host_permissions": ["https://*/*", "http://127.0.0.1/*"],
+  "background": {"service_worker": "background.mjs", "type": "module"},
+  "action": {"default_popup": "popup.html"}
+}

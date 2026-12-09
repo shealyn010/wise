@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>Wisp 只读浏览器</title>
+<body style="min-width:340px;max-width:640px;font:15px/1.6 system-ui;padding:16px">
+<h2>Wisp 只读浏览器</h2>
+<p>只打开 Wisp 指定的网页、读文字、关标签页。登录和验证由你自行完成。</p>
+<div id="pairing"><label>本机 Wisp 地址 <input id="base" value="http://127.0.0.1:8000"></label><br>
+<label>一次性配对码 <input id="code" autocomplete="off"></label><button id="pair">配对</button></div>
+<p id="status" role="status"></p><div id="sites"></div><button id="disconnect">清除本地配对</button>
+<script type="module" src="popup.mjs"></script></body></html>

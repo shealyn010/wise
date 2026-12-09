@@ -317,7 +317,7 @@ function renderMessage(m) {
     return `<div class="avatar-card"><img src="/api/avatars/${id}/image" alt=""><div><b>${esc(m.content)}</b><br><span class="faint">Avatar candidate #${id}</span><br>
       <button data-avatar-use="${id}" ${live ? "disabled" : ""}>${live ? "In use" : "Use this avatar"}</button></div></div>`;
   }
-  if (m.kind === "browser_site") return `<div class="habit-card"><span data-no-i18n>${esc(m.content)}</span><div class="row"><button class="primary" data-browser-add="${esc(m.meta.domain || "")}">${m.meta.mode === 'login' ? tr('Open window to log in again') : `Add ${esc(m.meta.domain || "")} and open the login window`}</button></div><div class="faint" data-browser-note></div></div>`;
+  if (m.kind === "browser_site") return `<div class="habit-card"><span data-no-i18n>${esc(m.content)}</span><div class="row"><button class="primary" data-browser-add="${esc(m.meta.domain || "")}">${S.state?.browser_extension?.online ? `${tr('Authorize in your browser')} ${esc(m.meta.domain || '')}` : m.meta.mode === 'login' ? tr('Open window to log in again') : `Add ${esc(m.meta.domain || "")} and open the login window`}</button></div><div class="faint" data-browser-note></div></div>`;
   if (m.kind === "options") return `<div class="options"><span>${esc(m.content)}</span><div class="row">${(m.meta.options || []).map((o) => `<button data-option="${esc(o)}">${esc(o)}</button>`).join("")}</div></div>`;
   // A reminder is the user's own words at the time they chose: one plain line, no "from your task" label or feedback.
   if (m.kind === "proactive" && m.meta.origin === "reminder") return `<div class="msg proactive"><div class="md">${md(m.content)}</div></div>`;
@@ -439,8 +439,8 @@ async function addBrowserSite(button, domain) {
   const note = button.closest('.habit-card').querySelector("[data-browser-note]");
   button.disabled = true;
   try {
-    await openBrowserSite(domain, GET, POST);
-    note.textContent = tr("Log in yourself, then close all Wisp Chrome windows. I will continue automatically.");
+    const site = await openBrowserSite(domain, GET, POST);
+    note.textContent = tr(site.extension ? 'Confirm the website permission in the extension tab, log in yourself, then close the login tab to continue.' : "Log in yourself, then close all Wisp Chrome windows. I will continue automatically.");
   } catch (err) { note.textContent = tr(err.message); }
   finally { button.disabled = false; }
 }
@@ -1033,6 +1033,7 @@ function connectEvents() {
       case "message_deleted": $(`[data-mid="${e.id}"]`)?.remove(); break;
       case "approval": updateTickets(e.approval); break;
       case "status":
+        if (S.state) { S.state.status = e.text; S.state.busy = e.busy; }
         setStatus(e.text, e.busy);
         if (S.view === "chat") updateRunning();
         break;
@@ -1050,6 +1051,7 @@ function connectEvents() {
       case "artifact": if (S.view === "library") viewLibrary(); break;
       case "threads": case "profile": refreshState(); break;
       case "tasks": refreshState(); break;
+      case "browser": refreshState(); break;
       case "computer": if (S.view === "settings") viewSettings(); break;
     }
     if (!$("#drawer").hidden && ["activity", "upcoming"].includes(S.drawerTab) && ["status", "tasks", "approval", "run", "reminders"].includes(e.type)) {
@@ -1069,5 +1071,5 @@ $("#thread-list").addEventListener("click", async (e) => { const b = e.target.cl
   connectEvents();
   await route();
   if (!S.profile.onboarded) onboarding();
-  setInterval(() => { if (S.state && !S.state.busy) setStatus("Idle", false); }, 30000);
+  setInterval(() => { if (S.state && !S.state.busy && S.state.status === 'Idle') setStatus("Idle", false); }, 30000);
 })();

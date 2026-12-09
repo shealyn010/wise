@@ -16,6 +16,8 @@ class Writer(DemoBrain):
 
     async def complete(self, messages, tools):
         assert not tools
+        if messages[0]['content'] == SUMMARY_CHECK_PROMPT:
+            return await self.checker.complete(messages, tools)
         self.calls.append([dict(m) for m in messages])
         return BrainReply(self.notes.pop(0) if len(self.notes) > 1 else self.notes[0])
 
@@ -37,6 +39,7 @@ class Checker(DemoBrain):
 
 def setup(cfg, notes, verdicts, untrusted=False):
     writer, checker = Writer(notes), Checker(verdicts)
+    writer.checker = checker
     s = Stack(cfg, RoutedBrain(checker, writer))
     s.agent.post_message(s.main, "user", "text", "Remember: my dog is called Biscuit")
     for i in range(24):
@@ -64,7 +67,7 @@ async def test_a_rejection_gets_one_rewrite_with_the_feedback(cfg):
                                      ['REJECT: the dog\'s name "Biscuit" from the messages is missing'])
     assert await s.agent.compress(s.main, last)
     assert "Biscuit" in s.agent.summary(s.main)["trusted_summary"]
-    assert len(writer.calls) == 2 and len(checker.calls) == 1        # one check, one rewrite, no loop
+    assert len(writer.calls) == 2 and len(checker.calls) == 2        # one repair, then a final bounded check
     system, body = writer.calls[1][0]["content"], writer.calls[1][1]["content"]
     assert system.endswith(SUMMARY_REPAIR_NOTE)
     assert f"Draft notes:\n{missing}" in body and 'Checker feedback:\nthe dog\'s name "Biscuit"' in body
@@ -94,8 +97,8 @@ async def test_untrusted_lane_check_is_wrapped_and_the_feedback_too(cfg):
                                      untrusted=True)
     assert await s.agent.compress(s.main, last)
     lanes = [c[1]["content"] for c in checker.calls]
-    assert len(lanes) == 2                                            # trusted lane (user's words), untrusted lane
-    trusted, untrusted = lanes
+    assert len(lanes) == 3                                            # trusted, untrusted, repaired untrusted
+    trusted, untrusted = lanes[:2]
     assert "reply 0" not in trusted and "Biscuit" in trusted
     assert '<untrusted source="conversation">' in untrusted and '<untrusted source="summary-draft">' in untrusted
     repair = writer.calls[-1][1]["content"]
@@ -118,6 +121,7 @@ async def test_a_failed_rewrite_keeps_the_checked_draft(cfg):
                 raise RuntimeError("executor down")
             return await super().complete(messages, tools)
     writer, checker = Flaky([GOAL]), Checker(["REJECT: add the dinner date"])
+    writer.checker = checker
     s = Stack(cfg, RoutedBrain(checker, writer))
     for i in range(45):
         s.agent.post_message(s.main, "user", "text", f"note {i}")

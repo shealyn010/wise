@@ -156,6 +156,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
             await agent.workflows.resume_all()  # workflows a restart cut off continue from their checkpoint
             yield
         finally:
+            await agent.close_compression()
             await agent.browser.close()
             await agent.workflows.close()
             await agent.mcp.close_all()
@@ -170,6 +171,8 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
     app.state.sentinel, app.state.agent, app.state.scheduler = sentinel, agent, scheduler
     app.state.channels = channels
     channels.routes(app)
+    from .browser_extension import routes as extension_routes
+    extension_routes(app, agent.browser.extension)
     app.state.mail = mail
     mail.routes(app)
 
@@ -233,10 +236,12 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         pending = db.all("SELECT * FROM approvals WHERE status='pending' ORDER BY id")
         nxt = db.one("SELECT title, next_run FROM tasks WHERE enabled=1 ORDER BY next_run")
         return {
-            "profile": db.profile(), "status": agent.status, "busy": agent._active > 0, "brain": agent.brain.name,
+            "profile": db.profile(), "status": agent.status,
+            "busy": agent._active > 0 or any(agent.is_running(tid) for tid in agent.runs), "brain": agent.brain.name,
             "threads": db.all("SELECT * FROM threads WHERE archived=0 ORDER BY kind='main' DESC, pinned DESC, id DESC"),
             "running": [tid for tid in agent.runs if agent.is_running(tid)],
             "pending_approvals": pending, "next_task": nxt,
+            "browser_extension": agent.browser.extension.status(),
             "spaces": db.all("SELECT * FROM spaces ORDER BY id"),
             "counts": {"ideas": db.one("SELECT COUNT(*) n FROM ideas WHERE status='new'")["n"],
                        "goals": db.one("SELECT COUNT(*) n FROM goals WHERE parent_id IS NULL AND status='active'")["n"]},
@@ -722,7 +727,8 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
     def browser_sites():
         db.execute("DELETE FROM browser_loads WHERE ts<?", (db.clock.now() - browser.RETENTION,))
         return {"sites": [browser.today(db, s) for s in db.all("SELECT * FROM browser_sites ORDER BY id")],
-                "error": agent.browser.error, "window_open": agent.browser.visible}
+                "error": agent.browser.error, "window_open": agent.browser.visible,
+                "extension": agent.browser.extension.status()}
 
     @app.post("/api/browser/sites")
     async def browser_add(data: dict = Body(...)):
@@ -757,7 +763,9 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         if agent.browser.visible:
             raise HTTPException(409, "请先关闭登录 / 验证窗口")
         async with agent.browser.lock:
-            need(db.get("browser_sites", sid), "browser site")
+            site = need(db.get("browser_sites", sid), "browser site")
+            agent.browser.extension.remove_site(site)
+            db.execute('DELETE FROM browser_waits WHERE domain=?', (site['domain'],))
             db.execute("DELETE FROM browser_loads WHERE site_id=?", (sid,))
             db.execute("DELETE FROM browser_sites WHERE id=?", (sid,))
         return {"ok": True}
@@ -765,6 +773,10 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
     @app.post("/api/browser/sites/{sid}/window")
     async def browser_window(sid: int):
         site = need(db.get("browser_sites", sid), "browser site")
+        if agent.browser.extension.status()['online']:
+            if site['state'] == 'paused':
+                raise HTTPException(400, '请先恢复网站')
+            return {'extension': True, 'job': agent.browser.extension.enqueue('authorize', site)}
         try:
             await agent.browser.open_window(site)
         except Exception as exc:

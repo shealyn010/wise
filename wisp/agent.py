@@ -95,6 +95,8 @@ class Agent:
         self.parked: dict[asyncio.Task, tuple[int | None, int]] = {}  # task -> (thread_id, approval_id)
         self._active = 0
         self.status = "Idle"
+        self._compression_locks = {}
+        self._precompress = {}
         self.goal_reply_hook = None  # set by GoalRunner: (thread_id, text) -> handled?
         from .handoff import Deliverer
         from .proactive import gate
@@ -136,7 +138,7 @@ class Agent:
 
     def set_status(self, text: str) -> None:
         self.status = text
-        self.bus.publish("status", text=text, busy=self._active > 0)
+        self.bus.publish("status", text=text, busy=self._active > 0 or any(self.is_running(tid) for tid in self.runs))
 
     def is_running(self, thread_id: int) -> bool:
         t = self.runs.get(thread_id)
@@ -144,6 +146,8 @@ class Agent:
 
     # -- public API ----------------------------------------------------------------
     async def send(self, thread_id: int, text: str) -> dict:
+        if pending := self._precompress.get(thread_id):
+            pending.cancel()  # a user's new request takes priority over idle housekeeping
         self.sentinel.end_browser_thread(thread_id)
         msg = self.post_message(thread_id, "user", "text", text)
         try:  # habit learning: only the user's own words (active hour, corrections)
@@ -159,6 +163,8 @@ class Agent:
         return msg
 
     async def stop(self, thread_id: int) -> bool:
+        if pending := self._precompress.get(thread_id):
+            pending.cancel()
         self.sentinel.end_browser_thread(thread_id)
         self.db.execute("DELETE FROM browser_waits WHERE owner_kind='thread' AND owner_id=?", (thread_id,))
         stopped = False
@@ -331,6 +337,11 @@ class Agent:
         return m["untrusted"] != 0
 
     async def compress(self, thread_id: int, upto_id: int, force: bool = False) -> bool:
+        lock = self._compression_locks.setdefault(thread_id, asyncio.Lock())
+        async with lock:
+            return await self._compress(thread_id, upto_id, force)
+
+    async def _compress(self, thread_id: int, upto_id: int, force: bool = False) -> bool:
         """Fold older messages into the thread's rolling summary. Two lanes, so labels survive:
 
         * trusted lane: the user's messages and agent messages written before any outside content was read;
@@ -349,6 +360,10 @@ class Agent:
             old.append(recent.pop(0))
         if not old:
             return False
+        self.bus.publish('compression', thread_id=thread_id, running=True)
+        previous_status = self.status
+        label = say(self.db, 'Organizing earlier conversation', '正在整理较早的对话…')
+        self.set_status(label)
         thread = self.db.get("threads", thread_id) or {}
         lanes = {False: [], True: []}
         for m in old:
@@ -361,6 +376,10 @@ class Agent:
         except Exception as e:  # keep the raw history; truncation (HISTORY_CAP) is the fallback
             self.db.log("error", f"Couldn't summarise older messages: {e}")
             return False
+        finally:
+            self.bus.publish('compression', thread_id=thread_id, running=False)
+            if self.status == label:
+                self.set_status(previous_status)
         row = {"upto_id": old[-1]["id"], "trusted_summary": trusted, "untrusted_summary": untrusted,
                "tainted": int(bool(thread.get("tainted")) or bool(summ and summ["tainted"])),
                "untrusted": int(bool(untrusted) or bool(thread.get("untrusted")) or bool(summ and summ["untrusted"])),
@@ -373,11 +392,13 @@ class Agent:
         return True
 
     async def _fold(self, previous: str, msgs: list[dict], untrusted: bool, thread_id: int) -> str:
-        """One lane of compression: the executor writes the notes, the planner checks them against their sources
+        """One lane of compression: the fast executor writes and checks the notes against their sources
         (the previous notes and the messages being folded), and the executor rewrites them once if the check found
         problems. Each lane is checked on its own, so the trusted check never sees outside content."""
         lane = "outside-content" if untrusted else "trusted"
         draft = await self._summarize(previous, msgs, untrusted)
+        if not draft:
+            raise ValueError('Empty summary; retaining original messages')
         problems = await self._check_summary(previous, msgs, draft, untrusted, thread_id)
         if len(draft) > SUMMARY_CHARS:  # measured here, not left to the checker
             problems.append(f"The notes are {len(draft)} characters; the limit is {SUMMARY_CHARS}. Shorten or merge "
@@ -388,6 +409,10 @@ class Agent:
                                               feedback="\n".join(problems)) or draft
                 self.db.log("summary", f"Summary check found problems in the {lane} notes; they were rewritten once",
                             thread_id=thread_id)
+                remaining = await self._check_summary(previous, msgs, draft, untrusted, thread_id)
+                if remaining:
+                    self.db.log('summary', f'Summary still has unresolved issues in the {lane} notes after one repair; '
+                                'keeping the notes: ' + '; '.join(remaining), thread_id=thread_id)
             except Exception as e:  # the checked draft still beats raw truncation
                 self.db.log("error", f"Couldn't rewrite the {lane} notes after the summary check: {e}",
                             thread_id=thread_id)
@@ -415,9 +440,9 @@ class Agent:
                 draft, feedback = wrap_untrusted("summary-draft", draft), wrap_untrusted("summary-check", feedback)
             body += f"\n\nDraft notes:\n{draft}\n\nChecker feedback:\n{feedback}"
             system += SUMMARY_REPAIR_NOTE
-        brain = self.brain.pick("executor")
-        reply = await brain.complete([{"role": "system", "content": system},
-                                      {"role": "user", "content": body}], [])  # no tools: nothing can run
+        brain = self._summary_brain()
+        reply = await asyncio.wait_for(brain.complete([{"role": "system", "content": system},
+                                      {"role": "user", "content": body}], []), 25)  # no tools
         usage = reply.usage or {}
         self.db.insert("brain_usage", ts=self.db.clock.now(), role="summarizer", brain=_label(brain),
                        prompt_tokens=int(usage.get("prompt_tokens", 0)),
@@ -427,15 +452,15 @@ class Agent:
 
     async def _check_summary(self, previous: str, msgs: list[dict], draft: str, untrusted: bool,
                              thread_id: int) -> list[str]:
-        """The planner's tool-free check of new notes. A failed check call never blocks compression."""
+        """A fast, tool-free check of new notes. A failed check call never blocks compression."""
         previous, lines = self._lane_text(previous, msgs, untrusted)
         notes = wrap_untrusted("summary-draft", draft) if untrusted else draft
         body = (f"Previous notes:\n{previous or '(none)'}\n\nMessages folded in:\n{lines}\n\n"
                 f"New notes ({len(draft)} characters, limit {SUMMARY_CHARS}):\n{notes}")
-        brain = self.brain.pick("planner")
+        brain = self._summary_brain()
         try:
-            reply = await brain.complete([{"role": "system", "content": SUMMARY_CHECK_PROMPT},
-                                          {"role": "user", "content": body}], [])
+            reply = await asyncio.wait_for(brain.complete([{"role": "system", "content": SUMMARY_CHECK_PROMPT},
+                                          {"role": "user", "content": body}], []), 12)
         except Exception as e:
             self.db.log("error", f"Summary check failed, keeping the notes unchecked: {e}", thread_id=thread_id)
             return []
@@ -447,6 +472,33 @@ class Agent:
         if not verdict.upper().startswith("REJECT"):
             return []
         return [verdict[6:].lstrip(" :：\n").strip() or "The check rejected the notes without saying why."]
+
+    def _summary_brain(self):
+        from .brain import OpenAIBrain
+        brain = self.brain.pick('executor')
+        from urllib.parse import urlsplit
+        if isinstance(brain, OpenAIBrain) and urlsplit(brain.base_url).hostname == 'api.deepseek.com':
+            return OpenAIBrain(brain.base_url, 'deepseek-v4-flash', brain.api_key, timeout=min(brain.timeout, 25),
+                               transport=brain.transport, reasoning_replay=brain.reasoning_replay, name='summary-flash')
+        return brain
+
+    async def _compress_idle(self, thread_id):
+        try:
+            summ = self.summary(thread_id)
+            rows = self.db.all("SELECT id,content FROM messages WHERE thread_id=? AND id>? AND kind!='approval' ORDER BY id",
+                               (thread_id, summ['upto_id'] if summ else 0))
+            if rows and (len(rows) > COMPRESS_AT * .75 or sum(len(r['content']) for r in rows) > COMPRESS_CHARS * .75):
+                await self.compress(thread_id, rows[-1]['id'], force=True)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self.db.log('error', f'Idle compression failed: {exc}', thread_id=thread_id)
+
+    async def close_compression(self):
+        tasks = list(self._precompress.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     @staticmethod
     def summary_block(summ: dict | None) -> str:
@@ -462,6 +514,17 @@ class Agent:
 
     # -- the loop ----------------------------------------------------------------------
     async def _run_thread(self, thread_id: int, anchor: int) -> None:
+        pending = self._precompress.pop(thread_id, None)
+        if pending:
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+        try:
+            await self._run_thread_body(thread_id, anchor)
+        finally:
+            if not asyncio.current_task().cancelling():
+                self._precompress[thread_id] = asyncio.create_task(self._compress_idle(thread_id))
+
+    async def _run_thread_body(self, thread_id: int, anchor: int) -> None:
         run_id = uuid.uuid4().hex[:12]
         ctx = RunContext(self.db, self.bus, self.sentinel, self.cfg.workspace, run_id, thread_id,
                          post=lambda kind, content, meta=None: self.post_message(thread_id, "agent", kind, content, meta,

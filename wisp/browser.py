@@ -1,7 +1,8 @@
 """User-authorised, read-only Chrome. No agent-facing interaction or account management API.
 
-Every network request (including redirects and resources) stays inside the user's whitelist.
-Only the user may log in, in a separate visible session using Wisp's dedicated profile.
+Playwright guards every network request, including redirects and resources. The paired extension
+opens only user-added HTTPS sites, checks the target before reading, and uses native host permissions.
+Only the user may log in, in their own tab or a visible session using Wisp's dedicated profile.
 """
 from __future__ import annotations
 
@@ -168,8 +169,10 @@ def suggest_site(agent, thread_id: int | None, url: str) -> str:
             return " The login card is already in this chat; don't ask for screenshots."
         agent.post_message(thread_id, "agent", "browser_site",
                            (f"{host} 需要你重新登录。" if site else f"{host} 需要登录或浏览器才能看。")
-                           + "请在窗口里自行登录或验证。完成后关闭这个 Wisp 专用 Chrome 的所有窗口，"
-                           "我会自动继续；不会处理验证码，也不会联系 HR。",
+                           + ("请在你的浏览器里授权，并自行登录或验证。完成后关闭登录标签页，"
+                              if agent.browser.extension.status()['online'] else
+                              "请在窗口里自行登录或验证。完成后关闭这个 Wisp 专用 Chrome 的所有窗口，")
+                           + "我会自动继续；不会处理验证码，也不会联系 HR。",
                            {"domain": host, "mode": mode, "site_id": site['id'] if site else None}, untrusted=False)
     if site:
         return (' The login card is in this chat to reopen the existing site window; do not add the site again. '
@@ -259,6 +262,8 @@ class Browser:
         self._redirect_tasks = set()
         self._route_error = ""
         self.resume = None
+        from .browser_extension import ExtensionBridge
+        self.extension = ExtensionBridge(self)
         merge_sites(db)
 
     def remember(self, ctx, url):
@@ -342,9 +347,15 @@ class Browser:
         if not changed:
             return
         site = self.db.get("browser_sites", site_id)
+        extension = self.extension.status()['online']
         text = say(self.db,
+                   f"Browser access to {site['domain']} has stopped. Handle login or verification yourself, then close "
+                   "the login tab in your browser to resume. Wisp will not handle verification or contact HR."
+                   if extension else
                    f"Browser access to {site['domain']} has stopped. Open its window on Connections to log in or "
                    "verify, then close all Wisp Chrome windows to resume automatically. Wisp will not handle verification or contact HR.",
+                   f"后台浏览器已停止访问 {site['domain']}。请在你的浏览器标签页中自行登录或验证，完成后关闭该标签页，我会自动继续。Wisp 不处理验证，也不会联系 HR。"
+                   if extension else
                    f"后台浏览器已停止访问 {site['domain']}。请打开窗口，自己登录或完成验证后关闭所有 Wisp 专用 Chrome 窗口，我会自动继续。Wisp 不处理验证，也不会联系 HR。")
         hid = handoff.submit(self.db, "browser", site_id, "后台浏览器需要你处理", text,
                              kind="awaited", untrusted=False, tainted=False)
@@ -484,9 +495,51 @@ class Browser:
             site = find_site(self.db, url)
             load = page = None
             try:
+                if urlsplit(url).scheme == 'https' and self.extension.available(site):
+                    load = reserve(self.db, site, url)
+                    try:
+                        data = await self.extension.read(site, url, links)
+                    except (ConnectionError, TimeoutError):
+                        data = {'status': 'error'}
+                    if data.get('status') == 'denied':
+                        raise ValueError(str(data.get('error', '扩展已停止此次读取'))[:500])
+                    if data.get('status') in ('ok', 'needs_user'):
+                        target = data.get('url', url)
+                        if find_site(self.db, target) != self.db.get('browser_sites', site['id']):
+                            raise ValueError('扩展跳转目标不在原网站内，已停止读取')
+                        if reason := self.sentinel.check_egress(target):
+                            raise ValueError(reason)
+                        if reason := denial(self.db, target):
+                            raise ValueError(reason)
+                        text = str(data.get('text', ''))[:48000]
+                        issue = needs_user(target, text, bool(data.get('verification')))
+                        if data['status'] == 'needs_user' or issue:
+                            await self._blocked(site['id'], issue or '需要登录或安全验证')
+                            raise ValueError('请在你的浏览器标签页中自行处理，完成后关闭该标签页，我会自动继续')
+                        title = str(data.get('title', ''))[:500]
+                        body = f'# {title}\n{text}'
+                        if links:
+                            lines, seen = [], set()
+                            for link in data.get('links', [])[:150]:
+                                href = str(link.get('url', ''))
+                                if urlsplit(href).scheme in ('http', 'https') and href not in seen:
+                                    label = re.sub(r'\s+', ' ', str(link.get('text', ''))).strip()[:120] or '(no text)'
+                                    lines.append('- ' + label + ': ' + href[:4000])
+                                    seen.add(href)
+                            body = f'# {title}\n' + (f'Links on this page ({len(lines)}):\n' + '\n'.join(lines)
+                                                      if lines else 'No links on this page.')
+                        self.db.update('browser_loads', load, outcome='ok')
+                        return f'Extension {target}\n' + clip(body, max(6000, connectors.NESTED_FETCH_CHARS.get()))
+                    self.db.update('browser_loads', load, outcome='extension_error')
+                    # A timed-out worker might already have opened the page. Charge both attempts and
+                    # retain the interval before Playwright; unavailable extensions never consume a slot.
+                    remaining = INTERVAL - (self.db.clock.now() - self.db.get('browser_sites', site['id'])['last_load'])
+                    if remaining > 0:
+                        await asyncio.sleep(remaining)
+                    load = reserve(self.db, site, url)
                 if not self.context:
                     await self._launch()
-                load = reserve(self.db, site, url)
+                load = load or reserve(self.db, site, url)
                 self._site_id, self._requested_url, self._route_error = site["id"], url, ""
                 page = self._page = await self.context.new_page()
                 async with asyncio.timeout(15):
