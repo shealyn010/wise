@@ -734,6 +734,8 @@ async function viewConnections() {
   if (page.isConnected) await mcpSettings(page);
   const { serverSettings } = await import('./server-settings.js');
   if (page.isConnected) await serverSettings(page);
+  const { browserSettings } = await import('./browser-settings.js');
+  if (page.isConnected) await browserSettings(page);
   $("#view").onclick = async (e) => {
     const b = e.target.closest("[data-conn]");
     if (!b || b.disabled) return;

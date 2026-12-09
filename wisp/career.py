@@ -30,7 +30,7 @@ STATUSES = ("new", "interested", "applied", "interview", "offer", "declined", "r
 OPEN = ("new", "interested", "applied", "interview", "offer")
 PUSHABLE = ("new", "interested")
 # Phrases a job board shows on a posting that is gone (Chinese and English boards).
-CLOSED_PHRASES = ("职位已下线", "职位已关闭", "职位已失效", "该职位已", "岗位已下线", "岗位已关闭", "停止招聘", "已停止招聘",
+CLOSED_PHRASES = ("职位已下线", "职位已关闭", "职位已失效", "该职位已下线", "该职位已关闭", "该职位已停止招聘", "岗位已下线", "岗位已关闭", "停止招聘", "已停止招聘",
                   "暂停招聘", "招聘已结束", "职位不存在", "no longer accepting", "no longer available",
                   "position has been filled", "this job has expired", "job is closed", "posting has closed")
 CHECK_BATCH = 8
@@ -70,7 +70,15 @@ def more_specific(old: str, new: str) -> bool:
     the model saved the list page as the posting's link, so job_check never saw the posting taken down."""
     from urllib.parse import urlsplit
     a, b = urlsplit(old), urlsplit(new)
-    return bool(old) and a.netloc == b.netloc and b.path.startswith(a.path.rstrip("/") + "/") and len(b.path) > len(a.path)
+    return bool(old) and (a.netloc == b.netloc and b.path.startswith(a.path.rstrip("/") + "/") and len(b.path) > len(a.path)
+                          or boss_detail(new) and not boss_detail(old))
+
+
+def boss_detail(url: str) -> bool:
+    from urllib.parse import urlsplit
+    u = urlsplit(url)
+    return (u.hostname or "").lower().rstrip(".") in ("zhipin.com", "www.zhipin.com") and bool(
+        re.fullmatch(r"/job_detail/[A-Za-z0-9_-]+\.html", u.path))
 
 
 def says_closed(text: str) -> bool:
@@ -113,6 +121,11 @@ def validate_save(a: dict) -> str | None:
             return f"{f} must be text up to {n} characters"
     if a.get("url") and not re.match(r"^https?://", a["url"]):
         return "url must start with http:// or https://"
+    if a.get("url"):
+        from urllib.parse import urlsplit
+        host = (urlsplit(a["url"]).hostname or "").lower().rstrip(".")
+        if (host == "zhipin.com" or host.endswith(".zhipin.com")) and not boss_detail(a["url"]):
+            return "Boss 岗位请保存自己的详情页链接 https://www.zhipin.com/job_detail/<id>.html，可用 browser_read links=true 获取"
     return None
 
 
@@ -252,7 +265,9 @@ async def check(ctx, a: dict) -> str:
             continue
         token = C.NESTED_FETCH_CHARS.set(30_000)
         try:
-            result = await ctx.call_tool("web_fetch", {"url": j["url"]})
+            from .browser import find_site
+            reader = "browser_read" if find_site(db, j["url"]) else "web_fetch"
+            result = await ctx.call_tool(reader, {"url": j["url"]})
         finally:
             C.NESTED_FETCH_CHARS.reset(token)
         code, page = _page(result)

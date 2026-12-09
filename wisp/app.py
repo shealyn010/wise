@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import avatar, career, connectors, feed, habits, handoff, ideas, proactive, servers, todos, trace, uploads
+from . import avatar, browser, career, connectors, feed, habits, handoff, ideas, proactive, servers, todos, trace, uploads
 from .agent import Agent, workspace_listing
 from .brain import Brain, DemoBrain, OpenAIBrain, RoutedBrain
 from .clock import Clock, available_zones, resolve_tz
@@ -156,6 +156,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
             await agent.workflows.resume_all()  # workflows a restart cut off continue from their checkpoint
             yield
         finally:
+            await agent.browser.close()
             await agent.workflows.close()
             await agent.mcp.close_all()
             await channels.stop()
@@ -709,6 +710,75 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         await agent.mcp.remove(sid)
         db.log("settings", f"Removed MCP server “{s['name']}”")
         return {"ok": True}
+
+    # -- Background browser: settings are user-only, with no agent tools for changing them.
+    def _browser_limit(data):
+        limit = data.get("daily_pages", 60)
+        if type(limit) is not int or not 1 <= limit <= 10000:
+            raise HTTPException(400, "每天读取上限必须是 1–10000 的整数")
+        return limit
+
+    @app.get("/api/browser/sites")
+    def browser_sites():
+        db.execute("DELETE FROM browser_loads WHERE ts<?", (db.clock.now() - browser.RETENTION,))
+        return {"sites": [browser.today(db, s) for s in db.all("SELECT * FROM browser_sites ORDER BY id")],
+                "error": agent.browser.error, "window_open": agent.browser.visible}
+
+    @app.post("/api/browser/sites")
+    async def browser_add(data: dict = Body(...)):
+        try:
+            name = browser.domain(data.get("domain"))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        limit = _browser_limit(data)
+        async with agent.browser.lock:
+            if db.one("SELECT 1 FROM browser_sites WHERE domain=?", (name,)):
+                raise HTTPException(400, "这个网站已添加")
+            sid = db.insert("browser_sites", domain=name, daily_pages=limit, created=db.clock.now())
+        db.log("settings", f"Added browser site {name}")
+        return db.get("browser_sites", sid)
+
+    @app.patch("/api/browser/sites/{sid}")
+    async def browser_edit(sid: int, data: dict = Body(...)):
+        async with agent.browser.lock:
+            site = need(db.get("browser_sites", sid), "browser site")
+            changes = {}
+            if "daily_pages" in data:
+                changes["daily_pages"] = _browser_limit(data)
+            if "paused" in data:
+                paused = _bool01(data, "paused")
+                # Pausing/resuming must never clear a verification incident.
+                changes["state"] = "paused" if paused else ("needs_user" if site["state_reason"] else "ok")
+            db.update("browser_sites", sid, **changes)
+        return db.get("browser_sites", sid)
+
+    @app.delete("/api/browser/sites/{sid}")
+    async def browser_remove(sid: int):
+        if agent.browser.visible:
+            raise HTTPException(409, "请先关闭登录 / 验证窗口")
+        async with agent.browser.lock:
+            need(db.get("browser_sites", sid), "browser site")
+            db.execute("DELETE FROM browser_loads WHERE site_id=?", (sid,))
+            db.execute("DELETE FROM browser_sites WHERE id=?", (sid,))
+        return {"ok": True}
+
+    @app.post("/api/browser/sites/{sid}/window")
+    async def browser_window(sid: int):
+        site = need(db.get("browser_sites", sid), "browser site")
+        try:
+            await agent.browser.open_window(site)
+        except Exception as exc:
+            raise HTTPException(409, str(exc))
+        return {"ok": True}
+
+    @app.post("/api/browser/sites/{sid}/handled")
+    async def browser_handled(sid: int):
+        need(db.get("browser_sites", sid), "browser site")
+        try:
+            await agent.browser.handled(sid)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+        return db.get("browser_sites", sid)
 
     # -- the user's servers (wisp/servers.py): only the user adds or changes them ----------------------------------
     def _server_view(s: dict) -> dict:

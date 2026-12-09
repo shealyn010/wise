@@ -12,7 +12,7 @@ from typing import Any, Awaitable, Callable
 from urllib.parse import urlparse
 
 from . import connectors as C
-from . import career, handoff, servers
+from . import browser, career, handoff, servers
 from .clip import clip
 from .db import DB
 from .events import EventBus
@@ -1592,7 +1592,8 @@ def build_tools() -> dict[str, Tool]:
              finance.news, None, untrusted=True, validate=finance.validate_news),
         Tool("job_save", "Save a job posting to the user's job pool (their own job search). Deduped on company + title "
              "+ city: a repeat adds the link as another source and reports a changed JD. url: the posting's own page, "
-             "not the list it was found on (web_fetch links=true on the list gives each posting's link); jd: the "
+             "not the list it was found on (web_fetch or browser_read links=true gives each posting's link; Boss "
+             "must use https://www.zhipin.com/job_detail/<id>.html); jd: the "
              "posting's duties and requirements as written (if the page says it's taken down, include that: the job "
              "is closed); fit: one line on how it matches the user. Never applies for anything.",
              _obj({"company": S, "title": S, "city": S, "url": S, "jd": S, "source": S, "fit": S},
@@ -1634,6 +1635,14 @@ def build_tools() -> dict[str, Tool]:
              _act("servers", "restart", "write", lambda a: f"{a.get('name')}/{a.get('service')}",
                   lambda a: f"Restart {a.get('service')} on {a.get('name')}"),
              validate=servers.validate_name),
+        Tool("browser_read", "Read-only background Chrome for websites the USER added on Connections. Only use "
+             "when web_fetch cannot read a page because it needs JavaScript or login. Opens and reads pages, with "
+             "limited scrolling; no clicks, typing, applications or HR messages. On login/verification, stop and "
+             "tell the user to handle it in the visible window; never solve or bypass verification. links=true "
+             "returns text: URL links; use a posting's /job_detail/<id>.html link for Boss job_save.",
+             _obj({"url": S, "links": {"type": "boolean"}}, ["url"]), browser.h_read,
+             _act("browser", "read", "read", lambda a: a.get("url", ""), "Read a page in background Chrome"),
+             reads_user_data=True, untrusted=True, validate=_need_safe_url),
         Tool("web_fetch", "Fetch a web page or call a web API. Use surrogate tokens from secret_list in headers. "
              "Pages are cut at 6000 characters; the cut says which start to pass to read on. The page text has no "
              "link targets: links=true returns the page's links instead (text: URL), to open one.",

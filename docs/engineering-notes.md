@@ -758,6 +758,20 @@
     - 两页扫描 PDF：技能和城市都对。
     - 视觉部分共约 8200 输入 + 3400 输出 token。
 
+## 39. 只读后台浏览器与 Boss 岗位复查（2026-12-09）
+
+- `wisp/browser.py`：Playwright + 本机 Chrome（`channel="chrome"`），专用 `data/browser-profile/`；不下载 Chromium，不使用用户平时的 Chrome 配置，不修改 UA / webdriver / 指纹，不使用 stealth、验证码识别或绕过。未安装 Playwright 或本机 Chrome 启动失败时关闭功能并明确提示。
+- 同一进程只持有一个持久化上下文，读操作串行。后台只打开页面、读标题 / 正文、滚动三次；读取最多等待 15 秒。`links=true` 复用 `connectors.page_links`，与 web_fetch 的链接格式一致。每次读取完成关闭页面，持久上下文保留登录状态。
+- `browser_sites` 由连接页维护：域名、ok / needs_user / paused、状态原因、每天上限、今日计数、最后打开时间。默认同站至少间隔 15 秒、每天 60 页，失败和打开登录窗口也计数；用户可以修改每日上限。`browser_loads` 记录时间、URL、结果，读取 / 查看设置时清理 14 天前记录。
+- API `/api/browser/sites` 支持添加、列出、修改上限 / 暂停、删除，`/{id}/window` 和 `/{id}/handled` 仅由用户界面调用。连接页展示状态和计数，可打开可见窗口自行登录 / 验证；后台上下文先关闭，可见窗口复用同一专用 profile。验证事件需用户关闭窗口并点「已处理」后才恢复，暂停 / 恢复不能绕过验证锁。
+- `browser_read(url, links)` 是唯一 browser 工具：Sentinel 在任何授权之前核对用户白名单和状态；不提供点击、输入、添加网站、登录、发消息等工具。结果标记为 untrusted，同时视为已读取用户数据。岗位复查对已加白名单的域名始终使用嵌套 browser_read（暂停 / 验证时拒绝，不回退 HTTP）；其余沿用 web_fetch。
+- 白名单检查包含每个网络请求、资源和重定向目标；后台只允许 GET / HEAD，禁用 Service Worker，关闭 WebSocket，不允许页面自行打开其他页面。外部 CDN 等资源必须由用户另行添加域名。Playwright 的普通 route 只拦截 HTTP 重定向第一跳，因此用 `route.fetch(max_redirects=0)` 检查响应，再逐跳导航至允许的目标，资源重定向直接停止。参见 [Playwright 网络文档](https://playwright.dev/python/docs/network#redirects)。
+- 登录 URL、验证文案、可见滑块容器或页面 HTTP 401 / 403 触发网站 `needs_user`；原子状态转换保证每次事件只提交一个固定文案 handoff，由 Deliverer 发送，不让模型写验证通知。用户处理前不再读取该站。浏览器启动被取消也会释放进程锁。
+- Boss 的 job_save 要求 `/job_detail/<id>.html` 详情链接；旧列表链接可以升级成详情链接，job_push 始终带保存的 URL。补充明确下架文案，移除过宽的「该职位已」判断，避免「该职位已发布」误判关闭。
+- 测试新增 `tests/test_browser.py`（33 项）：纯逻辑覆盖白名单、状态锁、通知、限额、生命周期、API、岗位池；5 项本机 Chrome 测试使用本地 JS 列表页和临时 profile，确认 HTTP 读不到的 JS 内容可以读取、POST 不到达站点、非白名单资源 / 跳转目标没有收到请求、登录 / 验证 / HTTP 401 停止。Playwright / Chrome 不可用时只跳过实际浏览器测试。JS 测试补充中文界面文案。
+- 全量验证：`.venv\Scripts\python -m pytest -q`：957 passed（412.20 秒）；`node --test tests/js/*.mjs tests/js/*.cjs`：50 passed。无失败、无跳过。
+- 真实 Boss 验收尚待用户在连接页加域名并手动登录。本轮未访问 Boss，成功读取 0 页，是否触发验证未知；详细进度见 `docs/handoff-boss-browser.md` 第 9 项记录。
+
 ## 更新记录（新改动按这个格式往下追加）
 
 - 2026-12-01：建立本文档，覆盖到 fe23ee0。
@@ -807,3 +821,4 @@
 - 2026-12-09：服务器入侵检测（基线对比、alert 状态直到用户接受）、变差要连续两次；真实网络求职验证（实习僧 16 个真实岗位）。
 - 2026-12-09：聊天附件（PDF、Word、文本、图片）、image_read、视觉请求固定走 DeepSeek flash、前端脚本语法检查。
 - 2026-12-09：看图增强：长截图切片、ocr/region、WISP_VISION_*、扫描版 PDF 转页面图片（Pillow）。
+- 2026-12-09：只读后台 Chrome、用户网站白名单 / 限额 / 验证锁、连接页登录窗口、browser_read 与 Boss 岗位详情链接复查（第 39 节）。真实 Boss 登录验收待用户配合。

@@ -37,6 +37,7 @@ STATUS_LABELS = {
     "mail_list": "Checking your inbox", "mail_read": "Reading an email", "mail_send": "Sending an email",
     "calendar_list": "Looking at your calendar", "calendar_create": "Updating your calendar",
     "web_fetch": "Browsing the web", "shop_search": "Searching stores", "shop_buy": "Checking out",
+    "browser_read": "Reading in the background browser",
     "weather": "Checking the weather", "market_quote": "Checking market quotes", "market_news": "Reading market news",
     "goal_notify": "Telling you about your goal", "job_save": "Saving a job posting", "job_list": "Looking at your jobs",
     "job_check": "Re-checking job postings", "job_update": "Updating your jobs", "job_push": "Sending you jobs",
@@ -99,6 +100,8 @@ class Agent:
         from .proactive import gate
         self.deliverer = Deliverer(self)  # background pieces are checked against current facts before they're sent
         self.deliverer.gate = gate(db)  # ...and only inside the user's push window
+        from .browser import Browser
+        self.browser = db.browser = Browser(db, cfg.data_dir, sentinel, bus, self.deliverer.process)
         from .workflows import WorkflowEngine
         self.workflows = WorkflowEngine(self)
         db.workflows = self.workflows  # the workflow_* tools reach the engine here
@@ -736,7 +739,9 @@ class Agent:
                 return "DENIED: computer tools require a workflow step with resources ['desktop'] and plan review"
         if ctx.stop_check is not None and (why := ctx.stop_check()):
             raise WorkflowStopped(why)  # cancelled or over budget: no further tool call from this run
-        self.set_status(STATUS_LABELS.get(name, f"Using {name}"))
+        self.set_status((say(self.db, "Reading in the background browser", "正在后台浏览器里看")
+                         + " … " + str(args.get("url", ""))) if name == "browser_read"
+                        else STATUS_LABELS.get(name, f"Using {name}"))
         self.db.log("tool", activity_line(name, args), ctx.run_id, tool=name, args=describe_args(args))
         try:
             write_path = None

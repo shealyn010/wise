@@ -5,6 +5,15 @@ import { translate, useDictionary } from '../../web/i18n.js';
 
 useDictionary(JSON.parse(readFileSync(new URL('../../web/i18n/zh.json', import.meta.url), 'utf8')));
 
+test('background browser settings explain read-only access and user verification in Chinese', () => {
+  assert.equal(translate('Background browser'), '后台浏览器');
+  assert.equal(translate('Open window to log in / verify'), '打开窗口登录 / 验证');
+  assert.equal(translate('Handled'), '已处理');
+  assert.equal(translate('Pages read today'), '今天已读');
+  assert.equal(translate('Daily page limit'), '每天读取上限');
+  assert.match(translate('At least 15 seconds between pages on each site; 60 pages per day by default. After verification, close the window and mark it handled to resume.'), /15 秒.*60 页.*已处理/);
+});
+
 test('empty chat heading and suggested tasks are translated', () => {
   assert.equal(translate('Give Wise something to do'), '给 Wise 安排一件事');
   assert.equal(translate('Help me run a 10k by spring'), '帮我在春天前跑完 10 公里');

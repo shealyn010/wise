@@ -196,6 +196,14 @@ class Sentinel:
         return None
 
     def evaluate(self, action: Action) -> Decision:
+        if action.connector == "browser":  # hard boundary: no policy or grant can widen the user's whitelist
+            from .browser import denial
+            if action.method != "read" or action.action_class != "read":
+                return Decision("deny", "后台浏览器只提供读取页面")
+            reason = denial(self.db, action.target)
+            if not reason:
+                reason = self.check_egress(action.target)
+            return Decision("deny", reason) if reason else Decision("allow", "用户已添加的只读网站")
         if not self.is_connected(action.connector):
             return Decision("deny", f"{CONNECTORS[action.connector]['label']} is not connected")
         if action.action_class == "egress":

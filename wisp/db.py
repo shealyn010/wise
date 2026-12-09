@@ -255,6 +255,19 @@ CREATE TABLE IF NOT EXISTS server_checks (
     summary TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS ix_server_checks ON server_checks(server_id, ts);
+-- Read-only Chrome: only the user adds sites. Counts include failed loads and manual login windows.
+CREATE TABLE IF NOT EXISTS browser_sites (
+    id INTEGER PRIMARY KEY, domain TEXT NOT NULL UNIQUE, daily_pages INTEGER NOT NULL DEFAULT 60
+        CHECK(daily_pages BETWEEN 1 AND 10000),
+    state TEXT NOT NULL DEFAULT 'ok' CHECK(state IN ('ok', 'needs_user', 'paused')),
+    state_reason TEXT NOT NULL DEFAULT '', pages_today INTEGER NOT NULL DEFAULT 0,
+    day TEXT NOT NULL DEFAULT '', last_load REAL, created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS browser_loads (
+    id INTEGER PRIMARY KEY, site_id INTEGER NOT NULL, ts REAL NOT NULL, url TEXT NOT NULL,
+    outcome TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_browser_loads ON browser_loads(site_id, ts);
 """
 
 JSON_COLUMNS = {"meta", "detail", "params", "options", "refs", "depends_on", "resources"}
