@@ -402,3 +402,91 @@ def test_goal_run_replies_have_chinese_translations():
                  "I couldn't update the goal: DENIED: x"):
         out = zh.reply_zh(text)
         assert out != text and re.search(r"[一-鿿]", out), text
+
+
+# ---------------------------------------------------------------------------------- ongoing goals (watches)
+def watch(stack, title, **budget):
+    gid = create_goal(stack.db, title, ["Check what's new", "Update the notes"], ongoing=True)
+    stack.db.update("goals", gid, autopilot=1, next_wake_at=stack.db.clock.now(), **budget)
+    return gid
+
+
+def look_daily(note="nothing important"):
+    return lambda m: calls(("goal_log_progress", {"text": note}), ("goal_schedule_wake", {"when": "+1d"}))
+
+
+async def test_an_ongoing_goal_never_completes_and_keeps_waking(cfg, clock):
+    brain = ScriptedBrain([calls(("goal_complete", {"summary": "done watching"})),
+                           calls(("goal_log_progress", {"text": "checked"}), ("goal_schedule_wake", {"when": "+1d"})),
+                           BrainReply("ok")] + [calls(("goal_log_progress", {"text": "checked"}),
+                                                       ("goal_schedule_wake", {"when": "+1d"})), BrainReply("ok")] * 20)
+    s = Stack(cfg, brain, clock=clock)
+    gid = watch(s, "Watch chip stocks", budget_wakes=30)
+    await run_days(s, clock, 12)
+    g = s.db.get("goals", gid)
+    assert g["status"] == "active" and g["run_state"] == "active" and g["next_wake_at"] > clock.now() - DAY
+    refused = s.db.one("SELECT output FROM spans WHERE name='goal_complete'")["output"]
+    assert refused.startswith("ERROR: this goal is ongoing")
+    assert s.db.one("SELECT COUNT(*) n FROM goal_runs WHERE goal_id=?", (gid,))["n"] == 12
+    prompt = goal_prompts(brain)[0]
+    assert "This goal is ONGOING" in prompt and "0 of 30 wake-ups used in the last 7 days" in prompt
+
+
+async def test_ongoing_budget_is_per_week_and_waits_instead_of_blocking(cfg, clock):
+    s = Stack(cfg, ScriptedBrain([calls(("goal_log_progress", {"text": "looked"}),
+                                        ("goal_schedule_wake", {"when": "+1d"})), BrainReply("ok")] * 40), clock=clock)
+    gid = watch(s, "Watch AMD", budget_wakes=3)
+    await run_days(s, clock, 14)
+    g = s.db.get("goals", gid)
+    assert g["run_state"] == "active" and not g["blockers"]                       # never blocked
+    starts = [r["started"] for r in s.db.all("SELECT started FROM goal_runs WHERE goal_id=? ORDER BY id", (gid,))]
+    days = [int((t - START) // DAY) for t in starts]
+    assert days == [0, 1, 2, 7, 8, 9]                                              # 3 a week, then it waits
+    assert any("week's wake-up budget is used up" in e["text"] for e in log(s, gid))
+    assert not any("paused" in m["content"] for m in s.msgs())
+
+
+async def test_finite_goal_budget_still_blocks(cfg, clock):
+    s = Stack(cfg, clock=clock)
+    gid = autopilot(s, "Long goal", [f"step {i}" for i in range(10)], budget_wakes=2)
+    await run_days(s, clock, 4)
+    assert s.db.get("goals", gid)["run_state"] == "blocked"
+
+
+async def test_goal_notify_tells_the_user_without_pausing_and_is_capped(cfg, clock):
+    note = lambda i: ("goal_notify", {"text": f"Big move #{i}: the chip index rose 4% on export news (source: x)"})  # noqa: E731
+    brain = ScriptedBrain([calls(note(1), note(2), note(3), note(4), ("goal_schedule_wake", {"when": "+1d"})),
+                           BrainReply("ok")])
+    s = Stack(cfg, brain, clock=clock)
+    from wisp import proactive
+    proactive.put(s.db, {"window": ["00:00", "00:00"]})  # no quiet hours: delivery happens in the run
+    gid = watch(s, "Watch chips")
+    await s.scheduler.run_due()
+    g = s.db.get("goals", gid)
+    assert g["run_state"] == "active" and g["next_wake_at"] > clock.now()          # not paused
+    outs = [r["output"] for r in s.db.all("SELECT output FROM spans WHERE name='goal_notify' ORDER BY id")]
+    assert len(outs) == 4 and outs[3].startswith("ERROR: this goal already told the user 3 times")
+    hands = s.db.all("SELECT * FROM handoffs WHERE origin='goal' AND origin_id=?", (gid,))
+    assert len(hands) == 3 and all(h["kind"] == "awaited" for h in hands)
+    assert [e["kind"] for e in log(s, gid)].count("notified") == 3
+
+
+async def test_goal_notify_only_inside_its_own_goal_run(cfg, clock):
+    s = Stack(cfg, ScriptedBrain([calls(("goal_notify", {"text": "hi"})), BrainReply("ok")]), clock=clock)
+    await s.agent.send(s.main, "notify me")
+    await s.idle()
+    assert "goal_notify" not in {r["name"] for r in s.db.all("SELECT name FROM spans WHERE kind='tool'")} or \
+        s.db.one("SELECT output FROM spans WHERE name='goal_notify'")["output"].startswith(("ERROR", "DENIED", "NOT"))
+    assert not s.db.all("SELECT * FROM handoffs WHERE origin='goal'")
+
+
+def test_ongoing_goal_api(cfg, clock):
+    app = create_app(cfg, clock=clock)
+    with TestClient(app, headers={"X-Wisp": "1"}) as c:
+        gid = c.post("/api/goals", json={"title": "Watch the index", "ongoing": True}).json()["id"]
+        c.patch(f"/api/goals/{gid}", json={"autopilot": True})
+        g = next(x for x in c.get("/api/goals").json() if x["id"] == gid)
+        assert g["ongoing"] == 1 and g["week_wakes"] == 0
+        step = c.post("/api/goals", json={"title": "s", "parent_id": gid}).json()["id"]
+        assert c.patch(f"/api/goals/{step}", json={"ongoing": True}).status_code == 400
+        assert c.patch(f"/api/goals/{gid}", json={"ongoing": False}).status_code == 200

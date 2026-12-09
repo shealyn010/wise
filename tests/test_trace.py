@@ -162,3 +162,39 @@ def test_runs_api(cfg):
         assert d["run_id"] == run_id and d["max_steps"] == cfg.max_steps and d["spans"]
         assert c.get("/api/runs/nope").status_code == 404
         assert c.get("/api/workflows/999/trace").status_code == 404
+
+
+def test_a_cut_result_read_on_later_is_marked():
+    """Same tool and url with start= later on: the cut was read past (the CLS telegraph in a real run)."""
+    def span(i, step, inp, truncated=False):
+        return {"id": i, "run_id": "r", "thread_id": 1, "task_id": None, "goal_id": None, "step": step,
+                "kind": "tool", "name": "web_fetch", "started": float(i), "ms": 10, "status": "ok", "sig": f"s{i}",
+                "input": inp, "output": "", "prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0,
+                "detail": {"truncated": truncated}}
+    spans = [span(1, 1, '{"url": "https://www.cls.cn/telegraph"}', True),
+             span(2, 1, '{"url": "https://finance.sina.com.cn/x"}', True),
+             span(3, 2, '{"url": "https://www.cls.cn/telegraph", "start": 6000}')]
+    assert trace.read_on(spans, spans[0]) is spans[2]
+    assert trace.read_on(spans, spans[1]) is None
+    assert trace.read_on(spans, spans[2]) is None  # nothing after it
+
+
+async def test_run_detail_says_where_a_cut_was_read_on(cfg):
+    s = Stack(cfg, ScriptedBrain([BrainReply("ok")]))
+    class Ctx:
+        run_id, thread_id, task_id, goal_id, steps = "rr", s.main, None, None, 1
+    trace.record(s.db, Ctx, "model", "executor", 99.0, 1, output="→ web_fetch")
+    trace.record(s.db, Ctx, "tool", "web_fetch", 100.0, 5, sig="a", input='{"url": "u"}', truncated=True)
+    Ctx.steps = 2
+    trace.record(s.db, Ctx, "tool", "web_fetch", 101.0, 5, sig="b", input='{"url": "u", "start": 6000}')
+    d = trace.run_detail(s.db, "rr", 12)
+    cut = next(x for x in d["spans"] if x["sig"] == "a")
+    assert cut["read_on_step"] == 2
+    assert any(f["kind"] == "truncated" and f["read_on_step"] == 2 and f["text"].endswith("read on at step 2")
+               for f in d["flags"])
+
+
+def test_a_long_preview_says_it_is_one():
+    assert trace.preview("short") == "short"
+    out = trace.preview("x" * 1000)
+    assert out.startswith("x" * trace.PREVIEW) and out.endswith(f"(preview: first {trace.PREVIEW} of 1000 characters)")

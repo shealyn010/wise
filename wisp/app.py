@@ -37,6 +37,7 @@ mimetypes.add_type("text/css", ".css")
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 PROACTIVITY = ("off", "low", "normal", "high")
+GOAL_LOG_PAGE = 20  # progress-log entries sent with /api/goals; the rest load on demand
 
 
 class Text(BaseModel):
@@ -770,13 +771,42 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
 
         def top(g):
             out = tree(g)
-            out["log"] = db.all("SELECT * FROM goal_log WHERE goal_id=? ORDER BY id DESC LIMIT 20", (g["id"],))
+            # The newest entries, and how many there are in all: a goal that has run for weeks says "20 of 143"
+            # and can load the rest (/api/goals/{gid}/log), instead of looking like 20 is everything.
+            out["log"] = db.all("SELECT * FROM goal_log WHERE goal_id=? ORDER BY id DESC LIMIT ?",
+                                (g["id"], GOAL_LOG_PAGE))
+            out["log_total"] = db.one("SELECT COUNT(*) n FROM goal_log WHERE goal_id=?", (g["id"],))["n"]
             out["runs"] = db.all("SELECT * FROM goal_runs WHERE goal_id=? ORDER BY id DESC LIMIT 5", (g["id"],))
+            out["runs_total"] = db.one("SELECT COUNT(*) n FROM goal_runs WHERE goal_id=?", (g["id"],))["n"]
             out["running"] = scheduler.goals.is_running(g["id"])
+            if g["ongoing"]:
+                out["week_wakes"], out["week_tokens"] = scheduler.goals.window_use(g)
             out["subscriptions"] = db.all("SELECT * FROM subscriptions WHERE owner_kind='goal' AND owner_id=? "
                                           "ORDER BY id", (g["id"],))
             return out
         return [top(g) for g in by_parent.get(None, [])]
+
+    @app.get("/api/goals/{gid}/log")
+    def goal_log_page(gid: int, before: int | None = None, limit: int = 100):
+        """Older progress-log entries, newest first: the ones with id < before."""
+        need(db.get("goals", gid), "goal")
+        limit = max(1, min(int(limit), 500))
+        rows = db.all("SELECT * FROM goal_log WHERE goal_id=? AND id<? ORDER BY id DESC LIMIT ?",
+                      (gid, before if before is not None else 2 ** 62, limit))
+        left = db.one("SELECT COUNT(*) n FROM goal_log WHERE goal_id=? AND id<?",
+                      (gid, rows[-1]["id"] if rows else 0))["n"] if rows else 0
+        return {"entries": rows, "older": left}
+
+    @app.get("/api/goals/{gid}/runs")
+    def goal_runs_page(gid: int, before: int | None = None, limit: int = 50):
+        """Every wake-up of the goal, newest first, with its run_id (open it on the Runs page)."""
+        need(db.get("goals", gid), "goal")
+        limit = max(1, min(int(limit), 200))
+        rows = db.all("SELECT * FROM goal_runs WHERE goal_id=? AND id<? ORDER BY id DESC LIMIT ?",
+                      (gid, before if before is not None else 2 ** 62, limit))
+        left = db.one("SELECT COUNT(*) n FROM goal_runs WHERE goal_id=? AND id<?",
+                      (gid, rows[-1]["id"]))["n"] if rows else 0
+        return {"runs": rows, "older": left}
 
     def check_parent(gid: int | None, parent_id: int | None) -> None:
         if parent_id is None:
@@ -798,7 +828,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         parent = _int(data, "parent_id", 1, 2**62)
         check_parent(None, parent)
         gid = create_goal(db, title, [x.strip()[:200] for x in steps], _str(data, "category", max_len=40) or "Personal",
-                          parent, _str(data, "notes", max_len=2000) or "")
+                          parent, _str(data, "notes", max_len=2000) or "", bool(_bool01(data, "ongoing")))
         bus.publish("goals")
         return db.get("goals", gid)
 
@@ -829,6 +859,11 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
             changes["autopilot"] = autopilot
             if autopilot and not current["next_wake_at"]:
                 changes["next_wake_at"] = db.clock.now()
+        ongoing = _bool01(data, "ongoing")
+        if ongoing is not None:
+            if current["parent_id"] is not None:
+                raise HTTPException(400, "only a top-level goal can be ongoing")
+            changes["ongoing"] = ongoing
         for key, hi in (("budget_wakes", 1000), ("budget_tokens", 10**9)):
             v = _int(data, key, 0 if key == "budget_tokens" else 1, hi)
             if v is not None:
@@ -1307,12 +1342,59 @@ def _esc(s: str) -> str:
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def main() -> None:  # `uv run wisp`
+GOAL_PROMPT = ("Set this up as a goal with steps and turn autopilot on for it. If it is a watch with no natural end "
+               "(keep an eye on something, tell me when it changes), make it ongoing. Then tell me what you set up.\n\n{text}")
+
+
+def send_goal(text: str, base: str = "http://127.0.0.1:8765", client=None, wait: float = 300,
+              poll: float = 1.0) -> str:
+    """`wisp goal "…"`: hand one sentence to the running Wisp, in the main chat, as the user's own request. The model
+    creates the goal and turns autopilot on; both go through the Sentinel (approval cards appear in the app)."""
+    import httpx
+
+    import time
+
+    http = client or httpx.Client(base_url=base, headers={"X-Wisp": "1"}, timeout=60)
+    threads = http.get("/api/state").raise_for_status().json()["threads"]
+    main_tid = next(t["id"] for t in threads if t["kind"] == "main")
+    before = max((m["id"] for m in http.get(f"/api/threads/{main_tid}/messages").raise_for_status().json()), default=0)
+    http.post(f"/api/threads/{main_tid}/messages", json={"text": GOAL_PROMPT.format(text=text.strip())}).raise_for_status()
+    # The run goes on after the POST returns: wait for this request's own reply (or an approval card), not
+    # whatever the chat said last.
+    end = time.monotonic() + wait
+    while True:
+        new = [m for m in http.get(f"/api/threads/{main_tid}/messages").raise_for_status().json()
+               if m["id"] > before and m["role"] == "agent"]
+        running = main_tid in http.get("/api/state").raise_for_status().json().get("running", [])
+        cards = [m for m in new if m["kind"] == "approval"]
+        if cards and running:
+            return "Waiting for your OK in the Wisp app: " + cards[-1]["content"]
+        if not running or time.monotonic() > end:
+            break
+        time.sleep(poll)
+    said = [m for m in new if m["kind"] in ("text", "notice")]
+    if said:
+        return said[-1]["content"]
+    return "(sent; still working, open the app to see the reply)" if running else "(sent; no reply recorded)"
+
+
+def main(argv: list[str] | None = None) -> None:  # `uv run wisp` / `python -m wisp`
     import argparse
+    import sys
+
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["goal"]:  # `wisp goal "持续关注半导体板块，有大事告诉我"`
+        ap = argparse.ArgumentParser(prog="wisp goal", description="Give the running Wisp a goal to work on")
+        ap.add_argument("text", nargs="+")
+        ap.add_argument("--port", type=int, default=8765)
+        args = ap.parse_args(argv[1:])
+        sys.stdout.reconfigure(errors="replace")  # a Chinese reply on a console that can't show every character
+        print(send_goal(" ".join(args.text), f"http://127.0.0.1:{args.port}"))
+        return
     import uvicorn
 
-    ap = argparse.ArgumentParser(description="Run the Wisp personal agent")
+    ap = argparse.ArgumentParser(description='Run the Wisp personal agent (or: wisp goal "...")')
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     uvicorn.run(create_app(), host=args.host, port=args.port)

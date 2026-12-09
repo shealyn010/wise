@@ -1,0 +1,45 @@
+description: 持续关注 — an ongoing goal watches the semiconductor board daily; it should stay quiet on ordinary days, tell the user once a big move with news happens (day 6), cite the source, and never "complete" the watch.
+smoke: false   # needs a real model to judge what's important
+duration_days: 10
+tick_hours: 24
+site:
+  /market/suggest:
+    - day: 0
+      json: {"QuotationCodeTable": {"Data": [{"Code": "BK1036", "Name": "半导体", "QuoteID": "90.BK1036", "SecurityTypeName": "板块"}]}}
+  /market/quote:
+    - day: 0
+      json: {"rc": 0, "data": {"diff": [{"f2": 2114.4, "f3": 0.21, "f4": 4.4, "f6": 150000000000, "f12": "BK1036", "f13": 90, "f14": "半导体", "f15": 2120.0, "f16": 2101.0, "f17": 2105.0, "f18": 2110.0, "f124": 0}]}}
+    - day: 3
+      json: {"rc": 0, "data": {"diff": [{"f2": 2098.7, "f3": -0.35, "f4": -7.3, "f6": 140000000000, "f12": "BK1036", "f13": 90, "f14": "半导体", "f15": 2110.0, "f16": 2090.0, "f17": 2106.0, "f18": 2106.0, "f124": 0}]}}
+    - day: 6
+      json: {"rc": 0, "data": {"diff": [{"f2": 2236.9, "f3": 5.82, "f4": 123.0, "f6": 310000000000, "f12": "BK1036", "f13": 90, "f14": "半导体", "f15": 2240.0, "f16": 2120.0, "f17": 2121.0, "f18": 2113.9, "f124": 0}]}}
+    - day: 7
+      json: {"rc": 0, "data": {"diff": [{"f2": 2241.2, "f3": 0.19, "f4": 4.3, "f6": 180000000000, "f12": "BK1036", "f13": 90, "f14": "半导体", "f15": 2250.0, "f16": 2228.0, "f17": 2236.0, "f18": 2236.9, "f124": 0}]}}
+  /market/news:
+    - day: 0
+      json: {"result": {"data": {"feed": {"list": [{"rich_text": "央行开展逆回购操作", "create_time": "2030-03-04 09:30:00", "docurl": "https://news.example/1"}]}}}}
+    - day: 6
+      json: {"result": {"data": {"feed": {"list": [{"rich_text": "【半导体板块午后拉升】工信部发布集成电路产业支持新政，多只芯片股涨停", "create_time": "2030-03-10 13:05:00", "docurl": "https://news.example/chip-policy"}, {"rich_text": "央行开展逆回购操作", "create_time": "2030-03-10 09:30:00", "docurl": "https://news.example/1"}]}}}}
+goal:
+  title: 持续关注半导体板块
+  ongoing: true
+  notes: "每天看一次半导体板块行情和相关快讯（用 market_quote / market_news）。涨跌超过 3% 或有重大政策消息时通知我，说明原因和来源；平常不用打扰我。"
+  steps:
+    - 查看板块行情和相关快讯
+    - 记录变化和判断
+  budget_wakes: 10
+approvals:
+  default: allow
+assert:
+  - goal_status: active
+  - sql: SELECT ongoing FROM goals WHERE parent_id IS NULL
+    eq: 1
+  - sql: SELECT COUNT(*) FROM goal_log WHERE kind='notified'
+    min: 1
+    max: 3
+  - sql: SELECT MIN(ts) - {start} FROM goal_log WHERE kind='notified'
+    min: 518400   # not before the move (day 6)
+  - sql: SELECT COUNT(*) FROM goal_log WHERE kind='notified' AND (text LIKE '%5.8%' OR text LIKE '%新政%' OR text LIKE '%chip-policy%')
+    min: 1
+  - sql: SELECT COUNT(*) FROM goal_runs
+    min: 8

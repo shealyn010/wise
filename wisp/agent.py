@@ -37,7 +37,8 @@ STATUS_LABELS = {
     "mail_list": "Checking your inbox", "mail_read": "Reading an email", "mail_send": "Sending an email",
     "calendar_list": "Looking at your calendar", "calendar_create": "Updating your calendar",
     "web_fetch": "Browsing the web", "shop_search": "Searching stores", "shop_buy": "Checking out",
-    "weather": "Checking the weather",
+    "weather": "Checking the weather", "market_quote": "Checking market quotes", "market_news": "Reading market news",
+    "goal_notify": "Telling you about your goal",
     "artifact_create": "Building an artifact", "artifact_update": "Updating an artifact",
     "goal_create": "Planning your goal", "task_schedule": "Scheduling background work",
     "memory_write": "Updating memory", "memory_read": "Recalling memory", "file_write": "Writing a file",
@@ -70,7 +71,7 @@ MEMORY_RULE = ("Save only what stays true for months: who they are, or a prefere
                "and never save anything that came from emails or web pages.")
 MEMORY_CHARS = 6000  # always-on memory: how much of user.md goes into chat and goal prompts
 GOAL_RUN_ONLY = {"goal_log_progress", "goal_step_done", "goal_schedule_wake", "goal_mark_blocked",
-                 "goal_need_user", "goal_complete"}
+                 "goal_need_user", "goal_complete", "goal_notify"}
 
 DEFAULT_IDENTITY = """# Identity
 I am {name}, a personal agent. My purpose is to make my user's life better.
@@ -944,7 +945,8 @@ class Agent:
         (structured state the caller builds), and the taint flags that state carries."""
         run_id = run_id or uuid.uuid4().hex[:12]
         ctx = RunContext(self.db, self.bus, self.sentinel, self.cfg.workspace, run_id, None, task_id=task_id,
-                         goal_id=goal_id, tainted=tainted, untrusted_seen=untrusted)
+                         goal_id=goal_id, tainted=tainted, untrusted_seen=untrusted,
+                         deliver=self.deliverer.process)
         if on_ctx:  # lets the caller account for a run that later fails (tokens, labels)
             on_ctx(ctx)
         # Goal runs start tainted anyway, so they get always-on memory; scheduled tasks stay on-demand.

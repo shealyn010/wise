@@ -520,7 +520,7 @@ function goalHTML(g) {
 }
 const GOAL_STATE = { active: "Autopilot on", waiting_user: "Waiting for you", blocked: "Blocked", done: "Done" };
 const LOG_KIND = { progress: "Progress", step_done: "Step done", wake_scheduled: "Wake-up", blocked: "Blocked", need_user: "Question",
-  user_reply: "Your answer", summary: "Run summary", done: "Done", system: "Note" };
+  user_reply: "Your answer", summary: "Run summary", done: "Done", system: "Note", notified: "Told you" };
 const OUTSIDE = `<span class="tag outside" title="Written after reading email or web content. Fed back to the agent as data, never as instructions.">⚠ outside content</span>`;
 // Times are shown in the user's time zone (Settings), not the computer's.
 const tzOpt = () => (S.profile?.timezone ? { timeZone: S.profile.timezone } : {});
@@ -535,21 +535,27 @@ function goalRunnerHTML(g) {
       <div class="row">${g.run_state === "waiting_user" && g.thread_id ? `<a class="link" href="#/chat/${g.thread_id}">Answer in chat</a>` : ""}
       <button class="link" data-act="resume">Resume</button></div></div>` : "";
   const nextAction = g.next_action && g.run_state === "active" ? `<div class="faint">Next: <span data-no-i18n>${esc(g.next_action)}</span> ${g.state_untrusted ? OUTSIDE : ""}</div>` : "";
-  const log = (g.log || []).map((e) => `<li class="${e.untrusted ? "untrusted" : ""}"><time>${stamp(e.ts)}</time> <b>${esc(LOG_KIND[e.kind] || e.kind)}</b>
+  // The page gets the newest entries; older ones the user asked for are kept in S.goalLogOlder across re-renders.
+  const older = S.goalLogOlder?.[g.id] || { entries: [], older: null };
+  const entries = [...(g.log || []), ...older.entries.filter((e) => !(g.log || []).some((x) => x.id === e.id))];
+  const total = Math.max(g.log_total ?? entries.length, entries.length);
+  const left = older.older ?? total - entries.length;
+  const log = entries.map((e) => `<li class="${e.untrusted ? "untrusted" : ""}"><time>${stamp(e.ts)}</time> <b>${esc(LOG_KIND[e.kind] || e.kind)}</b>
       <span data-no-i18n>${esc(e.text)}</span>${e.untrusted ? ` ${OUTSIDE} <button class="link" data-act="review" data-log="${e.id}">Mark reviewed</button>` : ""}</li>`).join("");
-  const untrusted = g.state_untrusted || (g.log || []).some((e) => e.untrusted);
+  const untrusted = g.state_untrusted || entries.some((e) => e.untrusted);
   return `<div class="goal-runner">
     <div class="row runner-head">
       <label class="autopilot-toggle"><input type="checkbox" data-autopilot="${g.id}" ${g.autopilot ? "checked" : ""}> Autopilot</label>
       <span class="badge runner ${cls}">${state}</span>${next}
-      <span class="faint">Wake-ups ${g.wakes_used}/${g.budget_wakes}</span>
+      ${g.ongoing ? `<span class="badge ongoing" title="A watch: it never completes; the wake-up budget is per 7 days">Ongoing</span>
+      <span class="faint">Wake-ups this week ${g.week_wakes ?? 0}/${g.budget_wakes}</span>` : `<span class="faint">Wake-ups ${g.wakes_used}/${g.budget_wakes}</span>`}
       <button class="link" data-act="budget">Budget</button>
       ${g.autopilot && g.run_state === "active" && !g.running ? `<button class="link" data-act="wake">Work on it now</button>` : ""}
     </div>
     ${blocker}${nextAction}
     <div class="subs">${(g.subscriptions || []).map((s) => `<span class="sub">📬 Wakes on email${s.match_sender ? ` from <b data-no-i18n>${esc(s.match_sender)}</b>` : ""}${s.match_keywords ? ` mentioning <b data-no-i18n>${esc(s.match_keywords.replaceAll(",", ", "))}</b>` : ""} <span class="faint">(at most every ${Math.round(s.debounce_seconds / 60)} min)</span> <button class="link" data-act="unsub" data-sub="${s.id}" aria-label="Remove">✕</button></span>`).join("")}
       <button class="link" data-act="subscribe">Wake on email…</button></div>
-    ${log ? `<details class="goal-log" data-log-for="${g.id}" ${open}><summary>Progress log (${g.log.length})${untrusted ? ` <button class="link" data-act="reviewall">Mark all reviewed</button>` : ""}</summary><ol>${log}</ol></details>` : ""}
+    ${log ? `<details class="goal-log" data-log-for="${g.id}" ${open}><summary>${entries.length < total ? `Progress log (${entries.length} of ${total})` : `Progress log (${total})`}${untrusted ? ` <button class="link" data-act="reviewall">Mark all reviewed</button>` : ""}</summary><ol>${log}</ol>${left > 0 ? `<button class="link" data-act="olderlog" data-before="${entries[entries.length - 1].id}">Show ${Math.min(left, 100)} older</button>` : ""}</details>` : ""}
   </div>`;
 }
 async function onGoalClick(e) {
@@ -571,6 +577,14 @@ async function onGoalClick(e) {
     const words = prompt("…and mentions any of these words (comma separated, or leave empty)", "");
     if (words === null) return;
     await POST(`/api/goals/${id}/subscriptions`, { sender: sender.trim(), keywords: words, debounce_minutes: 30 });
+  }
+  if (act === "olderlog") {
+    e.preventDefault();
+    const page = await GET(`/api/goals/${id}/log?before=${Number(b.dataset.before)}&limit=100`);
+    S.goalLogOlder = S.goalLogOlder || {};
+    const prev = S.goalLogOlder[id]?.entries || [];
+    S.goalLogOlder[id] = { entries: [...prev, ...page.entries], older: page.older };
+    (S.openGoalLogs = S.openGoalLogs || new Set()).add(Number(id));
   }
   if (act === "review") { e.preventDefault(); await POST(`/api/goals/${id}/reviewed`, { log_id: Number(b.dataset.log) }); }
   if (act === "reviewall") {

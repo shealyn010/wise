@@ -15,6 +15,7 @@ import uuid
 from datetime import datetime
 
 from .agent import Agent
+from .clip import clip
 from .db import DB
 from .guard import wrap_untrusted
 from .tools import RunContext, goal_log
@@ -22,6 +23,12 @@ from .tools import RunContext, goal_log
 LOG_WINDOW = 8  # progress-log entries fed back to each run
 BACKOFF_BASE = 3600  # no wake scheduled: wait 1h, 2h, 4h... while nothing moves
 BACKOFF_MAX = 86400
+WINDOW = 7 * 86400  # an ongoing goal's budget is per rolling week
+
+ONGOING_NOTE = """This goal is ONGOING (a watch): it never completes, so don't call goal_complete. Each run: look at what
+is new since the last run (your log says what you already saw), log what changed and what it means, call goal_notify
+only when something is important enough to interrupt the user (at most a few times a day; say what happened, why it
+matters and the source), and schedule the next look. Budget: {budget}"""
 
 RUNNER_HEADER = """## Goal Runner
 You are advancing one long-running goal in the background. You only see its saved state below, not any
@@ -87,10 +94,17 @@ class GoalRunner:
         lines.append("Steps:")
         lines += [f"[{s['id']}] {'✓' if s['status'] == 'done' else '○'} {s['title']}" for s in steps] or ["(no steps)"]
         lines += [field("Next action", goal["next_action"]), field("Blockers / open question", goal["blockers"])]
-        budget = f"This is wake-up {goal['wakes_used']} of {goal['budget_wakes']}."
-        if goal["budget_tokens"]:
-            budget += f" Tokens used so far: {goal['tokens_used']} of {goal['budget_tokens']}."
-        lines.append(f"Budget: {budget}")
+        if goal["ongoing"]:
+            wakes, tokens = self.window_use(goal)
+            budget = f"{wakes} of {goal['budget_wakes']} wake-ups used in the last 7 days before this one"
+            if goal["budget_tokens"]:
+                budget += f", {tokens} of {goal['budget_tokens']} tokens"
+            lines.append(ONGOING_NOTE.format(budget=budget + "."))
+        else:
+            budget = f"This is wake-up {goal['wakes_used']} of {goal['budget_wakes']}."
+            if goal["budget_tokens"]:
+                budget += f" Tokens used so far: {goal['tokens_used']} of {goal['budget_tokens']}."
+            lines.append(f"Budget: {budget}")
         lines.append("Recent progress log (oldest first):")
         if not log:
             lines.append("(empty: this is the first run)")
@@ -108,8 +122,10 @@ class GoalRunner:
             goal = self.db.get("goals", goal_id)
             if goal is None or goal["parent_id"] is not None or goal["status"] != "active":
                 return None
-            if self._over_budget(goal):
-                self._block(goal, self._over_budget(goal))
+            if reason := self._over_budget(goal):
+                self._block(goal, reason)
+                return None
+            if goal["ongoing"] and self._rest(goal):
                 return None
             now = self.db.clock.now()
             reason = goal["wake_reason"]
@@ -179,7 +195,7 @@ class GoalRunner:
             self._notify(goal, f"Your goal “{goal['title']}” is blocked. See the Goals page.")
         if ctx and ctx.final_state == "done":
             self._notify(goal, f"🎉 Your goal “{goal['title']}” is complete.")
-        self.db.update("goal_runs", grun, finished=self.db.clock.now(), status=status, summary=final[:2000],
+        self.db.update("goal_runs", grun, finished=self.db.clock.now(), status=status, summary=clip(final, 2000, "The full answer is in this run's steps on the Runs page."),
                        steps=ctx.steps if ctx else 0, tokens=tokens, untrusted=int(untrusted))
         self.agent.bus.publish("goals")
 
@@ -192,13 +208,38 @@ class GoalRunner:
         goal_log(self.db, goal["id"], "system", f"No wake-up was scheduled; trying again in {delay / 3600:g}h.",
                  tainted=False)
 
-    @staticmethod
-    def _over_budget(goal: dict) -> str | None:
+    def window_use(self, goal: dict) -> tuple[int, int]:
+        """(scheduled wake-ups, tokens) of an ongoing goal in the last 7 days. Event wakes don't count, as for
+        finite goals (the scheduler caps them per day)."""
+        row = self.db.one("SELECT SUM(trigger != 'event') wakes, SUM(tokens) tokens FROM goal_runs "
+                          "WHERE goal_id=? AND started>?", (goal["id"], self.db.clock.now() - WINDOW))
+        return int(row["wakes"] or 0), int(row["tokens"] or 0)
+
+    def _over_budget(self, goal: dict) -> str | None:
+        if goal["ongoing"]:
+            return None  # an ongoing goal waits for its week to free up instead (see _rest)
         if goal["wakes_used"] >= goal["budget_wakes"]:
             return f"Its wake-up budget ({goal['budget_wakes']}) is used up. Raise it on the Goals page to continue."
         if goal["budget_tokens"] and goal["tokens_used"] >= goal["budget_tokens"]:
             return f"Its token budget ({goal['budget_tokens']}) is used up. Raise it on the Goals page to continue."
         return None
+
+    def _rest(self, goal: dict) -> bool:
+        """An ongoing goal that used its weekly budget sleeps until the oldest run in the window drops out.
+        Returns True when it had to wait (the wake-up is moved, nothing runs now)."""
+        wakes, tokens = self.window_use(goal)
+        over_tokens = bool(goal["budget_tokens"]) and tokens >= goal["budget_tokens"]
+        if wakes < goal["budget_wakes"] and not over_tokens:
+            return False
+        oldest = self.db.one("SELECT MIN(started) t FROM goal_runs WHERE goal_id=? AND started>?",
+                             (goal["id"], self.db.clock.now() - WINDOW))["t"] or self.db.clock.now()
+        at = max(oldest + WINDOW, self.db.clock.now() + 900)
+        self.db.update("goals", goal["id"], next_wake_at=at)
+        what = "token" if over_tokens else "wake-up"
+        goal_log(self.db, goal["id"], "system", f"This week's {what} budget is used up; next look at "
+                 f"{_fmt(at, self.db.clock)}.", tainted=False)
+        self.agent.bus.publish("goals")
+        return True
 
     def _block(self, goal: dict, reason: str) -> None:
         self.db.update("goals", goal["id"], run_state="blocked", blockers=reason, next_wake_at=None)

@@ -12,6 +12,7 @@ from typing import Any, Awaitable, Callable
 from urllib.parse import urlparse
 
 from . import connectors as C
+from . import handoff
 from .clip import clip
 from .db import DB
 from .events import EventBus
@@ -19,6 +20,7 @@ from . import avatar as AV
 from . import computer
 from . import vision
 from . import weather
+from . import finance
 from .guard import filter_sensitive_email, wrap_untrusted
 from .sentinel import SURROGATE_RE, Action, Sentinel
 
@@ -37,6 +39,7 @@ class RunContext:
     tainted: bool = False  # has read private data (persists per thread)
     untrusted_seen: bool = False  # has ingested outside content (mail, web) during this run
     post: Callable[..., Any] | None = None  # agent.post_message bound to this run
+    deliver: Callable[[int], Any] | None = None  # agent.deliverer.process: check and send a hand-off (goal_notify)
     asked_user: bool = False
     has_new_message: Callable[[], bool] | None = None  # set by interactive runs
     notes: list[str] = field(default_factory=list)
@@ -330,7 +333,7 @@ async def h_web_fetch(ctx, a):
     headers = {k: inject(v) for k, v in (a.get("headers") or {}).items()}
     body = inject(a["body"]) if a.get("body") is not None else None
     out = await C.web_fetch(url, headers=headers, method=str(a.get("method", "GET")).upper(), body=body,
-                            start=max(int(a.get("start") or 0), 0))
+                            start=max(int(a.get("start") or 0), 0), max_chars=max(6000, C.NESTED_FETCH_CHARS.get()))
     # Never hand real credentials back to the model, even if the site echoes them.
     return ctx.sentinel.redact_secrets(out.replace(url, a["url"]))
 
@@ -924,25 +927,28 @@ async def h_artifact_update(ctx, a):
 
 
 def create_goal(db: DB, title: str, steps: list[str] | None = None, category: str = "Personal",
-                parent_id: int | None = None, notes: str = "") -> int:
+                parent_id: int | None = None, notes: str = "", ongoing: bool = False) -> int:
     pos = (db.one("SELECT COALESCE(MAX(position), -1) + 1 AS p FROM goals WHERE parent_id IS ?", (parent_id,)) or {"p": 0})["p"]
     gid = db.insert("goals", parent_id=parent_id, title=title, notes=notes, category=category,
-                    position=pos, created=db.clock.now())
+                    position=pos, created=db.clock.now(), ongoing=int(bool(ongoing) and parent_id is None))
     for i, s in enumerate(steps or []):
         db.insert("goals", parent_id=gid, title=s, category=category, position=i, created=db.clock.now())
     return gid
 
 
 GOAL_TITLE_MAX, GOAL_NOTES_MAX, GOAL_STEPS_MAX = 200, 2000, 30
+GOAL_NOTIFY_PER_DAY = 3
 
 
 async def h_goal_create(ctx, a):
     steps = [str(x)[:GOAL_TITLE_MAX] for x in (a.get("steps") or [])][:GOAL_STEPS_MAX]
     gid = create_goal(ctx.db, str(a["title"])[:GOAL_TITLE_MAX], steps, str(a.get("category", "Personal"))[:40],
-                      a.get("parent_id"), str(a.get("notes") or "")[:GOAL_NOTES_MAX])
-    ctx.db.log("goal", f"Created goal “{a['title']}” with {len(a.get('steps') or [])} steps", ctx.run_id, goal_id=gid)
+                      a.get("parent_id"), str(a.get("notes") or "")[:GOAL_NOTES_MAX], bool(a.get("ongoing")))
+    ongoing = bool(ctx.db.get("goals", gid)["ongoing"])
+    ctx.db.log("goal", f"Created {'ongoing ' if ongoing else ''}goal “{a['title']}” with {len(a.get('steps') or [])} steps",
+               ctx.run_id, goal_id=gid)
     ctx.bus.publish("goals")
-    return f"Goal #{gid} created."
+    return f"Goal #{gid} created" + (" (ongoing: it never completes; its budget is per week)." if ongoing else ".")
 
 
 async def h_goal_update(ctx, a):
@@ -1350,6 +1356,9 @@ async def h_goal_complete(ctx, a):
     goal = _in_goal_run(ctx)
     if goal is None:
         return "ERROR: goal_complete only works while advancing a goal"
+    if goal["ongoing"]:
+        return ("ERROR: this goal is ongoing, so it doesn't complete. Log what changed, goal_notify the user if it "
+                "matters, and schedule the next look; the user stops it by turning autopilot off.")
     open_steps = ctx.db.all("SELECT id, title FROM goals WHERE parent_id=? AND status!='done'", (goal["id"],))
     if open_steps:
         return "ERROR: steps still open: " + "; ".join(f"[{s['id']}] {s['title']}" for s in open_steps)
@@ -1358,6 +1367,28 @@ async def h_goal_complete(ctx, a):
     goal_log(ctx.db, goal["id"], "done", str(a.get("summary") or "Goal complete."), ctx.run_id, ctx.untrusted_seen)
     ctx.final_state = "done"
     return f"Goal #{goal['id']} is complete."
+
+
+async def h_goal_notify(ctx, a):
+    goal = _in_goal_run(ctx)
+    if goal is None:
+        return "ERROR: goal_notify only works while advancing a goal"
+    day = ctx.db.clock.now() - 86400
+    sent = ctx.db.one("SELECT COUNT(*) n FROM handoffs WHERE origin='goal' AND origin_id=? AND created>?",
+                      (goal["id"], day))["n"]
+    if sent >= GOAL_NOTIFY_PER_DAY:
+        return (f"ERROR: this goal already told the user {sent} times in the last 24 hours. Put it in the progress "
+                "log instead; the next notification can include it.")
+    text = str(a["text"]).strip()
+    # The user asked to be kept posted, so it's awaited news. Re-checked before it shows (and held in quiet hours);
+    # labelled like a background task's result: private data, and outside content if the run read any.
+    hid = handoff.submit(ctx.db, "goal", goal["id"], goal["title"], text, [f"goal:{goal['id']}", *ctx.refs],
+                         kind="awaited", untrusted=bool(ctx.untrusted_seen), tainted=True)
+    goal_log(ctx.db, goal["id"], "notified", text, ctx.run_id, ctx.untrusted_seen)
+    ctx.progress = True
+    status = await ctx.deliver(hid) if ctx.deliver else "pending"
+    return {"delivered": "Sent to the user.", "waiting": "Queued: the user is in quiet hours; it goes out after.",
+            "discarded": "Not sent: the re-check found it no longer holds."}.get(status, f"Queued ({status}).")
 
 
 async def h_goal_autopilot(ctx, a):
@@ -1492,6 +1523,15 @@ def build_tools() -> dict[str, Tool]:
              "For ambiguous names include the country or region; inspect the resolved location.",
              _obj({"city": S, "days": {"type": "integer", "minimum": 1, "maximum": 7}}, ["city"]),
              weather.lookup, None, untrusted=True, validate=weather.validate),
+        Tool("market_quote", "Latest public quotes for A-share stocks, indexes, sector boards (e.g. '半导体') and funds, "
+             "by name or code: price, change %, open/high/low, turnover, update time. Prefer this to finance websites. "
+             "Ambiguous names list the other matches; pass a secid like '1.000001' to pick one.",
+             _obj({"symbols": {"type": "array", "items": S, "minItems": 1, "maxItems": finance.MAX_SYMBOLS}},
+                  ["symbols"]), finance.quote, None, untrusted=True, validate=finance.validate_quote),
+        Tool("market_news", "The latest market news flashes (Sina Finance 7x24), optionally only those mentioning a "
+             "keyword such as a company or sector. Each line has its time and link. Prefer this to news websites.",
+             _obj({"keyword": S, "limit": {"type": "integer", "minimum": 1, "maximum": finance.MAX_NEWS}}),
+             finance.news, None, untrusted=True, validate=finance.validate_news),
         Tool("web_fetch", "Fetch a web page or call a web API. Use surrogate tokens from secret_list in headers. "
              "Pages are cut at 6000 characters; the cut says which start to pass to read on.",
              _obj({"url": S, "method": S, "headers": {"type": "object"}, "body": S,
@@ -1625,14 +1665,17 @@ def build_tools() -> dict[str, Tool]:
         Tool("avatar_set", "Make a candidate your active avatar (only when the user asked to switch).",
              _obj({"id": I}, ["id"]), h_avatar_set,
              _act("self", "avatar_set", "write", "avatar", lambda a: f"Change your avatar to #{a.get('id')}")),
-        Tool("goal_create", "Create a goal with an action plan (steps become sub-goals).",
-             _obj({"title": S, "steps": {"type": "array", "items": S}, "category": S, "notes": S, "parent_id": I},
-                  ["title"]), h_goal_create,
+        Tool("goal_create", "Create a goal with an action plan (steps become sub-goals). ongoing=true for a watch "
+                            "that never ends (\"keep an eye on X and tell me when something important happens\"): "
+                            "it has no completion and a weekly wake-up budget.",
+             _obj({"title": S, "steps": {"type": "array", "items": S}, "category": S, "notes": S, "parent_id": I,
+                   "ongoing": {"type": "boolean"}}, ["title"]), h_goal_create,
              # Steps are what an autopilot run later works on: after outside content, creating them needs an OK.
              _goal_act("goal_create", lambda a: f"Create the goal “{str(a.get('title'))[:GOAL_TITLE_MAX]}”"
                        + (f" with steps: {'; '.join(str(x)[:GOAL_TITLE_MAX] for x in (a.get('steps') or [])[:GOAL_STEPS_MAX])}"
                           if a.get("steps") else "")
-                       + (f". Notes: {str(a['notes'])[:GOAL_NOTES_MAX]}" if a.get("notes") else ""),
+                       + (f". Notes: {str(a['notes'])[:GOAL_NOTES_MAX]}" if a.get("notes") else "")
+                       + (" (ongoing watch)" if a.get("ongoing") else ""),
                        target=lambda ctx, a: f"goal:{a['parent_id']}" if a.get("parent_id") else "goal:new")),
         Tool("goal_update", "Rename, annotate or complete/reactivate a goal or step.",
              _obj({"id": I, "title": S, "status": {"type": "string", "enum": ["active", "done"]}, "notes": S},
@@ -1686,6 +1729,12 @@ def build_tools() -> dict[str, Tool]:
              _obj({"question": S}, ["question"]), h_goal_need_user,
              _goal_act("goal_need_user", lambda a: "Ask the user about this goal"),
              validate=_need_text("question", 1000)),
+        Tool("goal_notify", "Tell the user something important about the goal you are advancing, without pausing it "
+                            "(at most 3 a day): what happened, why it matters, the source. Routine findings go in "
+                            "goal_log_progress instead.",
+             _obj({"text": S}, ["text"]), h_goal_notify,
+             _goal_act("goal_notify", lambda a: f"Tell the user: {str(a.get('text', ''))[:120]}"),
+             validate=_need_text("text", 2000)),
         Tool("goal_complete", "Finish the goal you are advancing (all steps must be done).",
              _obj({"summary": S}), h_goal_complete,
              _goal_act("goal_complete", lambda a: f"Mark this goal complete: {str(a.get('summary', ''))[:120]}")),

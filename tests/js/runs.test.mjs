@@ -93,3 +93,17 @@ test('the page reads in Chinese', () => {
   assert.equal(translate('5 / 12 steps'), '5 / 12 步');
   assert.equal(translate('Runs'), '运行记录');
 });
+
+// The real finance run (2026-12-07): web_fetch on CLS was cut and read on with start=6000 a step later; a cut the
+// model chose not to read past is still shown on the call, but is not "where the run went off course".
+test('a cut result the model read on past is not trouble', () => {
+  const cut = (id, started, input, read_on_step) => tool(id, 'web_fetch', started, 1, 'ok', { input, detail: { truncated: true }, ...(read_on_step ? { read_on_step } : {}) });
+  assert.equal(spanLevel(cut(2, 1, '{"url": "a"}', 2)), '');
+  assert.equal(spanLevel(cut(2, 1, '{"url": "a"}')), 'warn');
+  const steps = buildFlow([model(1, 0, '→ web_fetch, web_fetch'), cut(2, 1, '{"url": "a"}'), cut(3, 1.1, '{"url": "b"}', 2),
+    model(4, 2, '→ web_fetch'), tool(5, 'web_fetch', 3, 1, 'ok', { input: '{"url": "b", "start": 6000}' }), model(6, 4, 'answer')]);
+  assert.deepEqual(steps.map((st) => stepLevel(st)), ['warn', '', '']);
+  assert.equal(firstProblem(steps), -1);
+  assert.equal(translate('result cut, read on at step 2'), '结果被截断，第 2 步接着读');
+  assert.equal(translate("Step 1: web_fetch's result was cut, read on at step 2"), '第 1 步：web_fetch 的结果被截断，第 2 步接着读');
+});

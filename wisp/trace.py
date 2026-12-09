@@ -21,10 +21,16 @@ def record(db, ctx, kind: str, name: str, started: float, ms: float, *, status: 
     usage = usage or {}
     db.insert("spans", run_id=ctx.run_id, thread_id=ctx.thread_id, task_id=ctx.task_id, goal_id=ctx.goal_id,
               step=ctx.steps, kind=kind, name=name, started=started, ms=max(int(ms), 0), status=status, sig=sig,
-              input=str(input)[:PREVIEW], output=str(output)[:PREVIEW],
+              input=preview(input), output=preview(output),
               prompt_tokens=int(usage.get("prompt_tokens", 0) or 0),
               completion_tokens=int(usage.get("completion_tokens", 0) or 0), cached_tokens=int(cached or 0),
               detail=detail)
+
+
+def preview(value: Any) -> str:
+    """The first PREVIEW characters, saying so when there was more: the Runs page shows this as "the result"."""
+    text = str(value)
+    return text if len(text) <= PREVIEW else text[:PREVIEW] + f"\n…(preview: first {PREVIEW} of {len(text)} characters)"
 
 
 def prune(db, now: float) -> None:
@@ -129,7 +135,13 @@ def run_detail(db, run_id: str, max_steps: int) -> dict | None:
                           + ("acceptance check said the goal isn't done" if check == "acceptance"
                              else "result review sent the answer back") + f" ({reason})"})
         if d.get("truncated"):
-            flags.append({"level": "yellow", "kind": "truncated", "step": s["step"], "name": s["name"], "text": f"Step {s['step']}: {s['name']}'s result was cut"})
+            later = read_on(spans, s)
+            if later:
+                s["read_on_step"] = later["step"]
+            flags.append({"level": "yellow", "kind": "truncated", "step": s["step"], "name": s["name"],
+                          "read_on_step": later["step"] if later else None,
+                          "text": f"Step {s['step']}: {s['name']}'s result was cut"
+                          + (f", read on at step {later['step']}" if later else "")})
     if s_after := [s for s in spans if s.get("after_clear")]:
         flags.append({"level": "yellow", "kind": "after_clear", "n": len(s_after),
                       "text": f"{len(s_after)} call(s) repeated after compaction cleared their earlier result"})
@@ -140,6 +152,20 @@ def run_detail(db, run_id: str, max_steps: int) -> dict | None:
             "started": first["started"], "ended": max(s["started"] + s["ms"] / 1000 for s in spans),
             "steps": steps, "max_steps": max_steps, "outcome": outcome(spans, steps >= max_steps),
             "spans": spans, "events": events, "flags": flags, "curve": curve, "compacts": compacts}
+
+
+_TARGET = re.compile(r'"(url|path)":\s*"([^"]*)')
+
+
+def read_on(spans: list[dict], cut: dict) -> dict | None:
+    """The later call that read on past a cut result: same tool, same url/path, with a start offset. A cut the
+    model then read past is the clip doing its job, not trouble (the cut itself was reported to the model)."""
+    m = _TARGET.search(cut["input"] or "")
+    if not m:
+        return None
+    return next((x for x in spans if x["kind"] == "tool" and x["name"] == cut["name"]
+                 and (x["started"], x["id"]) > (cut["started"], cut["id"]) and '"start"' in (x["input"] or "")
+                 and (t := _TARGET.search(x["input"] or "")) and t.group(2) == m.group(2)), None)
 
 
 def outcome(spans: list[dict], at_limit: bool) -> str:

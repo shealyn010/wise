@@ -247,3 +247,30 @@ def test_messages_carry_the_current_approval_state(cfg):
         db.update("approvals", aid, status="allowed")  # decided in another window
         card = [m for m in c.get(f"/api/threads/{tid}/messages").json() if m["kind"] == "approval"][-1]
         assert card["approval"]["status"] == "allowed"
+
+
+def test_goal_log_says_how_many_entries_there_are_and_loads_older_ones(client):
+    db = client.app_state.db
+    gid = client.post("/api/goals", json={"title": "Watch chips"}).json()["id"]
+    for i in range(45):
+        db.insert("goal_log", goal_id=gid, ts=float(i), kind="progress", text=f"entry {i}", untrusted=0)
+    g = next(x for x in client.get("/api/goals").json() if x["id"] == gid)
+    assert len(g["log"]) == 20 and g["log_total"] == 45 and g["log"][0]["text"] == "entry 44"
+    page = client.get(f"/api/goals/{gid}/log", params={"before": g["log"][-1]["id"], "limit": 20}).json()
+    assert [e["text"] for e in page["entries"]] == [f"entry {i}" for i in range(24, 4, -1)] and page["older"] == 5
+    last = client.get(f"/api/goals/{gid}/log", params={"before": page["entries"][-1]["id"]}).json()
+    assert len(last["entries"]) == 5 and last["older"] == 0
+    assert client.get("/api/goals/999999/log").status_code == 404
+    assert client.get(f"/api/goals/{gid}/runs").json() == {"runs": [], "older": 0}
+
+
+def test_wisp_goal_command_sends_one_sentence_to_the_main_chat(client):
+    from wisp.app import GOAL_PROMPT, send_goal
+    onboard(client)
+    out = send_goal("持续关注半导体板块，有大事告诉我", client=client, poll=0.05, wait=10)
+    main = next(t for t in client.get("/api/state").json()["threads"] if t["kind"] == "main")
+    msgs = client.get(f"/api/threads/{main['id']}/messages").json()
+    mine = [m for m in msgs if m["role"] == "user"]
+    assert mine[-1]["content"] == GOAL_PROMPT.format(text="持续关注半导体板块，有大事告诉我")
+    replies = [m for m in msgs if m["role"] == "agent" and m["id"] > mine[-1]["id"] and m["kind"] in ("text", "notice")]
+    assert out == replies[-1]["content"]  # this request's own reply, not an older message

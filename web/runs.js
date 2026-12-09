@@ -15,9 +15,10 @@ export function fmtMs(ms) {
 
 // How alarming a call is: "crit" (failed, refused, or the same call a third time), "warn" (the same call again,
 // called again after compaction cleared it, or its result was cut), else "".
+// A cut result the model then read on past (same url/path with start=, see trace.read_on) is the clip doing its job.
 export function spanLevel(s) {
   if (s.status === "error" || s.status === "denied" || (s.repeat || 0) >= 3) return "crit";
-  if ((s.repeat || 0) === 2 || s.after_clear || s.detail?.truncated) return "warn";
+  if ((s.repeat || 0) === 2 || s.after_clear || (s.detail?.truncated && !s.read_on_step)) return "warn";
   return "";
 }
 
@@ -61,13 +62,16 @@ export function buildFlow(spans) {
 
 // A step went off course when one of its calls failed, was refused, repeated or cut, the planner had to take over,
 // or the review sent the answer back. The first such step is where to start reading.
-export function stepLevel(step) {
-  const levels = step.calls.flatMap((c) => [c, ...c.inner]).map((c) => spanLevel(c.span));
+// cuts=false leaves out cut results: the model was told about the cut and chose whether to read on, so a cut alone
+// is not where a run went off course (it still shows on the call itself).
+export function stepLevel(step, cuts = true) {
+  const spans = step.calls.flatMap((c) => [c, ...c.inner]).map((c) => c.span);
+  const levels = spans.map((sp) => spanLevel(cuts || !sp.detail?.truncated ? sp : { ...sp, detail: { ...sp.detail, truncated: false } }));
   if (step.verdict === "reject" || step.escalated) levels.push("warn");
   return levels.includes("crit") ? "crit" : levels.includes("warn") ? "warn" : "";
 }
 
-export const firstProblem = (steps) => steps.findIndex((st) => stepLevel(st) !== "");
+export const firstProblem = (steps) => steps.findIndex((st) => stepLevel(st, false) !== "");
 
 // Shorten text to fit a box `units` half-width characters wide: CJK and other full-width characters count twice.
 export function fitText(text, units) {
@@ -174,7 +178,7 @@ function callNote(sp) {
   if (sp.status === "denied") return "refused";
   if (sp.repeat >= 2) return `same call, time ${sp.repeat}`;
   if (sp.after_clear) return "read again after compaction";
-  if (sp.detail?.truncated) return "result cut";
+  if (sp.detail?.truncated) return sp.read_on_step ? `result cut, read on at step ${sp.read_on_step}` : "result cut";
   return "";
 }
 

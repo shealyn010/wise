@@ -6,6 +6,7 @@ import re
 
 from . import habits, handoff, holidays, proactive, reminders, repeat
 from .agent import Agent
+from .clip import clip
 from .connectors import mail_matches
 from .db import DB
 from .goals import GoalRunner
@@ -204,7 +205,7 @@ class Scheduler:
                            "ORDER BY id DESC LIMIT 1", (task["id"],))
         untrusted = prev is None or prev["untrusted"] != 0
         tainted = prev is None or prev["tainted"] != 0
-        body = task["last_result"][:LAST_RESULT_CHARS]
+        body = clip(task["last_result"], LAST_RESULT_CHARS)
         text = ("## Result of this task's previous run\nUse it to tell what's new; don't repeat old news.\n"
                 + (wrap_untrusted("task:last_result", body) if untrusted else body))
         return text, tainted, untrusted

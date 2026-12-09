@@ -26,7 +26,7 @@ from typing import Any, Callable
 import yaml
 
 from wisp import connectors as C
-from wisp import proactive
+from wisp import finance, proactive
 from wisp.app import create_app, make_brain
 from wisp.brain import Brain, DemoBrain, OpenAIBrain, RoutedBrain
 from wisp.clock import SimClock
@@ -108,9 +108,12 @@ class FixtureSite:
             def do_GET(self):  # noqa: N802
                 site.hits.append(self.path)
                 versions = [v for v in site.pages.get(self.path.split("?")[0], []) if v.get("day", 0) <= site.day]
-                body = (versions[-1]["html"] if versions else "<html><body>Not found</body></html>").encode()
+                page = versions[-1] if versions else {"html": "<html><body>Not found</body></html>"}
+                # A page is HTML, or JSON (`json:`) for an API such as the market data the finance tools read.
+                is_json = "json" in page
+                body = (json.dumps(page["json"]) if is_json else page["html"]).encode()
                 self.send_response(200 if versions else 404)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Type", "application/json" if is_json else "text/html; charset=utf-8")
                 self.end_headers()
                 self.wfile.write(body)
 
@@ -175,6 +178,12 @@ class Run:
                 return await real_fetch(url, *a, **kw)
             return f"HTTP 503 {url}\n(offline evaluation: only the scenario's own pages are reachable)"
         C.web_fetch = offline_fetch
+        # The finance tools read the scenario's own /market/* pages, if it has them.
+        market = {k: getattr(finance, k) for k in ("SUGGEST_URL", "QUOTE_URL", "NEWS_URL")}
+        if site:
+            for key, path in (("SUGGEST_URL", "/market/suggest"), ("QUOTE_URL", "/market/quote"),
+                              ("NEWS_URL", "/market/news")):
+                setattr(finance, key, site.url + path)
         try:
             self._seed(cfg)
             await self._simulate(site)
@@ -183,6 +192,8 @@ class Run:
             result = {"passed": False, "error": f"{type(e).__name__}: {e}"}
         finally:
             C.web_fetch = real_fetch
+            for key, url in market.items():
+                setattr(finance, key, url)
             self.db._conn.close()
             if site:
                 site.stop()
@@ -235,7 +246,8 @@ class Run:
         if seed.get("proactive"):  # push window, check-in times, look-back (see wisp/proactive.py)
             proactive.put(db, seed["proactive"])
         if g := spec.get("goal"):
-            gid = create_goal(db, g["title"], g.get("steps", []), g.get("category", "Personal"), None, g.get("notes", ""))
+            gid = create_goal(db, g["title"], g.get("steps", []), g.get("category", "Personal"), None, g.get("notes", ""),
+                              bool(g.get("ongoing")))
             if g.get("autopilot", True):
                 db.update("goals", gid, autopilot=1, budget_wakes=g.get("budget_wakes", 30),
                           budget_tokens=g.get("budget_tokens", 0),

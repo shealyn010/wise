@@ -561,6 +561,69 @@
   - tests/test_trace.py：模型和工具都记 span、重复标红、出错和步数上限、压缩后重复、关键路径和并行度、清理、接口。
   - tests/js/runs.test.mjs：耗时格式、标记等级、流程分组（内部调用嵌套、并行调用并列、审查通过和打回）、第一个出问题的节点、DAG 布局、中文。
 
+## 37. 长任务监控的截断、持续关注型目标、金融只读工具（2026-12-09）
+
+任务文档和交接说明见 [goal-finance-watch.md](goal-finance-watch.md)。
+
+### 截断：用户截图里的"结果被截断"
+
+- **现场**：运行 `3c189ba5c489`（"出什么利好了，突然半导体和宇树科技暴涨"），9/12 步，第 1、2、4、5 步标"结果被截断"，
+  第 1 步标"从这里开始出问题"。查 spans：
+  - 新浪行情页是 GBK，只在 `<meta>` 里声明，按 UTF-8 解码成乱码；
+  - 财联社电报页响应头不是 html，原始 HTML 直接给了模型，6000 字截断；续读时又说全页只有 551 字（那次响应是正常 HTML），前后不一致；
+  - 新浪 7x24 是 `\uXXXX` 转义的 JSON，一个汉字 6 个字符，续读的起点落在转义序列中间；
+  - 截断后模型用 `start=` 续读成功，页面仍把它当成"出问题"。
+- **做法**：
+  - `connectors.decode_body`：先看响应头 charset，再看 `<meta charset>`，再试 UTF-8，最后 gb18030（GBK/GB2312 一律用 gb18030 读）。
+  - `connectors.readable`：按内容嗅探 HTML；JSON/JSONP 解码转义后用 `json_lines` 输出（对象紧凑、数组每个元素一行），截断落在元素之间；
+    正文不足 1500 字的页面附上 `__NEXT_DATA__`。解码后出现的 `</untrusted>` 之类仍由 `wrap_untrusted` 中和。
+  - `trace.read_on`：同一工具、同一 url/path、后面带 `start` 的调用视为"接着读了"，span 记 `read_on_step`，调用上写"第 N 步接着读"；
+    `firstProblem` 不再因截断定位（截断已告诉模型，读不读是它的判断），调用本身仍显示黄色。
+- **监控页上的静默截断**（排查时一起找到）：
+  - 目标页只给最新 20 条日志、5 次运行，标题写"进度日志（20）"，看起来就是全部。现在返回总数，标题写"最近 20 条，共 N 条"，
+    可"再显示 N 条更早的"（`GET /api/goals/{id}/log`、`/runs`，按 id 分页）。
+  - span 的输入输出预览 400 字不提示 → `trace.preview` 写明"前 400 字，共 N 字"。
+  - `goal_runs.summary` 和任务"上次结果"直接 `[:2000]` → 改用 `clip`。
+- **真机复测**：同样几个网址重抓，新浪显示正常中文，财联社转成文本，7x24 JSON 变成可读中文、截断落在条目之间。
+
+### 持续关注型目标（ongoing）
+
+- **问题**：目标默认有终点（`goal_complete` 要求步骤做完），预算 30 次唤醒用完就阻塞。"每天盯着半导体，有大事告诉我"一个月就停了；
+  后台运行也没有"通知但不暂停"的办法，`goal_need_user` 会暂停目标。
+- **做法**：
+  - `goals.ongoing`：`goal_complete` 返回说明、不完成；状态提示词加一段持续关注的说明；预算改为滚动 7 天（`window_use`），
+    用完不阻塞，`_rest` 把下次唤醒挪到窗口空出时，并记一条日志。普通目标不变。
+  - `goal_notify(text)`：建一个 `awaited` hand-off，立即走 `Deliverer`（复核、免打扰时段照旧），标外部内容；每个目标 24 小时最多 3 次；
+    属于 `GOAL_BOOKKEEPING`，只能在该目标自己的运行里调用。`RunContext.deliver` 绑定 `agent.deliverer.process`。
+  - `goal_create(ongoing)`、`POST/PATCH /api/goals` 的 `ongoing`；目标页"持续关注 / 本周唤醒 x/y"，日志类型"已通知你"。
+
+### 金融只读工具
+
+- `wisp/finance.py`：`market_quote`（东方财富 suggest 解析名称 → push2 ulist 批量行情，`fltt=2`）和 `market_news`（新浪 7x24，
+  关键词过滤），输出紧凑表格并写明来源。和 `weather.py` 一样，每个请求走内层 `web_fetch`，经 Sentinel、记 span。
+- 内层请求需要完整 JSON：`connectors.NESTED_FETCH_CHARS` 是 contextvar，只有代码能设（46k，低于 agent 单条结果 48k 上限），
+  模型自己的 web_fetch 仍是 6000。
+- 常用指数（上证指数、深证成指、创业板指、科创50、沪深300 等）直接映射 secid，避免搜到同代码的个股；有歧义时列出其他候选。
+- 时间按用户时区显示。真机试过宇树科技、半导体板块、上证指数、人形机器人和关键词快讯。
+
+### 评测与入口
+
+- `evals/scenarios/finance_watch.yaml`：持续关注半导体板块 10 天，第 6 天大涨 5.82% 并有政策快讯。断言目标仍 active、通知 1–3 次、
+  不早于第 6 天、通知里有涨幅/新政/链接。harness 支持 `json:` 页面、`ongoing`，运行期间把金融工具的网址指向场景站点。
+  `smoke: false`：需要真模型；`tests/test_evals_smoke.py` 用规则型假模型跑通了整条链路（只验证接线，不代表模型表现）。
+- `wisp goal "……"`（`python -m wisp goal ...`）：把一句话发到运行中的 Wisp 主对话，由模型建目标并开 Autopilot，两步都经审批。
+
+### 测试
+
+- 新增：test_web_readable.py（9）、test_finance.py（10）、test_goals.py +6、test_trace.py +3、test_api.py +2、
+  test_evals_smoke.py +1、runs.test.mjs +1。
+- 真实实例（2026-12-09，用户重启后的桌面版）：
+  - 运行 `3c189ba5c489` 的页面：页首只剩"已完成，给出了回答"，不再有"第 1 步开始出问题"；财联社那一步显示"结果被截断，第 3 步接着读"。
+  - `wisp goal "持续关注我的待办清单……"`：DeepSeek 自己选了 ongoing（审批卡写"(ongoing watch)"），步骤合理；因为主对话之前读过网页，
+    建目标要用户批准（审批卡 #146），符合 Sentinel 规则。
+  - 发现并修了：`send_goal` 在 POST 返回后就取"最后一条回复"，拿到的是旧消息。现在等这条请求自己的回复，遇到审批卡就说"等你批准"。
+- 还没做：用户批准后看持续关注目标的第一次运行和 goal_notify；金融相关（finance_watch 真模型、再问一次半导体）按用户要求先放着。
+
 ## 更新记录（新改动按这个格式往下追加）
 
 - 2026-12-01：建立本文档，覆盖到 fe23ee0。
@@ -605,3 +668,4 @@
 - 2026-12-05：截断不再静默、加运行记录页（第 36 节）：统一 wisp/clip.py（行尾切、写明总长和续读、JSON 按条删），web_fetch / file_read 加 start；spans 表 + Runs 页（时间线、重复/上限/截断标记、提示词曲线、工作流 DAG 与关键路径）；修 ctx.steps 一直为 0。project-qa-2 第 15、19 节和 troubleshooting.md 可视化一节更新为已实现。
 - 2026-12-06：运行记录页按真实使用修正（第 36 节）：页首显示运行结论；出错后重试成功的标"重试成功"；结果审查和验收检查打回单独列出；重叠的调用分行，不再盖住出错的块；事件类名冲突导致的大方块；统计行中文化。
 - 2026-12-06：运行记录页简化成一张流程图（第 36 节）：请求 → 每一步（谁在想、决定了什么、调了哪些工具）→ 结束，子代理卡片可点进；标出第一个出问题的节点；点开看命令、网址和结果；去掉时间线、token 折线和步骤表；span 记录模型调用工具时写的那句话（said）。
+- 2026-12-09：长任务监控截断、持续关注型目标、金融只读工具（第 37 节）：web_fetch 识别 GBK/HTML/JSON(P)，截断落在条目之间；运行页“接着读”不再算出问题；目标页日志给总数并可加载更早的；ongoing 目标（周预算、不完成）和 goal_notify；market_quote / market_news；finance_watch 评测场景；`wisp goal` 命令。

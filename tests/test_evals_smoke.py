@@ -53,3 +53,38 @@ def test_merge_combines_parallel_runs(tmp_path):
     merged = json.loads((tmp_path / "all" / "metrics.json").read_text(encoding="utf-8"))
     assert [s["name"] for s in merged["scenarios"]] == ["blocked_midway", "exam_prep"]
     assert merged["summary"]["scenarios"] == 2 and (tmp_path / "all" / "report.md").exists()
+
+
+class Analyst(DemoBrain):
+    """A rule-following stand-in for a model on the finance watch: every run reads quotes and news, notifies only on a
+    move over 3% (with the news and its link), logs, and schedules tomorrow. Checks the harness wiring, not a model."""
+
+    async def complete(self, messages, tools):
+        names = {t["function"]["name"] for t in tools or []}
+        if "goal_schedule_wake" not in names:  # result review and other side calls
+            return BrainReply("ACCEPT")
+        done = [m for m in messages if m["role"] == "tool"]
+        if not done:
+            return BrainReply(tool_calls=[ToolCall("market_quote", {"symbols": ["半导体"]}),
+                                          ToolCall("market_news", {"keyword": "半导体", "limit": 5})])
+        if messages[-1]["role"] != "tool" or any("Next look" in (m.get("content") or "") for m in done[-1:]):
+            return BrainReply("ok")
+        text = "\n".join(m["content"] for m in done)
+        import re
+        move = re.search(r"半导体 \| 90\.BK1036 \| [\d,.]+ \| ([+-][\d.]+)%", text)
+        pct = float(move[1]) if move else 0.0
+        calls = [ToolCall("goal_log_progress", {"text": f"半导体板块 {pct:+.2f}%"})]
+        if abs(pct) > 3:
+            link = re.search(r"\((https://news\.example/[^)]+)\)", text)
+            calls.append(ToolCall("goal_notify", {"text": f"半导体板块 {pct:+.2f}%，快讯：工信部集成电路新政 "
+                                                          f"({link[1] if link else '无链接'})"}))
+        calls.append(ToolCall("goal_schedule_wake", {"when": "+1d", "reason": "daily look"}))
+        return BrainReply(tool_calls=calls)
+
+
+def test_finance_watch_scenario_runs_end_to_end_with_a_rule_based_brain():
+    result = asyncio.run(Run(load_scenarios("finance_watch")[0], Analyst).execute())
+    assert not result.get("error"), result.get("error")
+    failed = [c for c in result["checks"] if not c["ok"]]
+    assert not failed, failed
+    assert any(h.startswith("/market/quote") for h in result["site_hits"])

@@ -58,8 +58,10 @@ NAT64 = ipaddress.ip_network("64:ff9b::/96")
 # A goal run's own bookkeeping. Allowed even after outside content was read: none of these changes an
 # instruction, their effect is bounded (wake interval, horizon, wake budget) and whatever they record
 # carries the run's untrusted label. Only valid inside a run for that very goal.
+# goal_notify tells the user something through the hand-off check (labelled as outside content, quiet hours,
+# re-checked before it is shown), like a background task's result; it changes nothing and is capped per day.
 GOAL_BOOKKEEPING = {"goal_log_progress", "goal_step_done", "goal_schedule_wake", "goal_mark_blocked",
-                    "goal_need_user"}
+                    "goal_need_user", "goal_notify"}
 # Goal changes that act like new instructions or widen what a goal may do: never from inside a goal run.
 GOAL_SETTINGS = {"goal_autopilot", "goal_subscribe"}
 

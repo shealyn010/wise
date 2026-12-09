@@ -293,6 +293,9 @@ class DB:
                         # P3: why the next run happens early (an event), built by Wisp itself: trusted text.
                         "ALTER TABLE goals ADD COLUMN wake_reason TEXT NOT NULL DEFAULT ''",
                         "ALTER TABLE tasks ADD COLUMN wake_reason TEXT NOT NULL DEFAULT ''",
+                        # An ongoing goal (a watch: "keep an eye on chip stocks") never completes; its budget is
+                        # per rolling 7 days instead of for its whole life.
+                        "ALTER TABLE goals ADD COLUMN ongoing INTEGER NOT NULL DEFAULT 0",
                         # Real mailbox binding: where a message came from (demo seed / imap account).
                         "ALTER TABLE mail ADD COLUMN source TEXT NOT NULL DEFAULT 'demo'",
                         "ALTER TABLE mail ADD COLUMN account TEXT NOT NULL DEFAULT ''",

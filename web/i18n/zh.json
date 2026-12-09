@@ -123,6 +123,9 @@
     "Saved, but it didn’t start:": "已保存，但没能启动：",
     "Connected. Mark the tools that only read as read-only.": "已连接。请把只读取数据的工具标为只读。",
     "Checking the weather": "查询天气",
+    "Checking market quotes": "查询行情",
+    "Reading market news": "查看财经快讯",
+    "Telling you about your goal": "通知你目标进展",
     "Mailboxes": "邮箱列表",
     "Speaking up on its own": "主动推送",
     "Background work is checked against what's true now before it reaches you: if the reason is gone or you already know, it stays quiet. Things it may do without asking are your standing permissions under Permissions.": "后台做好的东西发给你之前，会先对照现在的实际情况再核对一遍：理由已经不成立、或者你已经知道了，就不发。哪些事可以不问就做，看下面「权限」里的长期授权。",
@@ -474,6 +477,8 @@
     "Your answer": "你的回答",
     "Run summary": "运行总结",
     "Note": "备注",
+    "Told you": "已通知你",
+    "Ongoing": "持续关注",
     "Next:": "下一步：",
     "Queued: the next scheduler tick picks it up": "已排队：下一个调度周期就会开始",
     "Autopilot on: I'll work on this goal in the background": "已开启自动推进：我会在后台推进这个目标",
@@ -763,6 +768,8 @@
     ["Step (\\d+): handed to the planner \\((.+)\\)", "第 $1 步：交给规划模型（$!2）"],
     ["Step (\\d+): (.+) failed", "第 $1 步：$!2 出错"],
     ["Step (\\d+): (.+) was refused", "第 $1 步：$!2 被拒绝"],
+    ["Step (\\d+): (.+)'s result was cut, read on at step (\\d+)", "第 $1 步：$!2 的结果被截断，第 $3 步接着读"],
+    ["result cut, read on at step (\\d+)", "结果被截断，第 $1 步接着读"],
     ["Step (\\d+): (.+)'s result was cut", "第 $1 步：$!2 的结果被截断"],
     ["(\\d+) call\\(s\\) repeated after compaction cleared their earlier result", "$1 次调用在压缩清掉原结果后又重复了"],
     ["(Mail|Calendar|Shopping|Web browsing|Agent memory & tasks|Screen|Computer control|Local files), (read|write|network|purchase) access", "$1 · $2权限"],
@@ -1433,6 +1440,18 @@
     [
       "Progress log \\((\\d+)\\)",
       "进度日志（$1）"
+    ],
+    [
+      "Progress log \\((\\d+) of (\\d+)\\)",
+      "进度日志（最近 $1 条，共 $2 条）"
+    ],
+    [
+      "Show (\\d+) older",
+      "再显示 $1 条更早的"
+    ],
+    [
+      "Wake-ups this week (\\d+)/(\\d+)",
+      "本周唤醒 $1/$2 次"
     ],
     [
       "Wake-ups (\\d+)/(\\d+)",

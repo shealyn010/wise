@@ -5,7 +5,9 @@ works offline. Web is real: it fetches pages over HTTP, but only after Sentinel 
 """
 from __future__ import annotations
 
+import contextvars
 import html
+import json
 import re
 import secrets
 from datetime import datetime, timedelta
@@ -252,13 +254,85 @@ def html_to_text(raw: str) -> str:
     return text
 
 
+_META_CHARSET = re.compile(rb"""<meta[^>]+charset\s*=\s*["']?\s*([A-Za-z0-9_\-]+)""", re.I)
+_CN_CHARSETS = {"gb2312", "gbk", "gb_2312-80", "x-gbk", "cp936", "euc-cn"}  # gb18030 reads all of them
+_JSONP = re.compile(r"^\s*[A-Za-z_$][\w$.]*\s*\(\s*([\[{].*[\]}])\s*\)\s*;?\s*$", re.S)
+_NEXT_DATA = re.compile(r"<script[^>]+id=[\"']__NEXT_DATA__[\"'][^>]*>(.*?)</script>", re.S | re.I)
+THIN_PAGE = 1500
+# A tool that parses what it fetches (finance.py) needs the whole JSON, not 6000 characters of it. Only code can set
+# this, around its own nested web_fetch; the model's own calls always get the normal limit.
+NESTED_FETCH_CHARS: contextvars.ContextVar[int] = contextvars.ContextVar("nested_fetch_chars", default=0)  # visible text shorter than this: the content is probably in the page's script data
+
+
+def decode_body(raw: bytes, header_charset: str | None) -> str:
+    """The page's text in the encoding it was written in. Many Chinese sites send GBK without a charset in the
+    header and declare it only in a <meta> tag; reading those as UTF-8 gives the model mojibake."""
+    charset = (header_charset or "").strip().lower()
+    if not charset:
+        m = _META_CHARSET.search(raw[:4096])
+        charset = m.group(1).decode("ascii", "ignore").lower() if m else ""
+    if charset in _CN_CHARSETS:
+        charset = "gb18030"
+    if charset:
+        try:
+            return raw.decode(charset, errors="replace")
+        except LookupError:
+            pass
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("gb18030", errors="replace")  # undeclared and not UTF-8: in practice GBK
+
+
+def _as_json(text: str) -> tuple[object, str] | None:
+    """(data, what it was) if the body is JSON or JSONP, else None."""
+    s = text.strip()
+    if not s:
+        return None
+    jp = None if s[0] in "[{" else _JSONP.match(s)
+    if s[0] not in "[{" and not jp:
+        return None
+    try:
+        return json.loads(jp.group(1) if jp else s), ("JSONP, callback removed" if jp else "JSON")
+    except ValueError:
+        return None
+
+
+def json_lines(v: object) -> str:
+    """Compact JSON (non-ASCII as itself) with each list item on its own line: a feed of 30 items is 30 lines, so a
+    cut ends between items, and nothing is spent on indentation."""
+    if isinstance(v, list):
+        return "[\n" + ",\n".join(json_lines(x) for x in v) + "\n]" if v else "[]"
+    if isinstance(v, dict):
+        return "{" + ",".join(json.dumps(str(k), ensure_ascii=False) + ":" + json_lines(x) for k, x in v.items()) + "}"
+    return json.dumps(v, ensure_ascii=False)
+
+
+def readable(body: str, ctype: str) -> str:
+    """What the model reads: HTML as text, JSON with its \\u escapes decoded (an escaped Chinese character is six
+    characters, so escaped JSON reaches the length limit six times sooner) and one value per line, so a cut lands
+    between values. A thin page whose content lives in script data (Next.js) gets that data too."""
+    head = body.lstrip()[:100].lower()
+    if "html" in ctype.lower() or head.startswith(("<!doctype html", "<html")):
+        text = html_to_text(body)
+        nd = _NEXT_DATA.search(body) if len(text) < THIN_PAGE else None
+        parsed = _as_json(html.unescape(nd.group(1))) if nd else None
+        if parsed:
+            text += "\n\n## Page data (__NEXT_DATA__)\n" + json_lines(parsed[0])
+        return text
+    parsed = _as_json(body)
+    if parsed:
+        data, kind = parsed
+        return json_lines(data) if kind == "JSON" else f"({kind})\n{json_lines(data)}"
+    return body
+
+
 async def web_fetch(url: str, headers: dict[str, str] | None = None, method: str = "GET",
                     body: str | None = None, max_chars: int = 6000, start: int = 0) -> str:
     async with httpx.AsyncClient(timeout=20, follow_redirects=False,
                                  headers={"User-Agent": "WispAgent/0.1 (+personal agent)"}) as client:
         resp = await client.request(method, url, headers=headers or {}, content=body)
-    ctype = resp.headers.get("content-type", "")
-    text = html_to_text(resp.text) if "html" in ctype else resp.text
+    text = readable(decode_body(resp.content, resp.charset_encoding), resp.headers.get("content-type", ""))
     if resp.is_redirect:
         text = f"(redirect to {resp.headers.get('location')} — fetch that URL explicitly if needed)"
     head = f"HTTP {resp.status_code} {url}\n"
