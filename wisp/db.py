@@ -268,6 +268,10 @@ CREATE TABLE IF NOT EXISTS browser_loads (
     outcome TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_browser_loads ON browser_loads(site_id, ts);
+CREATE TABLE IF NOT EXISTS browser_waits (
+    id INTEGER PRIMARY KEY, domain TEXT NOT NULL, owner_kind TEXT NOT NULL, owner_id INTEGER NOT NULL,
+    created REAL NOT NULL, url TEXT NOT NULL, UNIQUE(domain, owner_kind, owner_id)
+);
 """
 
 JSON_COLUMNS = {"meta", "detail", "params", "options", "refs", "depends_on", "resources"}

@@ -727,7 +727,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
     @app.post("/api/browser/sites")
     async def browser_add(data: dict = Body(...)):
         try:
-            name = browser.domain(data.get("domain"))
+            name = browser.site_domain(data.get("domain"))
         except ValueError as exc:
             raise HTTPException(400, str(exc))
         limit = _browser_limit(data)

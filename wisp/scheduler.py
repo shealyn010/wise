@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import re
 
-from . import habits, handoff, holidays, proactive, reminders, repeat, servers
+from . import browser, habits, handoff, holidays, proactive, reminders, repeat, servers
 from .agent import Agent
 from .clip import clip
 from .connectors import mail_matches
@@ -53,6 +53,55 @@ class Scheduler:
         self._syncing = False  # a holiday-calendar fetch is in flight
         self.checkin = CheckIn(db, agent)
         self.checking: set[int] = set()  # servers with a check in flight
+        agent.browser.resume = self.resume_browser
+
+    async def resume_browser(self, wait):
+        """A user closed their login window; wake only the request that was waiting for that site."""
+        kind, oid = wait['owner_kind'], wait['owner_id']
+        reason = 'Browser login window closed; retry the requested read. Login success is not yet verified.'
+        if kind == 'thread':
+            thread = self.db.get('threads', oid)
+            if not thread or thread['archived'] or thread['created'] > wait['created']:
+                return
+            # A system-generated event, never a fabricated message from the user.
+            msg = self.agent.post_message(oid, 'agent', 'notice',
+                                         '登录窗口已关闭，正在继续之前的读取；是否登录成功由下一次只读检查确认。')
+            current = self.agent.runs.get(oid)
+            async def resume():
+                if current and not current.done():
+                    await asyncio.gather(asyncio.shield(current), return_exceptions=True)
+                site = browser.find_site(self.db, wait['url'])
+                if site and site['last_load'] is not None:
+                    await asyncio.sleep(max(0, site['last_load'] + 15 - self.db.clock.now()))
+                newest = self.db.one("SELECT created FROM messages WHERE thread_id=? AND role='user' ORDER BY id DESC LIMIT 1", (oid,))
+                thread_now = self.db.get('threads', oid)
+                if not thread_now or thread_now['archived'] or (newest and newest['created'] > wait['created']):
+                    return  # a newer user request owns the conversation now
+                await self.agent._run_thread(oid, msg['id'])
+            if current and not current.done():
+                current.add_done_callback(lambda done: None if done.cancelled() else self._start_browser_thread(oid, resume))
+            else:
+                self._start_browser_thread(oid, resume)
+        else:
+            table = 'goals' if kind == 'goal' else 'tasks'
+            owner = self.db.get(table, oid)
+            if not owner or owner['created'] > wait['created']:
+                return
+            if kind == 'goal' and owner['autopilot'] and owner['status'] == 'active' and owner['run_state'] == 'waiting_user':
+                self.db.update('goals', oid, run_state='active', blockers='')
+            fired = self._fire({'id': 0, 'owner_kind': kind, 'owner_id': oid, 'created': wait['created'],
+                               'debounce_seconds': 0}, reason, self.db.clock.now())
+            site = browser.find_site(self.db, wait['url'])
+            if fired and site and site['last_load'] is not None:
+                col = 'next_wake_at' if kind == 'goal' else 'next_run'
+                updated = self.db.get(table, oid)
+                self.db.update(table, oid, **{col: max(updated[col], site['last_load'] + browser.INTERVAL)})
+
+    def _start_browser_thread(self, tid, resume):
+        if self.agent.is_running(tid):
+            return  # coalesce simultaneous site completions; never replace a live conversation run
+        self.agent.runs[tid] = asyncio.create_task(resume())
+        self.agent.bus.publish('run', thread_id=tid, running=True)
 
     def start(self) -> None:
         if self._task is None:

@@ -8,6 +8,9 @@ export function hostOf(url) {
 function host(a) { return a.connector === "web" ? hostOf(a.target) : ""; }
 
 export function scopeLabel(scope, a) {
+  if (a.connector === 'computer' && a.method === 'browse' && scope === 'once') {
+    return 'Allow read-only browsing for 20 minutes';
+  }
   if (a.connector === 'files' && a.method === 'read') {
     if (scope === 'hour') return 'Allow this folder for 1 hour';
     if (scope === 'always') return 'Always allow this folder';

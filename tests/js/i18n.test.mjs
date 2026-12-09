@@ -2,10 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { translate, useDictionary } from '../../web/i18n.js';
+import { scopeLabel } from '../../web/approval-text.js';
 
 useDictionary(JSON.parse(readFileSync(new URL('../../web/i18n/zh.json', import.meta.url), 'utf8')));
 
 test('background browser settings explain read-only access and user verification in Chinese', () => {
+  assert.equal(translate('Open window to log in again'), '打开窗口重新登录');
+  assert.match(translate('Log in yourself, then close all Wisp Chrome windows. I will continue automatically.'), /关闭所有.*自动继续/);
+  assert.match(translate(scopeLabel('once', {connector: 'computer', method: 'browse'})), /此窗口.*20 分钟/);
   assert.equal(translate('Background browser'), '后台浏览器');
   assert.equal(translate('Open window to log in / verify'), '打开窗口登录 / 验证');
   assert.equal(translate('Handled'), '已处理');

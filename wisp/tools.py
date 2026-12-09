@@ -66,6 +66,8 @@ class RunContext:
     screen_hwnd: int = 0
     screen_pid: int = 0
     screen_seen: float = 0.0  # when it was listed (_clock); steps on an old look are refused
+    screen_process: str = ''
+    foreground_window: dict = field(default_factory=dict)
     computer_actions: int = 0
     # Workflows: (workflow id, node id) when this run is one node of a workflow; who is asking (approval cards);
     # a check called before every tool call that says why the run must stop (cancelled, over budget), if it must.
@@ -335,6 +337,9 @@ async def h_web_fetch(ctx, a):
     out = await C.web_fetch(url, headers=headers, method=str(a.get("method", "GET")).upper(), body=body,
                             start=max(int(a.get("start") or 0), 0), max_chars=max(6000, C.NESTED_FETCH_CHARS.get()),
                             **({"links": True} if a.get("links") else {}))
+    if browser.looks_like_shell(a["url"], out):
+        out += ("\n\n(This site shows its content only with JavaScript or after login, so this fetch can't read it: "
+                "use browser_read on the same URL instead.)")
     # Never hand real credentials back to the model, even if the site echoes them.
     return ctx.sentinel.redact_secrets(out.replace(url, a["url"]))
 
@@ -698,6 +703,8 @@ def format_items(items: list[dict]) -> str:
     out = []
     for it in items:
         extra = (" (password field)" if it.get("password") else "") + ("" if it.get("enabled", True) else " (disabled)")
+        if it['type'] == 'Hyperlink' and str(it.get('value', '')).startswith(('https://', 'http://')):
+            extra += f" → {it['value']}"
         out.append(f"[{it['id']}] {it['type']} “{it['name']}” at {it['x']},{it['y']}{extra}")
     return "\n".join(out)
 
@@ -784,11 +791,58 @@ def computer_action(ctx: RunContext, a: dict) -> Action:
     except ValueError as e:  # _computer_check stops this before Sentinel; keep the request readable anyway
         plan = {"desc": f"{a.get('action')} ({e})", "password": False}
     params = dict(a)
+    params.update(hwnd=ctx.screen_hwnd, pid=ctx.screen_pid, control=plan.get('element') or {},
+                  process=ctx.screen_process, foreground=bool(ctx.foreground_window))
     if plan["password"]:
         params["password"] = True
     return Action("computer", str(a.get("action")), "write", target=plan["desc"],
                   purpose=plan["desc"][:1].upper() + plan["desc"][1:], params=params, tainted=ctx.tainted,
                   run_id=ctx.run_id, task_id=ctx.task_id, untrusted_seen=ctx.untrusted_seen, goal_id=ctx.goal_id)
+
+
+def foreground_action(ctx, a):
+    return Action('computer', 'browse', 'write', target=a['url'],
+                  purpose=f"改用前台，在你的 {'Edge' if ctx.foreground_window.get('process') == 'msedge' else 'Chrome'} "
+                          f"窗口（{ctx.foreground_window.get('hwnd')}）里看 {a['url']}？仅本次任务、此窗口、20 分钟，只读浏览。",
+                  params={**ctx.foreground_window, 'url': a['url'], 'thread_id': ctx.thread_id}, run_id=ctx.run_id,
+                  task_id=ctx.task_id, goal_id=ctx.goal_id)
+
+
+async def h_computer_browse(ctx, a):
+    if not ctx.sentinel.browser_session(ctx.run_id):
+        return 'DENIED: 前台浏览未获授权或已过期'
+    return await h_computer_look(ctx, {})
+
+
+def computer_look_action(ctx, a):
+    session = ctx.sentinel.browser_session(ctx.run_id)
+    if session or ctx.foreground_window:
+        win = session or ctx.foreground_window
+        return Action('computer', 'look', 'read', params={'hwnd': win['hwnd'], 'pid': win['pid'], 'foreground': True},
+                      run_id=ctx.run_id, task_id=ctx.task_id, goal_id=ctx.goal_id)
+    return Action('screen', 'capture', 'read', target='screen',
+                  purpose=f"Take a screenshot and look at: {str(a.get('question') or 'your screen')[:150]}",
+                  run_id=ctx.run_id, task_id=ctx.task_id, goal_id=ctx.goal_id)
+
+
+def foreground_check(ctx, found):
+    session = ctx.sentinel.browser_session(ctx.run_id)
+    if not session:
+        raise ValueError('前台授权已过期，请停止并等待用户重新发起任务')
+    if (found.get('hwnd'), found.get('pid'), found.get('process')) != (session['hwnd'], session['pid'], session['process']):
+        raise ValueError('浏览器窗口已改变，已停止')
+    url = found.get('url', '')
+    if url and '://' not in url:
+        url = 'https://' + url
+    site, requested = browser.find_site(ctx.db, url), browser.find_site(ctx.db, session['url'])
+    if not site or not requested or site['id'] != requested['id'] or site['state'] == 'paused':
+        raise ValueError('请用户在已授权窗口打开请求的网站；不能读取其他网站')
+    if reason := ctx.sentinel.check_egress(url):
+        raise ValueError(reason)
+    text = ' '.join(it['name'] for it in found['items'])
+    if browser.needs_user(url, text):
+        ctx.sentinel._browser_sessions.pop(ctx.run_id, None)
+        raise ValueError('需要用户自行登录或验证，前台读取已停止')
 
 
 async def _computer_elements(ctx: RunContext) -> tuple[str, str]:
@@ -797,7 +851,12 @@ async def _computer_elements(ctx: RunContext) -> tuple[str, str]:
     import asyncio
     ctx.screen_items, ctx.screen_window, ctx.screen_hwnd, ctx.screen_pid = [], "", 0, 0
     try:
-        found = await asyncio.to_thread(computer.elements)
+        session = ctx.sentinel.browser_session(ctx.run_id)
+        if ctx.foreground_window and not session:
+            raise ValueError('前台授权已过期，请停止')
+        found = await asyncio.to_thread(computer.elements, session['hwnd'], session['pid']) if session else await asyncio.to_thread(computer.elements)
+        if session:
+            foreground_check(ctx, found)
     except (RuntimeError, ValueError) as e:
         return "", f"(couldn't list the window's controls: {e})"
     if not found.get("hwnd") or not found.get("pid"):
@@ -805,7 +864,11 @@ async def _computer_elements(ctx: RunContext) -> tuple[str, str]:
                     "the program)")
     ctx.screen_items, ctx.screen_window = found["items"], found["window"]
     ctx.screen_hwnd, ctx.screen_pid, ctx.screen_seen = int(found["hwnd"]), int(found["pid"]), _clock()
-    return found["window"], format_items(found["items"])
+    ctx.screen_process = found.get('process', '')
+    listing = format_items(found['items'])
+    if session:
+        listing = f"Current page URL: {found['url']}\n{listing}"
+    return found["window"], listing
 
 
 def _desktop_label(ctx) -> str:
@@ -819,10 +882,20 @@ async def h_computer_look(ctx, a):
     if not await computer.acquire_desktop(ctx.run_id, _desktop_label(ctx)):
         return f"ERROR: the desktop is in use by {computer.desktop_holder()}; wait for it to finish, then try again"
     try:
-        png = await asyncio.to_thread(vision.capture_screen)
-    except RuntimeError as e:
+        session = ctx.sentinel.browser_session(ctx.run_id)
+        if ctx.foreground_window and not session:
+            return 'DENIED: 前台授权已过期，请停止'
+        if session:
+            found = await asyncio.to_thread(computer.elements, session['hwnd'], session['pid'])
+            foreground_check(ctx, found)
+            png = await asyncio.to_thread(computer.capture_window, session['hwnd'], session['pid'])
+        else:
+            png = await asyncio.to_thread(vision.capture_screen)
+    except (RuntimeError, ValueError) as e:
         return f"ERROR: {e}"
     window, listing = await _computer_elements(ctx)
+    if ctx.foreground_window and not ctx.sentinel.browser_session(ctx.run_id):
+        return 'DENIED: 前台授权已结束，停止读取和截图发送'
     answer = ""
     brain = getattr(ctx.db, "brain", None)
     if brain is not None:
@@ -852,21 +925,43 @@ async def h_computer_act(ctx, a):
     except ValueError as e:
         return f"ERROR: {e}"
     act, el = plan["action"], plan["element"]
+    action = computer_action(ctx, a)
+    if reason := ctx.sentinel.browser_control_denial(action.params):
+        return 'DENIED: ' + reason
+    session = ctx.sentinel.browser_session(ctx.run_id)
+    if ctx.foreground_window and not session:
+        return 'DENIED: 前台授权已过期，请停止'
+    if session:
+        if ctx.sentinel.evaluate(action).verdict != 'allow':
+            return 'DENIED: 前台授权不允许这个操作'
+        try:
+            found = await asyncio.to_thread(computer.elements, session['hwnd'], session['pid'])
+            foreground_check(ctx, found)
+        except (RuntimeError, ValueError) as exc:
+            return 'DENIED: ' + str(exc)
     win = {"hwnd": plan["hwnd"], "pid": plan["pid"]}
     # A listed control is re-checked at its spot right before the click (same type and name), so a page that swaps
     # a different button in after the look gets nothing.
     target = {"name": el["name"], "kind": el["type"]} if el else {}
+    if session and el and el.get('value'):
+        target['value'] = el['value']
     ctx.computer_actions += 1
     try:
         if act in CLICKS:
             button, double, _ = CLICKS[act]
             await asyncio.to_thread(computer.click, plan["x"], plan["y"], button, double, **win, **target)
         elif act == "type":
-            if el is not None:  # focus the field first
-                await asyncio.to_thread(computer.click, plan["x"], plan["y"], **win, **target)
-            await asyncio.to_thread(computer.type_text, plan["text"], **win)
+            if session:
+                await asyncio.to_thread(computer.search_input, plan['text'], el, **win)
+            else:
+                if el is not None:  # focus the field first
+                    await asyncio.to_thread(computer.click, plan["x"], plan["y"], **win, **target)
+                await asyncio.to_thread(computer.type_text, plan["text"], **win)
         elif act == "key":
-            await asyncio.to_thread(computer.press, plan["keys"], **win)
+            if session:
+                await asyncio.to_thread(computer.search_input, None, el, **win)
+            else:
+                await asyncio.to_thread(computer.press, plan["keys"], **win)
         elif act == "scroll":
             await asyncio.to_thread(computer.scroll, plan["amount"], **win, x=plan["x"], y=plan["y"])
         else:
@@ -1759,9 +1854,14 @@ def build_tools() -> dict[str, Tool]:
              "model (the user must approve) plus a numbered list of the foreground window's buttons, fields and menu "
              "items with screen coordinates. Use the numbers as element in computer_act.",
              _obj({"question": S}), h_computer_look,
-             _act("screen", "capture", "read", "screen",
-                  lambda a: f"Take a screenshot and look at: {str(a.get('question') or 'your screen')[:150]}"),
+             computer_look_action,
              reads_user_data=True, untrusted=True),
+        Tool('computer_browse', 'Only after browser_read fails: ask once to use the foreground Edge/Chrome window '
+             'for this task, for 20 minutes. The user must have the requested site open there. Approval covers '
+             'window-only screenshots, scrolling, safe links and job search fields. Never contact HR, send or apply. '
+             'Respect background-first requests; never retry declined foreground permission in this task.',
+             _obj({'url': S}, ['url']), h_computer_browse, foreground_action, reads_user_data=True, untrusted=True,
+             validate=_need_safe_url),
         Tool("computer_act", "Operate the user's computer, one step at a time (each step needs the user's OK): "
              "click / double_click / right_click an element (id from computer_look; x,y only as a fallback), "
              "type text (into the element, or into the window from the latest look), key (e.g. enter, ctrl+s, "

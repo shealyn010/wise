@@ -105,34 +105,40 @@ async def test_cancelled_launch_releases_process_lock_without_disabling_browser(
 
 
 @pytest.mark.parametrize("state", ["ok", "needs_user"])
-async def test_visible_window_closes_background_and_requires_explicit_incident_ack(cfg, state):
+async def test_visible_window_closes_background_and_automatically_resumes(cfg, state, monkeypatch):
+    """The login window is plain Chrome on Wisp's profile, nothing driving it (2026-12-09: under automation with the
+    read guard, Boss's login page couldn't load and the window closed at once)."""
     s = Stack(cfg)
     b = s.agent.browser
     site = add(s.db, state=state, state_reason="需要验证" if state == "needs_user" else "")
     order = []
-    page = object()
-    visible = SimpleNamespace(pages=[page], new_page=AsyncMock(return_value=page))
+    closed = asyncio.Event()
+
+    class Proc:
+        async def wait(self):
+            await closed.wait()
+            return 0
+
+    async def plain(profile, url):
+        order.append(("chrome", profile, url))
+        return Proc()
+
     async def close_context():
         order.append("close")
         b.context = None
-    async def launch(visible=False):
-        order.append(("launch", visible, b.profile))
-        b.visible = visible
-        b.context = window
-    window = visible
+    monkeypatch.setattr(browser, "PLAIN_CHROME", plain)
     b._close_context = close_context
-    b._launch = launch
-    b._navigate = AsyncMock()
     b.context = object()  # an existing headless context
     await b.open_window(site)
-    assert order[:2] == ["close", ("launch", True, cfg.data_dir.resolve() / "browser-profile")]
-    b._navigate.assert_awaited_once_with(page, "https://zhipin.com/")
-    assert (await b.read("https://zhipin.com/")).startswith("DENIED:")
+    assert order == ["close", ("chrome", cfg.data_dir.resolve() / "browser-profile", "https://www.zhipin.com/")]
+    assert b.visible and (await b.read("https://zhipin.com/")).startswith("DENIED:")
+    with pytest.raises(ValueError, match="关闭"):
+        await b.open_window(site)
     with pytest.raises(ValueError, match="关闭"):
         await b.handled(site["id"])
-    window.pages.clear()  # user closed their window; Wisp did not click or type
+    closed.set()  # the user closed their window; Wisp did not click or type
     await asyncio.wait_for(b._watch, 2)
-    assert not b.visible and s.db.get("browser_sites", site["id"])["state"] == state
+    assert not b.visible and s.db.get("browser_sites", site["id"])["state"] == 'ok'
     await b.handled(site["id"])
     assert s.db.get("browser_sites", site["id"])["state"] == "ok"
     await b.close()
@@ -175,7 +181,7 @@ async def test_challenge_message_delivered_without_model(cfg):
     await s.agent.browser._blocked(site["id"], "需要验证")
     messages = s.agent_texts()
     assert len(messages) == 1 and "已停止访问 zhipin.com" in messages[0]
-    assert "已处理" in messages[0]
+    assert "自动继续" in messages[0]
 
 
 async def test_request_guard_redirects_resources_writes_and_navigation(cfg):
@@ -300,6 +306,7 @@ def js_site():
                 self.send_header("Location", "/target" if self.path == "/chain" else f"http://localhost:{self.server.server_port}/forbidden")
                 self.end_headers(); return
             html = {
+                '/cookie': '<title>Cookie fixture</title><body>' + self.headers.get('Cookie', 'NO COOKIE') + '</body>',
                 "/verify": "<body>请完成验证</body>",
                 "/slider": '<body>Jobs<div id="captcha">slider</div></body>',
             }.get(self.path, '''<title>JS Jobs</title><body><div id="jobs"></div><script>
@@ -367,6 +374,20 @@ async def test_real_chrome_js_links_and_request_boundaries(chrome, js_site):
     assert "/forbidden" not in seen
 
 
+async def test_real_chrome_profile_persists_cookie_and_route_fetch_sends_it(chrome, js_site):
+    import time
+    s = chrome
+    base, _ = js_site
+    b = s.agent.browser
+    await b._launch()
+    await b.context.add_cookies([{'name': 'wisp_fixture', 'value': 'logged_in', 'url': base,
+                                'expires': time.time() + 3600}])
+    await b._close_context()
+    # A brand new browser process reuses the same dedicated temporary profile.
+    out = await b.read(base + '/cookie')
+    assert 'HTTP 200' in out and 'wisp_fixture=logged_in' in out
+
+
 @pytest.mark.parametrize("path", ["/verify", "/slider", "/redirect", "/unauthorized"])
 async def test_real_chrome_stops_on_verification_or_login(chrome, js_site, path):
     s = chrome
@@ -381,3 +402,139 @@ async def test_real_chrome_stops_on_verification_or_login(chrome, js_site, path)
     s.agent.browser.deliver.assert_awaited_once()
     if path == "/redirect":
         assert "/web/user/" not in seen
+
+
+async def test_an_unlisted_site_brings_up_a_card_the_user_clicks(cfg):
+    """Found 2026-12-09: with an empty list the agent never asked; it tried computer control and gave up on Boss.
+    Now a denied read puts one card in the chat (per site per day); only the user's click adds the site."""
+    s = Stack(cfg)
+    ctx = context(s)
+    out = await s.agent.execute_tool(ctx, "browser_read", {"url": "https://www.zhipin.com/web/geek/job?query=AI"},
+                                     s.main)
+    assert out.startswith("DENIED:") and "card in the chat" in out and "computer control" in out
+    cards = s.db.all("SELECT * FROM messages WHERE kind='browser_site'")
+    assert len(cards) == 1 and cards[0]["meta"]["domain"] == "zhipin.com" and cards[0]["untrusted"] == 0
+    await s.agent.execute_tool(ctx, "browser_read", {"url": "https://zhipin.com/job_detail/1.html"}, s.main)
+    assert s.db.one("SELECT COUNT(*) n FROM messages WHERE kind='browser_site'")["n"] == 1  # once a day
+    assert s.db.one("SELECT COUNT(*) n FROM browser_sites")["n"] == 0  # the agent didn't add it
+    add(s.db, "zhipin.com", state="needs_user")
+    out = await s.agent.execute_tool(ctx, "browser_read", {"url": "https://www.liepin.com/x"}, s.main)
+    assert s.db.one("SELECT COUNT(*) n FROM messages WHERE kind='browser_site'")["n"] == 2
+    out = await s.agent.execute_tool(ctx, "browser_read", {"url": "https://www.zhipin.com/x"}, s.main)
+    assert "card" in out
+    cards = s.db.all("SELECT * FROM messages WHERE kind='browser_site'")
+    assert cards[-1]['meta']['mode'] == 'login'
+    for _ in range(5):
+        await s.agent.execute_tool(ctx, "browser_read", {"url": "https://www.zhipin.com/x"}, s.main)
+    assert len(s.db.all("SELECT * FROM messages WHERE kind='browser_site'")) == 3
+
+
+def test_web_fetch_points_shell_pages_to_the_browser():
+    assert browser.looks_like_shell("https://www.zhipin.com/web/geek/job?query=AI", "加载中，请稍候")
+    assert browser.looks_like_shell("https://m.liepin.com/x", "a full page " * 200)  # a known JS/login site
+    assert browser.looks_like_shell("https://jobs.example.com/", "<title>Jobs</title> Loading... please wait")
+    assert not browser.looks_like_shell("https://www.shixiseng.com/interns", "岗位 " * 400)
+
+
+async def test_handled_resumes_only_waiting_owner_once_and_preserves_pause(cfg):
+    s = Stack(cfg)
+    ctx = context(s)
+    site = add(s.db, state='needs_user')
+    s.agent.browser.remember(ctx, 'https://zhipin.com/jobs')
+    s.agent.browser.remember(ctx, 'https://liepin.com/jobs')
+    s.agent.browser.resume = AsyncMock()
+    await s.agent.browser.handled(site['id'])
+    await s.agent.browser.handled(site['id'])
+    s.agent.browser.resume.assert_awaited_once()
+    assert s.agent.browser.resume.await_args.args[0]['owner_id'] == s.main
+    assert s.db.one('SELECT domain FROM browser_waits')['domain'] == 'liepin.com'
+    s.db.update('browser_sites', site['id'], state='paused')
+    await s.agent.browser.handled(site['id'])
+    assert s.db.get('browser_sites', site['id'])['state'] == 'paused'
+
+
+async def test_browser_resume_starts_original_thread_without_a_fake_user_message(cfg):
+    s = Stack(cfg)
+    ctx = context(s)
+    site = add(s.db, state='needs_user')
+    s.agent.browser.remember(ctx, 'https://zhipin.com/jobs')
+    s.agent._run_thread = AsyncMock()
+    await s.agent.browser.handled(site['id'])
+    await s.agent.wait_idle(s.main)
+    assert s.agent._run_thread.await_args.args[0] == s.main
+    assert not s.db.one("SELECT 1 FROM messages WHERE role='user'")
+
+
+async def test_window_cancel_does_not_claim_user_handled_login(cfg):
+    s = Stack(cfg)
+    site = add(s.db, state='needs_user')
+    proc = SimpleNamespace(wait=AsyncMock(side_effect=asyncio.CancelledError))
+    with pytest.raises(asyncio.CancelledError):
+        await s.agent.browser._window_closed(proc, site['id'])
+    assert s.db.get('browser_sites', site['id'])['state'] == 'needs_user'
+
+
+async def test_login_resume_wakes_goal_and_task_and_keeps_disabled_owners_stopped(cfg):
+    s = Stack(cfg)
+    site = add(s.db, state='needs_user')
+    gid = s.db.insert('goals', title='Find jobs', autopilot=1, run_state='waiting_user', created=s.db.clock.now())
+    tid = s.db.insert('tasks', title='Check jobs', instruction='Read jobs', interval_minutes=60,
+                      next_run=s.db.clock.now() + 3600, created=s.db.clock.now())
+    ctx = context(s)
+    ctx.goal_id = gid
+    s.agent.browser.remember(ctx, 'https://zhipin.com/jobs')
+    ctx.goal_id, ctx.task_id = None, tid
+    s.agent.browser.remember(ctx, 'https://zhipin.com/jobs')
+    await s.agent.browser.handled(site['id'])
+    goal, task = s.db.get('goals', gid), s.db.get('tasks', tid)
+    assert goal['run_state'] == 'active' and goal['wake_reason']
+    assert task['next_run'] <= s.db.clock.now() and task['wake_reason']
+    s.db.update('tasks', tid, enabled=0, wake_reason='')
+    s.agent.browser.remember(ctx, 'https://zhipin.com/jobs')
+    await s.agent.browser.handled(site['id'])
+    assert not s.db.get('tasks', tid)['wake_reason']
+
+
+async def test_plain_login_launch_has_no_automation_or_remote_debugging(cfg, monkeypatch):
+    spawn = AsyncMock(return_value=SimpleNamespace(returncode=None))
+    monkeypatch.setattr(browser, 'chrome_path', lambda: 'chrome.exe')
+    monkeypatch.setattr(asyncio, 'create_subprocess_exec', spawn)
+    await browser._plain_chrome(cfg.data_dir / 'browser-profile', 'https://zhipin.com/')
+    args = spawn.await_args.args
+    assert '--disable-background-mode' in args
+    assert not any('automation' in str(arg) or 'remote-debugging' in str(arg) for arg in args)
+
+
+@pytest.mark.parametrize('host,root', [('sou.zhaopin.com', 'zhaopin.com'), ('www.zhipin.com', 'zhipin.com'),
+    ('jobs.company.com.cn', 'company.com.cn'), ('a.b.co.uk', 'b.co.uk'), ('x.github.io', 'x.github.io'),
+    ('127.0.0.1', '127.0.0.1'), ('localhost', 'localhost')])
+def test_registrable_domain(host, root):
+    assert browser.site_domain(host) == root
+
+
+def test_subdomain_merge_preserves_strict_state_limits_and_history(cfg):
+    s = Stack(cfg)
+    a = add(s.db, 'sou.zhaopin.com', daily_pages=30, pages_today=4, day=s.db.clock.dt().date().isoformat(),
+            state='needs_user', state_reason='login', last_load=123)
+    b = add(s.db, 'zhaopin.com', daily_pages=60, pages_today=2, day=s.db.clock.dt().date().isoformat())
+    s.db.insert('browser_loads', site_id=a['id'], ts=123, url='https://sou.zhaopin.com', outcome='error')
+    browser.merge_sites(s.db)
+    browser.merge_sites(s.db)
+    merged = s.db.all('SELECT * FROM browser_sites')
+    assert len(merged) == 1
+    assert merged[0]['domain'] == 'zhaopin.com' and merged[0]['pages_today'] == 6
+    assert merged[0]['state'] == 'needs_user' and merged[0]['daily_pages'] == 30
+    assert merged[0]['last_load'] == 123
+    assert s.db.one('SELECT site_id FROM browser_loads')['site_id'] == b['id']
+    assert browser.find_site(s.db, 'https://www.zhaopin.com/jobs')['id'] == b['id']
+    assert not browser.find_site(s.db, 'https://zhaopin.com.evil.org')
+
+
+def test_add_api_normalises_site_domain(cfg):
+    app = create_app(cfg)
+    with TestClient(app) as c:
+        headers = {'X-Wisp': '1'}
+        r = c.post('/api/browser/sites', json={'domain': 'sou.zhaopin.com'}, headers=headers)
+        assert r.json()['domain'] == 'zhaopin.com'
+        assert c.post('/api/browser/sites', json={'domain': 'www.zhaopin.com'}, headers=headers).status_code == 400
+        assert c.post('/api/browser/sites', json={'domain': 'com.cn'}, headers=headers).status_code == 400

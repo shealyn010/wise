@@ -188,6 +188,8 @@ $hw = [WispInput]::Target([int[]]@(__OWN__))
 if ($hw -eq 0) { [Console]::Out.Write('{"window": "", "hwnd": 0, "pid": 0, "items": []}'); exit 0 }
 $h = [IntPtr]$hw
 $root = $A::FromHandle($h)
+$process = (Get-Process -Id ([WispInput]::Pid($h))).ProcessName
+$url = ''
 $types = @($CT::Button, $CT::Edit, $CT::Document, $CT::MenuItem, $CT::ListItem, $CT::Hyperlink, $CT::TabItem,
            $CT::CheckBox, $CT::ComboBox, $CT::RadioButton, $CT::TreeItem)
 $conds = [System.Windows.Automation.Condition[]]@($types | ForEach-Object {
@@ -202,12 +204,18 @@ foreach ($e in $found) {
     if ($c.IsOffscreen) { continue }
     $r = $c.BoundingRectangle
     if ($r.IsEmpty -or $r.Width -le 0 -or $r.Height -le 0) { continue }
+    $value = ''
+    try { $value = [string]$e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } catch { }
+    if (-not $value) {
+      try { $value = [string]$e.GetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern).Current.Value } catch { }
+    }
+    if ($c.ControlType -eq $CT::Edit -and $c.Name -match '地址|Address|Search or enter web address') { $url = $value }
     [void]$items.Add(@{ type = $c.ControlType.ProgrammaticName; name = [string]$c.Name;
       x = [int]($r.X + $r.Width / 2); y = [int]($r.Y + $r.Height / 2);
-      password = [bool]$c.IsPassword; enabled = [bool]$c.IsEnabled })
+      password = [bool]$c.IsPassword; enabled = [bool]$c.IsEnabled; value = $value })
   } catch { }
 }
-$out = @{ window = [string]$root.Current.Name; hwnd = [long]$hw; pid = [long][WispInput]::Pid($h); items = @($items) }
+$out = @{ window = [string]$root.Current.Name; hwnd = [long]$hw; pid = [long][WispInput]::Pid($h); items = @($items); process = $process; url = $url }
 [Console]::Out.Write(($out | ConvertTo-Json -Compress -Depth 4))
 """
 
@@ -225,6 +233,14 @@ for ($i = 0; $e -ne $null -and $i -lt 6 -and -not $ok; $i++) {
   $n = ([regex]::Replace([string]$c.Name, '\s+', ' ')).Trim()
   if ($n.Length -gt NAMECHARS) { $n = $n.Substring(0, NAMECHARS) }
   if ($c.ControlType.ProgrammaticName -eq $wantType -and $n -eq $want) { $ok = $true }
+  if ($ok -and $env:WISP_CU_VALUE) {
+    $v = ''
+    try { $v = [string]$e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } catch { }
+    if (-not $v) {
+      try { $v = [string]$e.GetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern).Current.Value } catch { }
+    }
+    if ($v -ne $env:WISP_CU_VALUE) { exit 6 }
+  }
   $e = $walker.GetParent($e)
 }
 if (-not $ok) { exit 6 }
@@ -298,6 +314,8 @@ def parse_elements(raw: str) -> dict:
         name = re.sub(r"\s+", " ", str(r.get("name") or "")).strip()[:NAME_CHARS]
         items.append({"id": len(items) + 1, "type": kind, "name": name, "x": x, "y": y,
                       "password": bool(r.get("password")), "enabled": r.get("enabled") is not False})
+        if r.get('value'):
+            items[-1]['value'] = str(r['value'])[:4000]
         if len(items) >= MAX_ITEMS:
             break
     window = re.sub(r"\s+", " ", str(data.get("window") or "")).strip()[:NAME_CHARS * 2]
@@ -305,7 +323,11 @@ def parse_elements(raw: str) -> dict:
         hwnd, pid = int(data.get("hwnd") or 0), int(data.get("pid") or 0)
     except (TypeError, ValueError):
         hwnd, pid = 0, 0
-    return {"window": window, "hwnd": hwnd, "pid": pid, "items": items}
+    result = {"window": window, "hwnd": hwnd, "pid": pid, "items": items}
+    for key in ('process', 'url'):
+        if key in data:
+            result[key] = str(data[key])
+    return result
 
 
 def key_codes(keys: str) -> list[int]:
@@ -441,15 +463,83 @@ def _run(script: str, env: dict | None = None, timeout: int = 30) -> str:
     return r.stdout.decode("utf-8", errors="replace")
 
 
-def elements() -> dict:
+def elements(hwnd=0, pid=0) -> dict:
     """Interactive controls of the window to operate (never Wisp's own), numbered from 1 (at most 60)."""
-    return parse_elements(_run(ELEMENTS_PS.replace("__OWN__", _own(None))))
+    script = ELEMENTS_PS.replace("__OWN__", _own(None))
+    if hwnd:
+        hwnd, pid = _window(hwnd, pid)
+        script = script.replace('$hw = [WispInput]::Target([int[]]@(' + _own(None) + '))',
+                                f'$hw = {hwnd}\nif ([WispInput]::Pid([IntPtr]$hw) -ne {pid}) {{ exit 5 }}')
+    return parse_elements(_run(script))
 
 
-def click(x, y, button: str = "left", double: bool = False, *, hwnd=0, pid=0, name=None, kind=None) -> None:
+def browser_window() -> dict:
+    """Only window metadata before consent; no screen capture or control/page enumeration."""
+    script = PRELUDE + r'''
+$hw = [WispInput]::Target([int[]]@(__OWN__))
+if ($hw -eq 0) { exit 5 }
+$p = Get-Process -Id ([WispInput]::Pid([IntPtr]$hw))
+@{hwnd=$hw; pid=$p.Id; process=$p.ProcessName} | ConvertTo-Json -Compress
+'''
+    return json.loads(_run(script.replace('__OWN__', _own(None))))
+
+
+def search_input(text, element, *, hwnd, pid):
+    """Re-focus and verify the named search field in the same script as typing/Enter; no stale focus."""
+    script = click_script(element['x'], element['y'], hwnd=hwnd, pid=pid, verify=True)
+    script += PASSWORD_PS + r'''
+$f = [System.Windows.Automation.AutomationElement]::FocusedElement
+if ($f.Current.ControlType.ProgrammaticName -ne ('ControlType.' + $env:WISP_CU_TYPE) -or
+    $f.Current.Name -ne $env:WISP_CU_NAME) { exit 6 }
+'''
+    env = {'WISP_CU_NAME': element['name'], 'WISP_CU_TYPE': element['type']}
+    if text is None:
+        script += '[WispInput]::Keys([uint16[]]@(13))\n'
+    else:
+        env['WISP_CU_TEXT'] = check_text(text)
+        script += '[WispInput]::Type([string]$env:WISP_CU_TEXT)\n'
+    _run(script, env)
+
+
+def capture_window(hwnd, pid) -> bytes:
+    """Print only the approved window, even when another app covers it. Never capture the desktop."""
+    import tempfile
+    hwnd, pid = _window(hwnd, pid)
+    fd, path = tempfile.mkstemp(suffix='.png')
+    os.close(fd)
+    try:
+        script = PRELUDE + f'if ([WispInput]::Pid([IntPtr]{hwnd}) -ne {pid}) {{ exit 5 }}\n' + r'''
+Add-Type -AssemblyName System.Drawing
+Add-Type -Namespace WispCapture -Name Native -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+[StructLayout(LayoutKind.Sequential)] public struct RECT { public int L,T,R,B; }
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+'@
+$r = New-Object WispCapture.Native+RECT
+if (-not [WispCapture.Native]::GetWindowRect([IntPtr]HWND, [ref]$r)) { exit 5 }
+$bmp = New-Object System.Drawing.Bitmap ($r.R-$r.L), ($r.B-$r.T)
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$dc = $g.GetHdc()
+try { $ok = [WispCapture.Native]::PrintWindow([IntPtr]HWND, $dc, 2) } finally { $g.ReleaseHdc($dc) }
+try { if (-not $ok) { exit 5 }; $bmp.Save([string]$env:WISP_CU_PATH, [System.Drawing.Imaging.ImageFormat]::Png) }
+finally { $g.Dispose(); $bmp.Dispose() }
+'''
+        _run(script.replace('HWND', str(hwnd)), {'WISP_CU_PATH': path})
+        with open(path, 'rb') as f:
+            raw = f.read()
+        if not raw.startswith(b'\x89PNG'):
+            raise RuntimeError('无法截取已授权浏览器窗口')
+        return raw
+    finally:
+        os.remove(path)
+
+
+def click(x, y, button: str = "left", double: bool = False, *, hwnd=0, pid=0, name=None, kind=None, value=None) -> None:
     """Click at x,y inside the approved window; with name/kind, only if that control is still under x,y."""
     verify = kind is not None
     env = {"WISP_CU_NAME": str(name or ""), "WISP_CU_TYPE": str(kind)} if verify else None
+    if verify and value:
+        env['WISP_CU_VALUE'] = value
     if verify and kind not in INTERACTIVE:
         raise ValueError("unknown control type")
     _run(click_script(x, y, button, double, hwnd=hwnd, pid=pid, verify=verify), env)

@@ -4,7 +4,7 @@ export async function browserSettings(container) {
   const section = document.createElement('section'); section.className = 'settings-section';
   section.innerHTML = `<h2>Background browser</h2>
     <p>Read pages that need JavaScript or your login. Only sites you add here are allowed, including their resources. No clicks, typing, applications or HR messages. Log in and handle verification yourself in the visible window.</p>
-    <p>At least 15 seconds between pages on each site; 60 pages per day by default. After verification, close the window and mark it handled to resume.</p>
+    <p>At least 15 seconds between pages on each site; 60 pages per day by default. Close all Wisp Chrome windows after login to resume automatically.</p>
     <form data-browser-form class="server-form"><input name="domain" required placeholder="Domain, e.g. zhipin.com" aria-label="Domain, e.g. zhipin.com">
       <input name="daily_pages" type="number" min="1" max="10000" value="60" aria-label="Daily page limit">
       <button>Add website</button></form>
@@ -45,7 +45,7 @@ export async function browserSettings(container) {
       const limit = document.createElement('input'); limit.type = 'number'; limit.min = '1'; limit.max = '10000';
       limit.value = site.daily_pages; limit.setAttribute('aria-label', t('Daily page limit')); limit.style.width = '80px';
       li.append(info, button('Open window to log in / verify', async () => {
-        await api('POST', `/${site.id}/window`); status.textContent = t('Handle login or verification in the Chrome window, then close it.');
+        await api('POST', `/${site.id}/window`); status.textContent = t('Log in yourself, then close all Wisp Chrome windows. I will continue automatically.');
       }, !!data.error || data.window_open),
       button('Handled', () => api('POST', `/${site.id}/handled`), data.window_open),
       button(site.state === 'paused' ? 'Resume' : 'Pause', () => api('PATCH', `/${site.id}`, { paused: site.state !== 'paused' })),

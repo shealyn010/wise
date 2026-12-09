@@ -9,12 +9,17 @@ import asyncio
 import importlib.util
 import re
 import threading
+import ipaddress
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from . import connectors, handoff
 from .clip import clip
 from .lang import say
+import tldextract
+
+# Bundled Public Suffix List only: domain normalisation must never fetch a list over the network.
+_SUFFIX = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None, include_psl_private_domains=True)
 
 INTERVAL = 15
 RETENTION = 14 * 86400
@@ -44,6 +49,55 @@ def domain(value: str) -> str:
     return value
 
 
+def site_domain(value: str) -> str:
+    host = domain(value)
+    try:
+        ipaddress.ip_address(host)
+        return host
+    except ValueError:
+        pass
+    parts = _SUFFIX(host)
+    if parts.suffix and not parts.domain:
+        raise ValueError('请填写网站主域名，不能添加公共后缀')
+    return parts.top_domain_under_public_suffix or host
+
+
+def merge_sites(db):
+    """Upgrade user-added subdomains, retaining the strictest state/limit and all load history."""
+    db.execute('SAVEPOINT browser_domains')
+    try:
+        _merge_sites(db)
+        db.execute('RELEASE browser_domains')
+    except BaseException:
+        db.execute('ROLLBACK TO browser_domains')
+        db.execute('RELEASE browser_domains')
+        raise
+
+
+def _merge_sites(db):
+    groups = {}
+    for row in db.all('SELECT * FROM browser_sites ORDER BY id'):
+        groups.setdefault(site_domain(row['domain']), []).append(row)
+    day = db.clock.dt().date().isoformat()
+    for root, rows in groups.items():
+        if len(rows) == 1 and rows[0]['domain'] == root:
+            continue
+        keep = next((r for r in rows if r['domain'] == root), rows[0])
+        state = max(rows, key=lambda r: {'ok': 0, 'needs_user': 1, 'paused': 2}[r['state']])['state']
+        reason = next((r['state_reason'] for r in rows if r['state_reason']), '')
+        for row in rows:
+            if row['id'] != keep['id']:
+                db.execute('UPDATE browser_loads SET site_id=? WHERE site_id=?', (keep['id'], row['id']))
+                db.execute("UPDATE handoffs SET origin_id=? WHERE origin='browser' AND origin_id=?",
+                           (keep['id'], row['id']))
+                db.execute('DELETE FROM browser_sites WHERE id=?', (row['id'],))
+        db.update('browser_sites', keep['id'], domain=root, state=state, state_reason=reason,
+                  daily_pages=min(r['daily_pages'] for r in rows), day=day,
+                  pages_today=sum(r['pages_today'] for r in rows if r['day'] == day),
+                  last_load=max((r['last_load'] for r in rows if r['last_load'] is not None), default=None),
+                  created=min(r['created'] for r in rows))
+
+
 def find_site(db, url: str) -> dict | None:
     try:
         parsed = urlsplit(url)
@@ -62,10 +116,68 @@ def denial(db, url: str) -> str | None:
     if not site:
         return "只能看你在连接页加过的网站"
     if site["state"] == "needs_user":
-        return "这个网站需要你先处理，请在连接页打开窗口，处理后点「已处理」"
+        return "这个网站需要你先处理，请打开登录窗口；自行处理后关闭所有 Wisp 专用 Chrome 窗口，我会自动继续"
     if site["state"] != "ok":
         return "这个网站已暂停，请在连接页恢复"
     return None
+
+
+# Sites whose pages are empty shells without JavaScript or a login: web_fetch can't read them.
+NEEDS_BROWSER = ("zhipin.com", "zhaopin.com", "liepin.com", "lagou.com", "maimai.cn", "linkedin.com",
+                 "51job.com", "nowcoder.com", "kanzhun.com")
+SHELL_PHRASES = ("加载中", "请稍候", "loading...", "please enable javascript", "需要启用 javascript",
+                 "you need to enable javascript")
+
+
+def looks_like_shell(url: str, text: str) -> bool:
+    """A page web_fetch got that has nothing to read without a browser: a known JS/login site, or a tiny body that
+    only says it is loading."""
+    try:
+        host = site_domain(urlsplit(url).hostname or "")
+    except ValueError:
+        return False
+    if any(host == d or host.endswith("." + d) for d in NEEDS_BROWSER):
+        return True
+    body = re.sub(r"\s+", " ", text or "").strip().lower()
+    return len(body) < 600 and any(p in body for p in SHELL_PHRASES)
+
+
+def suggest_site(agent, thread_id: int | None, url: str) -> str:
+    """When the agent wants a site the user hasn't added: one card in the chat (per site per day) with a button
+    that adds it and opens the login window. Only the user's click adds it. Returns what to tell the model."""
+    try:
+        host = site_domain(urlsplit(url).hostname or "")
+    except ValueError:
+        return ""
+    host = host[4:] if host.startswith("www.") else host  # adding the site covers its www. and other subdomains
+    db = agent.db
+    site = find_site(db, url)
+    if site and site['state'] != 'needs_user':
+        return ""
+    mode = 'login' if site else 'add'
+    thread_id = thread_id or (db.one("SELECT id FROM threads WHERE kind='main'") or {}).get("id")
+    if not host or not thread_id:
+        return ""
+    recent = db.all("SELECT meta,created FROM messages WHERE kind='browser_site' AND thread_id=? AND created>?",
+                    (thread_id, db.clock.now() - 86400))
+    matching = [m for m in recent if (m['meta'] or {}).get('domain') == host
+                and (m['meta'] or {}).get('mode', 'add') == mode]
+    if len(matching) < (3 if site else 1):
+        # Repeated denied reads don't flood the chat; a later retry still gets an accessible entry.
+        if matching and max(m['created'] for m in matching) > db.clock.now() - 300:
+            return " The login card is already in this chat; don't ask for screenshots."
+        agent.post_message(thread_id, "agent", "browser_site",
+                           (f"{host} 需要你重新登录。" if site else f"{host} 需要登录或浏览器才能看。")
+                           + "请在窗口里自行登录或验证。完成后关闭这个 Wisp 专用 Chrome 的所有窗口，"
+                           "我会自动继续；不会处理验证码，也不会联系 HR。",
+                           {"domain": host, "mode": mode, "site_id": site['id'] if site else None}, untrusted=False)
+    if site:
+        return (' The login card is in this chat to reopen the existing site window; do not add the site again. '
+                'Only after background failure, computer_browse can ask once for foreground fallback; '
+                'never request screenshots before that consent.')
+    return (f" I put a card in the chat asking the user to add {host} to the background browser and log in (only "
+            "they can). Tell them in one line, carry on with other sources, and don't try computer control to open "
+            "a browser.")
 
 
 def needs_user(url: str, text: str, slider: bool = False) -> str | None:
@@ -100,6 +212,36 @@ def reserve(db, site: dict, url: str) -> int:
     return db.insert("browser_loads", site_id=site["id"], ts=now, url=url, outcome="loading")
 
 
+def chrome_path() -> str | None:
+    """The installed Chrome, for the user's own login window."""
+    import os
+    import shutil
+    for base in (os.environ.get("PROGRAMFILES", r"C:\Program Files"), os.environ.get("PROGRAMFILES(X86)", ""),
+                 os.environ.get("LOCALAPPDATA", "")):
+        if base and Path(base, "Google", "Chrome", "Application", "chrome.exe").is_file():
+            return str(Path(base, "Google", "Chrome", "Application", "chrome.exe"))
+    return shutil.which("chrome") or shutil.which("google-chrome") or shutil.which("chromium")
+
+
+async def _plain_chrome(profile: Path, url: str):
+    """Start ordinary Chrome on Wisp's profile at url (no automation, no remote debugging). Returns the process; it
+    ends when the user closes the window."""
+    exe = chrome_path()
+    if not exe:
+        raise ValueError("找不到本机 Chrome，无法打开登录窗口")
+    proc = await asyncio.create_subprocess_exec(exe, f"--user-data-dir={profile}", "--no-first-run",
+                                                "--no-default-browser-check", "--disable-background-mode", "--new-window", url,
+                                                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+                                                stderr=asyncio.subprocess.DEVNULL)
+    await asyncio.sleep(.3)
+    if proc.returncode is not None:
+        raise ValueError('登录窗口未能持续打开，专用 profile 可能已被其他 Chrome 占用；请关闭后重试')
+    return proc
+
+
+PLAIN_CHROME = _plain_chrome  # tests swap this
+
+
 class Browser:
     def __init__(self, db, data_dir: Path, sentinel, bus, deliver=None):
         self.db, self.sentinel, self.bus, self.deliver = db, sentinel, bus, deliver
@@ -116,6 +258,30 @@ class Browser:
         self._navigating = set()
         self._redirect_tasks = set()
         self._route_error = ""
+        self.resume = None
+        merge_sites(db)
+
+    def remember(self, ctx, url):
+        kind = 'goal' if ctx.goal_id else 'task' if ctx.task_id else 'thread'
+        owner = ctx.goal_id or ctx.task_id or ctx.thread_id
+        if owner is None or ctx.source:
+            return
+        host = site_domain(urlsplit(url).hostname or '')
+        self.db.execute('INSERT OR REPLACE INTO browser_waits(domain,owner_kind,owner_id,created,url) VALUES(?,?,?,?,?)',
+                        (host.removeprefix('www.'), kind, owner, self.db.clock.now(), url))
+
+    def forget(self, ctx, url):
+        kind = 'goal' if ctx.goal_id else 'task' if ctx.task_id else 'thread'
+        owner = ctx.goal_id or ctx.task_id or ctx.thread_id
+        self.db.execute('DELETE FROM browser_waits WHERE domain=? AND owner_kind=? AND owner_id=?',
+                        (site_domain(urlsplit(url).hostname or ''), kind, owner))
+
+    async def _resume_site(self, site):
+        for wait in self.db.all('SELECT * FROM browser_waits'):
+            if find_site(self.db, wait['url']) == site:
+                if self.resume and wait['created'] > self.db.clock.now() - 86400:
+                    await self.resume(wait)
+                self.db.execute('DELETE FROM browser_waits WHERE id=?', (wait['id'],))
 
     async def _close_context(self):
         context, self.context = self.context, None
@@ -178,8 +344,8 @@ class Browser:
         site = self.db.get("browser_sites", site_id)
         text = say(self.db,
                    f"Browser access to {site['domain']} has stopped. Open its window on Connections to log in or "
-                   "verify, then mark it handled. Wisp will not handle verification or contact HR.",
-                   f"后台浏览器已停止访问 {site['domain']}。请在连接页打开窗口，自己登录或完成验证后点「已处理」。Wisp 不处理验证，也不会联系 HR。")
+                   "verify, then close all Wisp Chrome windows to resume automatically. Wisp will not handle verification or contact HR.",
+                   f"后台浏览器已停止访问 {site['domain']}。请打开窗口，自己登录或完成验证后关闭所有 Wisp 专用 Chrome 窗口，我会自动继续。Wisp 不处理验证，也不会联系 HR。")
         hid = handoff.submit(self.db, "browser", site_id, "后台浏览器需要你处理", text,
                              kind="awaited", untrusted=False, tainted=False)
         self.bus.publish("browser")
@@ -312,7 +478,7 @@ class Browser:
             if reason := denial(self.db, url):
                 return "DENIED: " + reason
             if self.visible:
-                return "DENIED: 登录 / 验证窗口尚未关闭，请处理并关闭窗口后点「已处理」"
+                return "DENIED: 登录 / 验证窗口尚未关闭。请自行处理后关闭所有 Wisp 专用 Chrome 窗口，我会自动继续"
             if reason := self.sentinel.check_egress(url):
                 return "DENIED: " + reason
             site = find_site(self.db, url)
@@ -351,47 +517,59 @@ class Browser:
                 self.bus.publish("browser")
 
     async def open_window(self, site: dict):
+        """The user's own window to log in or pass a check: plain Chrome on Wisp's profile, nothing driving it.
+        Found 2026-12-09: the first version opened it under automation with the background read's request guard,
+        so the login page's other resources were blocked, it timed out and the window closed at once. Whether
+        Boss accepts the subsequent headless login has not been established. The login stays in the
+        profile, which the background reads then use. Background reads wait until the window is closed."""
         async with self.lock:
             site = self.db.get("browser_sites", site["id"])
             if not site:
                 raise ValueError("网站已删除")
             if self.visible:
                 raise ValueError("请先关闭当前登录 / 验证窗口")
-            url = "https://" + site["domain"] + "/"
+            url = "https://www." + site["domain"] + "/" if site["domain"].count(".") == 1 else \
+                "https://" + site["domain"] + "/"
             if reason := self.sentinel.check_egress(url):
                 raise ValueError(reason)
-            load = reserve(self.db, site, url)
-            await self._close_context()
+            await self._close_context()  # the profile can be open in one Chrome at a time
+            if not _OWNER.acquire(blocking=False):
+                raise ValueError("后台浏览器正被另一个会话使用")
             try:
-                await self._launch(visible=True)
-                page = await self.context.new_page()
-                async with asyncio.timeout(15):
-                    await self._navigate(page, url)
+                self.profile.mkdir(parents=True, exist_ok=True)
+                proc = await PLAIN_CHROME(self.profile, url)
             except BaseException:
-                await self._close_context()
-                self.visible = False
-                self.db.update("browser_loads", load, outcome="error")
+                _OWNER.release()
                 raise
-            self.db.update("browser_loads", load, outcome="user_window")
-            self._watch = asyncio.create_task(self._window_closed())
+            self._owns = True
+            self.visible = True
+            self.db.insert("browser_loads", site_id=site["id"], ts=self.db.clock.now(), url=url, outcome="user_window")
+            self.bus.publish("browser")
+            self._watch = asyncio.create_task(self._window_closed(proc, site['id']))
 
-    async def _window_closed(self):
+    async def _window_closed(self, proc, site_id):
+        completed = False
         try:
-            while self.context and self.context.pages:
-                await asyncio.sleep(0.25)
-            async with self.lock:
-                await self._close_context()
-                self.visible = False
-                self.bus.publish("browser")
-        except asyncio.CancelledError:
-            raise
+            completed = await proc.wait() == 0
+        finally:
+            if self._owns and self.context is None:
+                self._owns = False
+                _OWNER.release()
+            self.visible = False
+            self.bus.publish("browser")
+        if completed:
+            await self.handled(site_id)
 
     async def handled(self, site_id: int):
         async with self.lock:
             if self.visible:
                 raise ValueError("请先处理并关闭登录 / 验证窗口")
+            site = self.db.get('browser_sites', site_id)
+            if not site or site['state'] == 'paused':
+                return
             self.db.update("browser_sites", site_id, state="ok", state_reason="")
             self.bus.publish("browser")
+        await self._resume_site(self.db.get('browser_sites', site_id))
 
 
 async def h_read(ctx, args):

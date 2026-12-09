@@ -766,6 +766,7 @@
     "Not found": "找不到了",
     "No workflows yet. Ask for something with several parts (e.g. compare three options) and it runs them in parallel.": "还没有工作流。提一个包含几部分的请求（比如对比三个选项），它会并行去做。",
     "Reminders": "提醒",
+    "Login window opened. Log in there, close the window, then tell me to carry on.": "登录窗口已打开。在里面登录后关掉窗口，再跟我说继续。",
     "Remove attachment": "移除附件",
     "(see the attached file)": "（见附件）",
     "Attach a file (PDF, Word, text, image)": "添加附件（PDF、Word、文本、图片）",
@@ -822,7 +823,11 @@
     "Signs of a break-in. Check these on the server; if they were you, accept them as normal.": "发现入侵迹象。请到服务器上核实；如果是你自己做的，可以接受为正常。",
     "It was me: accept as normal": "是我做的，接受为正常",
     "Break-in watch compares each check with what the server looked like when you added it: new open ports, root accounts, SSH keys, cron jobs, logins with a new key or a password, programs running from temp folders, coin miners, new containers. It reads only; it can't stop an attacker.": "入侵检测会把每次检查和刚添加时的服务器状态对比：新开放的端口、新的 root 账户、SSH 公钥变化、定时任务变化、用陌生密钥或密码登录、从临时目录运行的程序、挖矿程序、新容器。只读不改，不能拦截攻击。",
-    "alert": "疑似入侵"
+    "alert": "疑似入侵",
+    "Open window to log in again": "打开窗口重新登录",
+    "Log in yourself, then close all Wisp Chrome windows. I will continue automatically.": "请自行登录或验证，完成后关闭所有 Wisp 专用 Chrome 窗口，我会自动继续。",
+    "At least 15 seconds between pages on each site; 60 pages per day by default. Close all Wisp Chrome windows after login to resume automatically.": "同一网站两次打开至少间隔 15 秒，默认每天最多 60 页。登录后关闭所有 Wisp 专用 Chrome 窗口，我会自动继续。",
+    "Allow read-only browsing for 20 minutes": "允许本次任务在此窗口只读浏览 20 分钟"
   },
   "patterns": [
     ["same call, time (\\d+)", "相同调用第 $1 次"],
@@ -1567,6 +1572,7 @@
     [
       "Your workflow step “(.+)” needs your OK",
       "工作流步骤“$!1”需要你的确认"
-    ]
+    ],
+    ["Add (.+) and open the login window", "把 $1 加进后台浏览器并打开登录窗口"]
   ]
 }

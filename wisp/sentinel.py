@@ -13,6 +13,7 @@ import ipaddress
 import json
 import re
 import socket
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Callable
 from urllib.parse import quote, quote_plus, urlparse
@@ -105,6 +106,88 @@ class Sentinel:
         self.allow_private_egress = allow_private_egress
         self.resolver = resolver or _resolve
         self._waiters: dict[int, asyncio.Future] = {}
+        self._browser_sessions: dict[str, dict] = {}  # never persisted / reused by another task run
+
+    def end_browser_thread(self, thread_id):
+        for run_id, session in list(self._browser_sessions.items()):
+            if session.get('thread_id') == thread_id:
+                self._browser_sessions.pop(run_id, None)
+
+    def browser_session(self, run_id):
+        session = self._browser_sessions.get(run_id)
+        if session and session['expires'] > self.db.clock.now() and not self.computer_stopped():
+            return session
+        self._browser_sessions.pop(run_id, None)
+        return None
+
+    @staticmethod
+    def browser_control_denial(params):
+        """Hard boundary, before grants: never contact HR, apply, send, log in or handle verification."""
+        name = str((params.get('control') or {}).get('name', ''))
+        name = ''.join(c for c in unicodedata.normalize('NFKC', name)
+                       if not c.isspace() and unicodedata.category(c) != 'Cf').lower()
+        if re.search(r'沟通|投递|发送|打招呼|联系|申请|提交|验证|验证码|滑块|登录|登錄|登入|注册|註冊|'
+                     r'send|apply|submit|chat|message|contact|captcha|verify|sign.?in|log.?in', name):
+            return '禁止操作沟通、投递、发送、登录或验证控件，请用户自行处理'
+        return None
+
+    def _foreground_decision(self, action):
+        p = action.params
+        if action.method == 'browse':
+            from .browser import find_site
+            site = find_site(self.db, p.get('url', ''))
+            failed = False
+            for span in self.db.all("SELECT input FROM spans WHERE run_id=? AND name='browser_read' AND status='error'",
+                                    (action.run_id,)):
+                try:
+                    previous = find_site(self.db, json.loads(span['input']).get('url', ''))
+                except (ValueError, AttributeError):
+                    continue
+                failed = failed or bool(site and previous and previous['id'] == site['id'])
+            if not site or site['state'] == 'paused' or (site['state'] != 'needs_user' and not failed):
+                return Decision('deny', '先尝试后台；只有用户添加的网站在后台需要处理时才能申请前台')
+            if reason := self.check_egress(p.get('url', '')):
+                return Decision('deny', reason)
+            if not action.run_id or action.source or p.get('process') not in ('msedge', 'chrome') or not p.get('hwnd') or not p.get('pid'):
+                return Decision('deny', '前台授权必须绑定这次任务和一个真实浏览器窗口')
+            session = self.browser_session(action.run_id)
+            if session and (action.task_id, action.goal_id) == (session['task_id'], session['goal_id']) and all(
+                    p.get(k) == session.get(k) for k in ('hwnd', 'pid', 'process', 'url')):
+                return Decision('allow', '用户已批准本次任务的只读浏览')
+            prior = self.db.one("SELECT status,params FROM approvals WHERE connector='computer' AND method='browse' "
+                                "AND run_id=? ORDER BY id DESC LIMIT 1", (action.run_id,))
+            if prior and (prior['status'] != 'pending' or prior['params'] != p):
+                return Decision('deny', '本次任务已询问过前台浏览，不能反复申请；需要用户重新发起任务')
+            return Decision('ask', '后台需要你处理。改用前台，在你的浏览器里看这个网站？仅此任务、此窗口、20 分钟，只读浏览；截图会交给视觉模型。', ['once'])
+        if reason := self.browser_control_denial(p):
+            return Decision('deny', reason)
+        session = self.browser_session(action.run_id)
+        if not session:
+            if p.get('foreground') or p.get('process') in ('chrome', 'msedge'):
+                return Decision('deny', '前台浏览需要本次任务的有效只读授权；不能改用坐标或通用按键绕过')
+            return None
+        if action.source or (action.task_id, action.goal_id) != (session['task_id'], session['goal_id']):
+            return Decision('deny', '前台授权只属于原任务')
+        if (p.get('hwnd'), p.get('pid')) != (session['hwnd'], session['pid']):
+            return Decision('deny', '前台浏览授权仅限已同意的浏览器窗口')
+        control = p.get('control') or {}
+        name = control.get('name', '')
+        search = (control.get('type') in ('Edit', 'ComboBox') and
+                  bool(re.search(r'搜索|搜职位|搜岗位|search', name, re.I)) and
+                  not re.search(r'地址|address|url', name, re.I))
+        safe = action.method == 'look' or action.method == 'scroll'
+        if action.method == 'click':
+            from .browser import find_site
+            link = control.get('value', '')
+            target, original = find_site(self.db, link), find_site(self.db, session['url'])
+            safe = (control.get('type') == 'Hyperlink' and target and original and
+                    target['id'] == original['id'] and not self.check_egress(link) and
+                    not re.search(r'/(?:chat|send|apply|submit|contact|login|captcha)(?:[/?.]|$)', link, re.I))
+        if action.method == 'type':
+            safe = search and not re.search(r'[\r\n\t:/\\]', p.get('text', ''))
+        if action.method == 'key':
+            safe = p.get('keys') == 'enter' and search
+        return Decision('allow', '本次任务的限时只读浏览授权') if safe else Decision('deny', '前台授权只允许截图、滚动、打开链接和在搜索框搜索')
 
     # -- policy --------------------------------------------------------------
     def mode(self, connector: str, action_class: str) -> str:
@@ -138,6 +221,7 @@ class Sentinel:
                         (*self.STOP_KEY, "deny" if stopped else "allow"))
         denied = 0
         if stopped:
+            self._browser_sessions.clear()
             for row in self.db.all("SELECT id FROM approvals WHERE status='pending' AND connector='computer'"):
                 try:
                     self.decide(row["id"], False)
@@ -246,6 +330,8 @@ class Sentinel:
                 return Decision("deny", COMPUTER_STOPPED)
             if action.params.get("password"):
                 return Decision("deny", "type passwords yourself")
+            if decision := self._foreground_decision(action):
+                return decision
             if action.untrusted_seen:
                 # What the model proposes may come from text it read on screen or in mail/web pages.
                 return Decision("ask", "this conversation has read outside content (screen, email or web), so "
@@ -452,6 +538,10 @@ class Sentinel:
         self.db.update("approvals", approval_id, status=status, grant_scope=scope if allow else None,
                        decided=self.db.clock.now())
         if allow:
+            if row['connector'] == 'computer' and row['method'] == 'browse':
+                p = row['params']
+                self._browser_sessions[row['run_id']] = {**p, 'expires': self.db.clock.now() + 20 * 60,
+                                                        'task_id': row['task_id'], 'goal_id': row['goal_id']}
             self.grant(Action(row["connector"], row["method"], row["action_class"], row["target"],
                               run_id=row["run_id"], task_id=row["task_id"], goal_id=row.get("goal_id")), scope)
         self.db.log("approval_decided", f"You {status} {row['connector']}.{row['method']}"

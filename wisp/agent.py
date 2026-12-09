@@ -24,7 +24,7 @@ from .brain import (ACCEPT_PROMPT, SUMMARIZER_PROMPT, SUMMARIZER_UNTRUSTED_NOTE,
 from .clip import MARK as CLIP_MARK, clip
 from .config import Config
 from .db import DB
-from . import computer, habits, trace
+from . import browser, computer, habits, trace
 from .lang import say
 from .events import EventBus
 from .guard import detect_injection, wrap_untrusted
@@ -144,6 +144,7 @@ class Agent:
 
     # -- public API ----------------------------------------------------------------
     async def send(self, thread_id: int, text: str) -> dict:
+        self.sentinel.end_browser_thread(thread_id)
         msg = self.post_message(thread_id, "user", "text", text)
         try:  # habit learning: only the user's own words (active hour, corrections)
             habits.on_user_message(self.db, thread_id, msg)
@@ -158,6 +159,8 @@ class Agent:
         return msg
 
     async def stop(self, thread_id: int) -> bool:
+        self.sentinel.end_browser_thread(thread_id)
+        self.db.execute("DELETE FROM browser_waits WHERE owner_kind='thread' AND owner_id=?", (thread_id,))
         stopped = False
         for job, (tid, approval_id) in list(self.parked.items()):
             if tid == thread_id:  # parked actions belong to the conversation too
@@ -239,6 +242,15 @@ class Agent:
             "Sentinel enforces permissions. If a tool returns DENIED, accept it and tell the user briefly.",
             "Never ask for passwords or card numbers; credentials are stored securely and exposed to you only as "
             "surrogate tokens (see secret_list).",
+            "Reading websites: web_fetch; for pages that need JavaScript or a login (Boss直聘, 智联, 猎聘...) use "
+            "browser_read, which reads in the user's background browser. When the user says background first "
+            "(先试后台 / 先用新功能 / 不要截图), do not request screen_look, computer_look or computer_act. "
+            "First try browser_read. Only after the background fails or needs_user, ask ONCE with computer_browse "
+            "whether to use their foreground Edge/Chrome for this task. Respect a decline; never repeat screenshot "
+            "approval requests. A computer_browse approval covers only that browser window for 20 minutes: "
+            "use computer_look for window screenshots and computer_act for scrolling, safe links and job search "
+            "fields. Never click 沟通 / 投递 / 发送 / 打招呼, contact HR, handle captchas or change account data. "
+            "Only the user can add websites. Signing in and verification stay with the user.",
             "Operating the user's computer: call computer_look first, then computer_act one step at a time, targeting "
             "controls by their [id] from the latest list rather than by x,y. After every step check the refreshed list "
             "(or look again) that it did what you meant. If something is blocked, unexpected or denied, stop and tell "
@@ -454,6 +466,9 @@ class Agent:
         ctx = RunContext(self.db, self.bus, self.sentinel, self.cfg.workspace, run_id, thread_id,
                          post=lambda kind, content, meta=None: self.post_message(thread_id, "agent", kind, content, meta,
                                                                                  untrusted=ctx.untrusted_seen))
+        previous_request = self.db.one("SELECT content FROM messages WHERE thread_id=? AND role='user' AND id<=? "
+                                       "ORDER BY id DESC LIMIT 1", (thread_id, anchor))
+        ctx.request = (previous_request or {}).get('content', '')  # also applies to a browser-close event resume
         await self.compress(thread_id, anchor)
         summ = self.summary(thread_id)
         summary_text = self.summary_block(summ)
@@ -573,6 +588,7 @@ class Agent:
                               untrusted=ctx.untrusted_seen or None)
         finally:
             self._active -= 1
+            self.sentinel._browser_sessions.pop(ctx.run_id, None)
             computer.release_desktop(ctx.run_id)  # one desktop: let the next run have it
             self.set_status("Idle" if self._active == 0 else "Working")
             self.bus.publish("run", thread_id=thread_id, running=False)
@@ -733,12 +749,19 @@ class Agent:
             return f"ERROR: arguments for {name} must be an object"
         if ctx.workflow is not None and name in WORKFLOW_TOOLS:  # enforced here too, not only by hiding the tool
             return "DENIED: a workflow step can't start or control workflows"
-        if ctx.workflow is not None and name in {"computer_look", "computer_act"}:
+        if ctx.workflow is not None and name in {"computer_look", "computer_act", "computer_browse"}:
             node = self.workflows.node(*ctx.workflow)
             if not node or "desktop" not in node["resources"]:
                 return "DENIED: computer tools require a workflow step with resources ['desktop'] and plan review"
         if ctx.stop_check is not None and (why := ctx.stop_check()):
             raise WorkflowStopped(why)  # cancelled or over budget: no further tool call from this run
+        if name in {'screen_look', 'computer_look', 'computer_act'} and not self.sentinel.browser_session(ctx.run_id):
+            if self.db.one("SELECT 1 FROM approvals WHERE connector='computer' AND method='browse' "
+                           "AND run_id=? AND status IN ('denied','expired','allowed')", (ctx.run_id,)):
+                return 'DENIED: 本次任务的前台授权已拒绝或结束，不能反复申请截图。'
+            if re.search(r'不要截图|别截图|先.{0,8}(?:后台|新功能)|background first|no screenshots', ctx.request, re.I):
+                return ('DENIED: 用户要求先后台，不要申请截图。先用 browser_read；后台失败后只能通过 '
+                        'computer_browse 询问一次是否改用前台，等用户同意。')
         self.set_status((say(self.db, "Reading in the background browser", "正在后台浏览器里看")
                          + " … " + str(args.get("url", ""))) if name == "browser_read"
                         else STATUS_LABELS.get(name, f"Using {name}"))
@@ -755,15 +778,25 @@ class Agent:
         if problem:
             ctx.escalate = f"invalid arguments for {name}"
             return f"ERROR: {problem}"
+        if name == 'computer_browse':
+            try:
+                ctx.foreground_window = await asyncio.to_thread(computer.browser_window)
+            except (RuntimeError, ValueError) as exc:
+                return 'ERROR: 请先在 Edge / Chrome 打开该网站，并将窗口置于前台。' + str(exc)
         key = None
         action = tool.action(ctx, args) if tool.action else None
+        if name == 'browser_read':
+            self.browser.remember(ctx, args['url'])
         if action is not None:
             action.source = action.source or ctx.source  # a workflow step: the card says which (and Sentinel knows)
             decision = self.sentinel.evaluate(action)
             if decision.verdict == "deny":
                 self.db.log("denied", f"Sentinel blocked {action.connector}.{action.method}: {decision.reason}",
                             ctx.run_id)
-                return f"DENIED: {decision.reason}"
+                extra = ""
+                if action.connector == "browser":
+                    extra = browser.suggest_site(self, ctx.thread_id, action.target)
+                return f"DENIED: {decision.reason}" + extra
             key = side_effect_key(ctx, name, action)
             if key:
                 occurrence = ctx.effect_counts.get(key, 0)
@@ -846,6 +879,10 @@ class Agent:
                 if not inserted.rowcount:
                     raise uncertain_effect(self.db, name)
             result = await self._run_handler(ctx, tool, name, args)
+            if name == 'browser_read' and result.startswith(('ERROR:', 'DENIED:')):
+                result += browser.suggest_site(self, ctx.thread_id, args['url'])
+            elif name == 'browser_read':
+                self.browser.forget(ctx, args['url'])
             if key:
                 success = not result.startswith(("ERROR", "DENIED"))
                 self.db.execute("UPDATE side_effects SET result=?, status=? WHERE key=?",
@@ -996,6 +1033,7 @@ class Agent:
             if ctx.workflow is not None:
                 self.sentinel.expire_run(run_id)
             self._active -= 1
+            self.sentinel._browser_sessions.pop(ctx.run_id, None)
             computer.release_desktop(ctx.run_id)  # one desktop: let the next run have it
             self.set_status("Idle" if self._active == 0 else "Working")
 

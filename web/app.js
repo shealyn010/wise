@@ -5,6 +5,7 @@ import { defaultScope, describe, headline, scopeLabel } from "./approval-text.js
 import { md } from "./markdown.js";
 import { hydrateWorkflowCard as refreshWorkflowCard } from "./workflow-card.js";
 import { viewRuns } from "./runs.js";
+import { openBrowserSite } from './browser-site-card.js';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -316,6 +317,7 @@ function renderMessage(m) {
     return `<div class="avatar-card"><img src="/api/avatars/${id}/image" alt=""><div><b>${esc(m.content)}</b><br><span class="faint">Avatar candidate #${id}</span><br>
       <button data-avatar-use="${id}" ${live ? "disabled" : ""}>${live ? "In use" : "Use this avatar"}</button></div></div>`;
   }
+  if (m.kind === "browser_site") return `<div class="habit-card"><span data-no-i18n>${esc(m.content)}</span><div class="row"><button class="primary" data-browser-add="${esc(m.meta.domain || "")}">${m.meta.mode === 'login' ? tr('Open window to log in again') : `Add ${esc(m.meta.domain || "")} and open the login window`}</button></div><div class="faint" data-browser-note></div></div>`;
   if (m.kind === "options") return `<div class="options"><span>${esc(m.content)}</span><div class="row">${(m.meta.options || []).map((o) => `<button data-option="${esc(o)}">${esc(o)}</button>`).join("")}</div></div>`;
   // A reminder is the user's own words at the time they chose: one plain line, no "from your task" label or feedback.
   if (m.kind === "proactive" && m.meta.origin === "reminder") return `<div class="msg proactive"><div class="md">${md(m.content)}</div></div>`;
@@ -432,11 +434,22 @@ function ticketHTML(a, background) {
       <button class="ok" data-decide="allow">Allow</button><button class="danger" data-decide="deny">Deny</button></div>`}
   </div>`;
 }
+// The user's click on a "add this site to the background browser" card: add it (if new), open the login window.
+async function addBrowserSite(button, domain) {
+  const note = button.closest('.habit-card').querySelector("[data-browser-note]");
+  button.disabled = true;
+  try {
+    await openBrowserSite(domain, GET, POST);
+    note.textContent = tr("Log in yourself, then close all Wisp Chrome windows. I will continue automatically.");
+  } catch (err) { note.textContent = tr(err.message); }
+  finally { button.disabled = false; }
+}
 async function onStreamClick(e) {
   const t = e.target.closest("button");
   if (!t) return;
   if (t.dataset.suggest) return sendText(t.dataset.suggest);
   if (t.dataset.option) { t.closest(".options").querySelectorAll("button").forEach((b) => (b.disabled = true)); return sendText(t.dataset.option); }
+  if (t.dataset.browserAdd) return addBrowserSite(t, t.dataset.browserAdd);
   if (t.dataset.artifact) return openArtifact(Number(t.dataset.artifact));
   if (t.dataset.avatarUse) {  // the user's own click activates it; the agent's avatar_set goes through Sentinel
     applyProfile(await POST(`/api/avatars/${Number(t.dataset.avatarUse)}/activate`));
