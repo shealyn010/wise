@@ -736,6 +736,28 @@
   - 发现单次慢响应就判 degraded 太吵：服务器本机 13 ms，经用户本机代理要 1–3 s。现在变差（degraded/down）都要连续两次才算，安全报警除外。
 - 测试：test_servers.py +5（脚本只读、基线对比、报警保持直到接受、API、慢一次不算）。
 
+### 聊天附件（2026-12-09，同日追加）
+
+- 输入框加了 📎 按钮，也可以粘贴截图或拖入文件。
+  - 文件存到 files/uploads/（wisp/uploads.py）：PDF、Word 当场提取文字存成同名 .txt；文本文件转成 UTF-8 只存一份；图片原样保存。
+  - 消息里每个文件附一行 `[Attached …: uploads/…]`，告诉模型去哪读；页面上这一行显示成"📎 文件名"。
+  - 扫描版 PDF 提取不到文字，会提示改传照片或截图。
+- 新工具 image_read：用视觉模型看工作区里的图片。用户自己传的文件算用户内容，和粘贴的文字一样。
+- **视觉模型的坑**：只配置 deepseek-v4-pro 时，所有图片都返回"不支持"。现在 `vision_brain` 遇到 DeepSeek 的非 flash 模型会自动换成 deepseek-v4-flash；屏幕截图（screen_look）也一样受益。
+- 真模型验证（DeepSeek）：发 PDF 简历，模型自己调 file_read，一句话总结对了；发简历截图，image_read 读出 Python/FastAPI/LangGraph/MCP/Redis。
+- 新增 tests/test_web_syntax.py：对 web/*.js 逐个 `node --check`。之前 app.js 有语法错误时页面直接空白，原有测试都没发现。
+- **借鉴 dsh-image-vision / dsh-vision-toolkit（DeepSeek Harness 的 JS 插件，没法直接装进 Wisp）的思路，自己写**（新增依赖 Pillow）：
+  - 长截图切片：高度超过宽度的约 1.8 倍时，切成重叠 8% 的几段（每段高约为宽的 1.4 倍，最多 8 段）。最长边压到 2000 像素再发。
+  - image_read 加 `mode=ocr`（逐字转写，看不清的字标"？"）和 `region`（按百分比裁一块；小于 1000 像素的放大到 1000）。
+  - 可配置视觉模型：设 `WISP_VISION_BASE_URL` / `_MODEL` / `_API_KEY` 后，用任何 OpenAI 兼容的视觉模型。
+  - 扫描版 PDF：每页取最大的那张图存成 PNG（最多 10 页），提示模型用 image_read mode=ocr 读。
+  - BMP、TIFF 等格式先转成 PNG。
+  - 真模型验证（DeepSeek flash 看图）：
+    - 不带文字的图形图：形状、颜色、顺序都对；
+    - 1080×2220 长截图简历（切成 2 段）：电话、24 个项目、期望和最后一行暗号都读对了；
+    - 两页扫描 PDF：技能和城市都对。
+    - 视觉部分共约 8200 输入 + 3400 输出 token。
+
 ## 更新记录（新改动按这个格式往下追加）
 
 - 2026-12-01：建立本文档，覆盖到 fe23ee0。
@@ -783,3 +805,5 @@
 - 2026-12-09：长任务监控截断、持续关注型目标、金融只读工具（第 37 节）：web_fetch 识别 GBK/HTML/JSON(P)，截断落在条目之间；运行页“接着读”不再算出问题；目标页日志给总数并可加载更早的；ongoing 目标（周预算、不完成）和 goal_notify；market_quote / market_news；finance_watch 评测场景；`wisp goal` 命令。
 - 2026-12-09：求职岗位池与服务器监控（第 38 节）：job_save/list/check/update/push（去重、下架、JD 变化、每个岗位只推一次）；server_list/check/history/restart（代码定时检查、两次确认才算宕机、状态变化唤醒目标、重启每次审批）；web_fetch links=true；修持续关注型目标的事件唤醒被周预算挡住；career_watch / server_watch 评测场景，DeepSeek 第二轮 2/2 通过。
 - 2026-12-09：服务器入侵检测（基线对比、alert 状态直到用户接受）、变差要连续两次；真实网络求职验证（实习僧 16 个真实岗位）。
+- 2026-12-09：聊天附件（PDF、Word、文本、图片）、image_read、视觉请求固定走 DeepSeek flash、前端脚本语法检查。
+- 2026-12-09：看图增强：长截图切片、ocr/region、WISP_VISION_*、扫描版 PDF 转页面图片（Pillow）。

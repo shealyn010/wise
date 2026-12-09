@@ -185,7 +185,9 @@ async function viewChat() {
     <div class="stream" id="stream" aria-live="polite"></div>
     <div>
       <div class="working" id="working"></div>
+      <div class="attachments" id="attachments" hidden></div>
       <form class="composer" id="composer">
+        <label class="ghost attach" title="Attach a file (PDF, Word, text, image)" aria-label="Attach a file">📎<input type="file" id="attach-input" multiple hidden accept=".pdf,.docx,.txt,.md,.csv,.json,image/png,image/jpeg,image/webp,image/gif"></label>
         <textarea id="input" rows="1" placeholder="Message ${esc(S.profile.name)} — you can keep typing while it works" aria-label="Message" disabled></textarea>
         <button type="button" class="ghost" id="stop" hidden>Stop</button>
         <button class="primary" id="send" disabled>Send</button>
@@ -205,12 +207,46 @@ async function viewChat() {
   const input = $("#input");
   input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#composer").requestSubmit(); } });
   input.addEventListener("input", () => { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 180) + "px"; });
+  // Attachments: uploaded when sent; the message carries one line per file telling the agent where it is.
+  const pending = [];
+  const box = $("#attachments");
+  const showPending = () => {
+    box.hidden = !pending.length; box.replaceChildren();
+    pending.forEach((f, i) => {
+      const chip = document.createElement("span"); chip.className = "chip"; chip.dataset.noI18n = "";
+      chip.textContent = "📎 " + (f.name || "image") + " ";
+      const x = document.createElement("button"); x.type = "button"; x.className = "link"; x.textContent = "×";
+      x.setAttribute("aria-label", tr("Remove attachment")); x.onclick = () => { pending.splice(i, 1); showPending(); };
+      chip.append(x); box.append(chip);
+    });
+  };
+  const addFiles = (files) => { for (const f of files) pending.push(f); showPending(); };
+  $("#attach-input").onchange = (e) => { addFiles(e.target.files); e.target.value = ""; };
+  input.addEventListener("paste", (e) => {
+    const files = [...(e.clipboardData?.files || [])];
+    if (files.length) { e.preventDefault(); addFiles(files); }
+  });
+  chat.addEventListener("dragover", (e) => { if (e.dataTransfer?.types?.includes("Files")) e.preventDefault(); });
+  chat.addEventListener("drop", (e) => { if (e.dataTransfer?.files?.length) { e.preventDefault(); addFiles(e.dataTransfer.files); } });
+  const toBase64 = (file) => new Promise((ok, fail) => {
+    const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = fail; r.readAsDataURL(file);
+  });
   $("#composer").onsubmit = async (e) => {
     e.preventDefault();
     const text = input.value.trim();
-    if (!text) return;
+    if (!text && !pending.length) return;
+    const send = $("#send"); send.disabled = true;
+    const notes = [];
+    try {
+      for (const f of pending) {
+        const info = await POST("/api/uploads", { name: f.name || "image.png", data: await toBase64(f) });
+        notes.push(info.note);
+      }
+    } catch (err) { toast(err.message); send.disabled = false; return; }
+    finally { send.disabled = false; }
+    pending.length = 0; showPending();
     input.value = ""; input.style.height = "";
-    await sendText(text);
+    await sendText([text || tr("(see the attached file)"), ...notes].join(String.fromCharCode(10)));  // one line per file
   };
   $("#stop").onclick = () => POST(`/api/threads/${S.threadId}/stop`);
   if ($("#archive")) $("#archive").onclick = async () => { await api("PATCH", `/api/threads/${t.id}`, { archived: 1 }); await refreshState(); location.hash = "#/chat"; };
@@ -262,6 +298,14 @@ function appendMessage(m, scroll = true) {
   stream.appendChild(el);
   if (scroll) stream.scrollTop = stream.scrollHeight;
 }
+// The user's text, with the "[Attached …: uploads/…]" lines the composer adds shown as file chips.
+const ATTACH_LINE = /^\[Attached (?:file|image): uploads\/(?:\d{8}-\d{6}-(?:\d+-)?)?([^\s\]]+?)(?:\s—[^\]]*)?(?:\s\(\d+ characters\)[^\]]*)?\]$/;
+function userBody(text) {
+  const lines = String(text).split("\n"), chips = [];
+  const kept = lines.filter((l) => { const a = ATTACH_LINE.exec(l.trim()); if (a) chips.push(a[1]); return !a; });
+  if (!chips.length) return esc(text);
+  return esc(kept.join("\n")) + `<div class="msg-files" data-no-i18n>${chips.map((n) => `<span class="chip">📎 ${esc(n)}</span>`).join("")}</div>`;
+}
 function renderMessage(m) {
   // Loaded history carries the server's current state (m.approval); only a card that just arrived live, and so
   // was just created, falls back to "pending".
@@ -287,7 +331,7 @@ function renderMessage(m) {
   if (m.kind === "workflow_plan") return `<div class="habit-card wf-card" data-wf-card="${Number(m.meta.workflow_id)}"><b>Run this workflow?</b><pre class="wf-plan" data-no-i18n>${esc(m.content)}</pre><div class="row" data-wf-actions><span class="faint">…</span></div></div>`;
   if (m.kind === "habits") return `<div class="habit-card" data-habit-ids="${esc((m.meta.habit_ids || []).join(","))}"><b>${esc(m.content)}</b><div class="faint">…</div></div>`;
   if (m.kind === "notice") return `<div class="msg notice" data-i18n>${esc(m.content)}</div>`;  // fixed text written by Wisp
-  const body = m.role === "agent" ? `<div class="md">${md(m.content)}</div>` : esc(m.content);
+  const body = m.role === "agent" ? `<div class="md">${md(m.content)}</div>` : userBody(m.content);
   return `<div class="msg ${m.role}">${body}</div><div class="msg-actions"><button class="link" data-del="${m.id}">Delete</button></div>`;
 }
 // ------------------------------------------------------------------ workflows

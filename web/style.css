@@ -144,7 +144,12 @@ textarea { resize: vertical; }
 .badge.denied, .badge.expired { background: color-mix(in srgb, var(--deny) 15%, transparent); color: var(--deny); }
 .badge.pending { background: color-mix(in srgb, var(--needs) 25%, transparent); color: #8a5c00; }
 
-.composer { border-top: 1px solid var(--line); padding: 14px 24px 18px; display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: end; }
+.composer { border-top: 1px solid var(--line); padding: 14px 24px 18px; display: grid; grid-template-columns: auto 1fr auto auto; gap: 10px; align-items: end; }
+.composer .attach { cursor: pointer; font-size: 18px; padding: 10px 6px; align-self: center; }
+.msg-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.msg-files .chip { font-size: 13px; opacity: .9; }
+.attachments { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 24px 0; }
+.attachments .chip { font-size: 13px; background: var(--bg-2, rgba(0,0,0,.05)); border-radius: 12px; padding: 3px 4px 3px 10px; }
 .composer textarea { min-height: 46px; max-height: 180px; border-radius: 22px; padding: 11px 16px; }
 .working { font-size: 13px; color: var(--ink-2); padding: 0 24px 0; min-height: 0; }
 

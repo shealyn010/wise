@@ -10,8 +10,8 @@ const view = source.slice(start, source.indexOf('\nfunction emptyChat()', start)
 function fixture() {
   let finish; const response = new Promise(resolve => { finish = resolve; });
   const element = () => ({style:{},addEventListener(){},focus(){},scrollHeight:1});
-  const input = element(), send = element(), form = element(), chat = {isConnected:true};
-  const stream = element(), others = {'#stop':element(),'#search':element()};
+  const input = element(), send = element(), form = element(), chat = {isConnected:true,addEventListener(){}};
+  const stream = element(), others = {'#stop':element(),'#search':element(),'#attachments':element(),'#attach-input':element()};
   const root = {set innerHTML(html) {
     input.disabled = /<textarea[^>]*\bdisabled/.test(html);
     send.disabled = /<button[^>]*id="send"[^>]*\bdisabled/.test(html);

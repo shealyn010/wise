@@ -45,7 +45,7 @@ STATUS_LABELS = {
     "artifact_create": "Building an artifact", "artifact_update": "Updating an artifact",
     "goal_create": "Planning your goal", "task_schedule": "Scheduling background work",
     "memory_write": "Updating memory", "memory_read": "Recalling memory", "file_write": "Writing a file",
-    "screen_look": "Looking at your screen", "computer_look": "Looking at your screen",
+    "screen_look": "Looking at your screen", "image_read": "Looking at the image", "computer_look": "Looking at your screen",
     "computer_act": "Using your computer",
     "skill_load": "Loading a skill", "skill_read": "Reading a skill's file",
     "doc_open": "Opening a document", "doc_search": "Searching a document", "doc_read": "Reading a document",

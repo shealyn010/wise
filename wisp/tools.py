@@ -613,6 +613,48 @@ async def h_proactive_prefs(ctx, a):
     return f"Saved. Wants: {s['likes'] or '-'} | Doesn't want: {s['dislikes'] or '-'} | Look-back: {s['lookback']}"
 
 
+async def h_image_read(ctx, a):
+    """An image in the workspace (one the user attached in chat), answered by the vision model. Tall images (long
+    phone screenshots) are read in overlapping pieces; region zooms into part of it; mode=ocr transcribes text."""
+    try:
+        p = _safe_file(ctx, str(a.get("path", "")))
+    except ValueError as e:
+        return f"ERROR: {e}"
+    if not p.is_file():
+        return f"No file files/{a.get('path')}."
+    region = None
+    if a.get("region"):
+        try:
+            region = tuple(float(x) for x in str(a["region"]).replace("%", "").split(","))
+            assert len(region) == 4
+        except (ValueError, AssertionError):
+            return "ERROR: region is left,top,right,bottom in percent of the image, e.g. 0,60,50,100"
+    brain = getattr(ctx.db, "brain", None)
+    if brain is None:
+        return "ERROR: no vision model is configured"
+    raw = p.read_bytes()
+    try:
+        w, h = vision.size(raw)
+    except Exception:
+        return "ERROR: not an image this can open; read documents with file_read"
+    ocr = a.get("mode") == "ocr"
+    question = str(a.get("question") or ("" if ocr else "Describe this image and read all of its text exactly."))
+    try:
+        answer, usage = await vision.look(brain, raw, question, ocr=ocr, region=region)
+    except ValueError as e:
+        return f"ERROR: {e}"
+    except Exception as e:
+        return f"ERROR: the vision model failed ({type(e).__name__})"
+    ctx.db.insert("brain_usage", ts=ctx.db.clock.now(), run_id=ctx.run_id, thread_id=ctx.thread_id, role="vision",
+                  brain=getattr(brain, "label", getattr(brain, "name", "brain")),
+                  prompt_tokens=int(usage.get("prompt_tokens", 0)), completion_tokens=int(usage.get("completion_tokens", 0)),
+                  reason="image_read")
+    if not answer:
+        return "ERROR: no answer about the image"
+    where = f", region {a['region']}" if region else ""
+    return f"(files/{a.get('path')}, {w}x{h}{where}: {'its text' if ocr else 'what it shows'}, from the vision model)\n{answer}"
+
+
 async def h_screen_look(ctx, a):
     import asyncio
     try:
@@ -1614,6 +1656,13 @@ def build_tools() -> dict[str, Tool]:
              _obj({"path": S, "start": {"type": "integer", "minimum": 0}}, ["path"]), h_file_read,
              reads_user_data=True),
         Tool("file_list", "List files in your workspace.", _obj({}), h_file_list),
+        Tool("image_read", "Look at an image in your workspace (one the user attached in chat, under uploads/): the "
+             "vision model answers a question about it. mode=ocr transcribes all its text word for word (use it for "
+             "resumes, job posts, screenshots of text); region=left,top,right,bottom in percent zooms into one part "
+             "(e.g. 0,70,50,100 for the bottom-left) when something is small. Long screenshots are read in pieces "
+             "automatically. For documents use file_read on the .txt.",
+             _obj({"path": S, "question": S, "mode": {"type": "string", "enum": ["describe", "ocr"]}, "region": S},
+                  ["path"]), h_image_read, reads_user_data=True),
         Tool("memory_read", "Read a memory file (user.md holds facts about the user).", _obj({"file": S}),
              h_memory_read, reads_user_data=True),
         Tool("memory_write", "Remember something that stays true about the user (append) or rewrite a memory file. "

@@ -282,7 +282,7 @@ class DemoBrain(Brain):
             return BrainReply('ACCEPT')
         if not tools and system.startswith(SUMMARIZER_PROMPT[:40]):
             return self._summarize(messages[-1]["content"])
-        if not tools and system.startswith("You describe what is in an image"):  # offline vision
+        if not tools and system.startswith(("You describe what is in an image", "Transcribe every piece")):  # vision
             return BrainReply("（演示）屏幕上是一个打开的窗口，看不清更多细节。")
         if not tools and system.startswith("HABIT REFLECTION"):  # offline: each correction becomes one candidate
             body = messages[-1]["content"]

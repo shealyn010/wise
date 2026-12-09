@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import avatar, career, connectors, feed, habits, handoff, ideas, proactive, servers, todos, trace
+from . import avatar, career, connectors, feed, habits, handoff, ideas, proactive, servers, todos, trace, uploads
 from .agent import Agent, workspace_listing
 from .brain import Brain, DemoBrain, OpenAIBrain, RoutedBrain
 from .clock import Clock, available_zones, resolve_tz
@@ -482,6 +482,21 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
             db.update("threads", tid, title=body.text.strip()[:48])
             bus.publish("threads")
         return await agent.send(tid, body.text.strip())
+
+    @app.post("/api/uploads")
+    def upload_file(data: dict = Body(...)):
+        """A file attached in chat: saved under files/uploads/, text pulled out of documents. The client then sends
+        the message with the returned note line, which tells the agent where the file is."""
+        try:
+            raw = base64.b64decode(str(data.get("data", "")), validate=True)
+        except (ValueError, binascii.Error):
+            raise HTTPException(400, "invalid file data") from None
+        try:
+            info = uploads.save(cfg.workspace / "files", _str(data, "name", max_len=200) or "file", raw)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+        db.log("tool", f"You attached {info['path']}")
+        return info
 
     @app.post("/api/threads/{tid}/stop")
     async def stop(tid: int):
