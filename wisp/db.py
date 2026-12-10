@@ -365,7 +365,11 @@ class DB:
                         "ALTER TABLE tasks ADD COLUMN repeat TEXT NOT NULL DEFAULT ''",
                         "ALTER TABLE tasks ADD COLUMN times TEXT NOT NULL DEFAULT ''",
                         # prompt tokens the model endpoint served from its prefix cache (part of prompt_tokens)
-                        "ALTER TABLE brain_usage ADD COLUMN cached_tokens INTEGER NOT NULL DEFAULT 0"):
+                        "ALTER TABLE brain_usage ADD COLUMN cached_tokens INTEGER NOT NULL DEFAULT 0",
+                        # A task that asks in the main conversation before it runs (the user may be away or
+                        # busy, e.g. job picks that need their Edge), and when it last asked.
+                        "ALTER TABLE tasks ADD COLUMN ask_first INTEGER NOT NULL DEFAULT 0",
+                        "ALTER TABLE tasks ADD COLUMN asked_at REAL NOT NULL DEFAULT 0"):
                 try:  # upgrade databases created by older versions
                     self._conn.execute(ddl)
                 except sqlite3.OperationalError:

@@ -10,18 +10,8 @@ from wisp import career, proactive
 from wisp.brain import BrainReply
 from wisp.tools import RunContext, create_goal
 
-JD = """岗位职责：
-1. 参与 AI Agent 平台的后端开发，负责工具调用与工作流编排
-2. 设计 MCP 工具适配层，处理参数校验、权限与超时
-任职要求：
-1. 熟悉 Python 与 FastAPI，了解异步编程
-2. 有大模型应用或 Agent 项目经验者优先"""
-JD_NEW = """岗位职责：
-1. 负责推荐系统的特征工程与离线训练流水线
-2. 维护 Spark 数据任务与模型上线流程
-任职要求：
-1. 硕士及以上学历，熟悉机器学习算法
-2. 有大规模分布式训练经验"""
+JD = """岗位职责：\n1. 参与 AI Agent 平台的后端开发，负责工具调用与工作流编排\n2. 设计 MCP 工具适配层，处理参数校验、权限与超时\n任职要求：\n1. 熟悉 Python 与 FastAPI，了解异步编程\n2. 有大模型应用或 Agent 项目经验者优先"""
+JD_NEW = """岗位职责：\n1. 负责推荐系统的特征工程与离线训练流水线\n2. 维护 Spark 数据任务与模型上线流程\n任职要求：\n1. 硕士及以上学历，熟悉机器学习算法\n2. 有大规模分布式训练经验"""
 
 
 @pytest.fixture
@@ -188,3 +178,21 @@ async def test_the_postings_own_link_replaces_the_list_page_and_a_closed_text_cl
     assert "closed, won't be pushed" in out and s.db.get("jobs", 1)["status"] == "closed"
     new = await s.agent.execute_tool(ctx, "job_save", {"company": "G", "title": "T", "jd": "职位已关闭"}, s.main)
     assert "closed: the posting says" in new
+
+
+async def test_detail_shows_one_job_in_full_for_the_greeting_and_the_plan(cfg):
+    s, ctx = setup(cfg)
+    jd = "岗位职责：\n负责 Agent 应用开发\n任职要求：\n熟悉 LangGraph 或同类框架\n有 RAG 项目经验者优先\n" * 3
+    await s.agent.execute_tool(ctx, "job_save", {"company": "某科技", "title": "AI 应用开发实习", "city": "广州",
+                                                 "url": "https://example.com/job/1", "jd": jd}, s.main)
+    await s.agent.execute_tool(ctx, "job_save", {"company": "乙", "title": "Agent 实习",
+                                                 "url": "https://example.com/job/2", "jd": "负责 Agent"}, s.main)
+    await s.agent.execute_tool(ctx, "job_update", {"ids": [1], "status": "interested", "notes": "想投"}, s.main)
+    out = await s.agent.execute_tool(ctx, "job_detail", {"id": 1}, s.main)
+    assert out.startswith("<untrusted ")  # the JD came from a web page
+    assert "#1 某科技 · AI 应用开发实习 · 广州 [interested]" in out and "notes: 想投" in out
+    assert "JD (as saved):" in out and "熟悉 LangGraph 或同类框架" in out and "history:" in out
+    short = await s.agent.execute_tool(ctx, "job_detail", {"id": 2}, s.main)
+    assert "the saved JD is short: open the link with browser_read" in short
+    assert "ERROR: no job #9" in await s.agent.execute_tool(ctx, "job_detail", {"id": 9}, s.main)
+    assert "id must be a job id" in await s.agent.execute_tool(ctx, "job_detail", {"id": "1"}, s.main)

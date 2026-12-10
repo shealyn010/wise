@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const { origin, setOrigin, local, external, snap, frameAllowed, grow, backendEnv } = require('./security.cjs');
 const { iconBitmap, menuTemplate, LABELS } = require('./tray.cjs');
+const { stablePort } = require('./port.cjs');
 const root = path.resolve(__dirname, '..');
 let backend, pet, full, tray, expanded = false, stopping = false;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -139,17 +140,9 @@ async function refreshTray() {
   tray.setImage(nativeImage.createFromBitmap(iconBitmap(p.color), { width: 32, height: 32 }).resize({ width: 16, height: 16 }));
   tray.setToolTip((LABELS[p.language] || LABELS.en).tip);
 }
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.unref();
-    srv.on('error', reject);
-    srv.listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port)); });
-  });
-}
 async function ready() {
   // Refuse to adopt an unrelated listener; only terminate the child we created.
-  const port = Number(process.env.WISP_DESKTOP_PORT) || await freePort();
+  const port = Number(process.env.WISP_DESKTOP_PORT) || await stablePort(path.join(root, 'data', 'desktop-port'));
   setOrigin(port);
   // Never adopt a listener we didn't start (it could be anything).
   if (await new Promise(resolve => { const c = net.connect(port, '127.0.0.1', () => { c.destroy(); resolve(true); }); c.on('error', () => resolve(false)); }))

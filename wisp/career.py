@@ -238,6 +238,33 @@ async def list_jobs(ctx, a: dict) -> str:
     return "\n".join(out)
 
 
+def validate_detail(a: dict) -> str | None:
+    return None if isinstance(a.get("id"), int) else "id must be a job id (from job_list)"
+
+
+async def detail(ctx, a: dict) -> str:
+    """One saved job in full: the JD as saved, its status, the user's notes and what happened to it."""
+    db = ctx.db
+    j = db.get("jobs", a["id"])
+    if j is None:
+        return f"ERROR: no job #{a['id']}. Find it with job_list query=…"
+    out = [_row(db, j)]
+    if j["notes"]:
+        out.append(f"notes: {j['notes']}")
+    others = [u for u in str(j["other_urls"] or "").split() if u]
+    if others:
+        out.append("also posted at: " + " ".join(others))
+    events = db.all("SELECT kind, ts FROM job_events WHERE job_id=? ORDER BY id DESC LIMIT 5", (j["id"],))
+    if events:
+        out.append("history: " + "; ".join(f"{_day(db, e['ts'])} {e['kind']}" for e in events))
+    jd = str(j["jd"] or "").strip()
+    out.append("JD (as saved):\n" + jd if jd else
+               "JD: none saved" + ("; open the posting's link (browser_read) for it" if j["url"] else ""))
+    if jd and len(jd) < 200 and j["url"]:
+        out.append("(the saved JD is short: open the link with browser_read for the full posting)")
+    return "\n".join(out)
+
+
 def _page(result: str) -> tuple[int | None, str]:
     head = re.search(r"(?:^|\n)HTTP (\d{3}) [^\n]*\n", result)
     if not head:

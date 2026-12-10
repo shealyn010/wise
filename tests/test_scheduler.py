@@ -79,3 +79,48 @@ async def test_goal_checkin_suggests_next_step(stack):
     tid = create_task(stack.db, "Check-in", f"Review progress on goal #{gid} and suggest the next step.", 10080, gid)
     run = await stack.scheduler.run_task(tid)
     assert run["summary"] == "Next step: Run 3x a week"
+
+
+async def test_ask_first_task_asks_once_then_runs_or_skips_on_the_users_answer(stack):
+    from wisp.scheduler import ASK_AGAIN
+    tid = create_task(stack.db, "每日岗位推荐", "Remind the user: look at jobs", 1440, first_run_in=0)
+    stack.db.update("tasks", tid, ask_first=1)
+    now = time.time() + 1
+    assert await stack.scheduler.run_due(now) == 0  # asks instead of running
+    asks = [m for m in stack.msgs() if m["kind"] == "task_ask"]
+    assert len(asks) == 1 and asks[0]["meta"]["task_id"] == tid and "每日岗位推荐" in asks[0]["content"]
+    assert not stack.db.all("SELECT * FROM task_runs")
+    await stack.scheduler.run_due(now + 60)
+    assert len([m for m in stack.msgs() if m["kind"] == "task_ask"]) == 1  # not again while waiting for the answer
+    await stack.scheduler.run_due(now + ASK_AGAIN + 1)
+    assert len([m for m in stack.msgs() if m["kind"] == "task_ask"]) == 2  # unanswered for a day: asked again
+    # "Not today": the next ask is a full interval later.
+    t = stack.scheduler.skip(tid)
+    assert t["asked_at"] == 0 and t["next_run"] > time.time() + 1439 * 60
+    # "Check now": runs, and the next one is a day after this run.
+    await stack.scheduler.run_task(tid)
+    t = stack.db.get("tasks", tid)
+    assert len(stack.db.all("SELECT * FROM task_runs")) == 1 and t["asked_at"] == 0
+    assert t["next_run"] > time.time() + 1439 * 60
+
+
+async def test_ask_first_task_woken_by_an_event_runs_without_asking(stack):
+    tid = create_task(stack.db, "Reminder: stretch", "Remind the user: stretch", 1440, first_run_in=0)
+    stack.db.update("tasks", tid, ask_first=1, wake_reason="a new email arrived")
+    assert await stack.scheduler.run_due(time.time() + 1) == 1
+    assert not [m for m in stack.msgs() if m["kind"] == "task_ask"]
+
+
+async def test_ask_first_switch_and_not_today_over_the_api(cfg):
+    import httpx
+    from wisp.app import create_app
+    app = create_app(cfg)
+    db = app.state.db
+    tid = create_task(db, "每日岗位推荐", "Remind the user: look at jobs", 1440, first_run_in=0)
+    transport = httpx.ASGITransport(app=app, client=('127.0.0.1', 1234))
+    async with httpx.AsyncClient(transport=transport, base_url='http://127.0.0.1', headers={'X-Wisp': '1'}) as c:
+        assert (await c.patch(f'/api/tasks/{tid}', json={'ask_first': True})).json()['ask_first'] == 1
+        db.update('tasks', tid, asked_at=time.time())
+        t = (await c.post(f'/api/tasks/{tid}/skip')).json()
+        assert t['asked_at'] == 0 and t['next_run'] > time.time() + 1439 * 60
+        assert (await c.post('/api/tasks/99999/skip')).status_code == 404

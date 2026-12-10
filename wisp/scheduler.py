@@ -17,6 +17,9 @@ from .guard import wrap_untrusted
 LAST_RESULT_CHARS = 2000
 EVENT_WAKES_PER_DAY = 6  # per goal/task: matching emails can't wake an owner more often than this
 
+ASK_AGAIN = 86400  # an unanswered ask-first question is asked again after a day
+
+
 def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"\d{1,2}:\d{2}|\d+ (minutes?|hours?) ago", "", s)).strip().lower()
 
@@ -161,7 +164,10 @@ class Scheduler:
                                                 # left something half-done
         due = [t for t in self.db.all("SELECT * FROM tasks WHERE enabled=1 AND next_run<=? ORDER BY next_run", (now,))
                if not self.is_running(t["id"]) and not self._skip_holiday(t)]
-        jobs = [asyncio.create_task(self.run_task(t["id"])) for t in due]
+        asking = [t for t in due if t["ask_first"] and not t["wake_reason"]]  # an event wake-up runs as before
+        for t in asking:
+            self.ask(t, now)
+        jobs = [asyncio.create_task(self.run_task(t["id"])) for t in due if t not in asking]
         for g in self.goals.due(now):
             job = asyncio.create_task(self.goals.run_goal(g["id"]))
             self.goals.running[g["id"]] = job  # claimed now, so the next tick can't start it twice
@@ -179,6 +185,27 @@ class Scheduler:
         if wait and jobs:
             await asyncio.gather(*jobs, return_exceptions=True)
         return len(jobs)
+
+    def ask(self, t: dict, now: float) -> bool:
+        """A due ask-first task asks once in the main conversation and waits for the answer (Run now / Not
+        today). Wisp only asks while it is running, so a computer that was off is asked when Wisp starts. An
+        unanswered question is asked again after ASK_AGAIN."""
+        if t["asked_at"] and now - t["asked_at"] < ASK_AGAIN:
+            return False
+        main = self.db.one("SELECT id FROM threads WHERE kind='main'")
+        if not main:
+            return False
+        self.db.update("tasks", t["id"], asked_at=now)
+        self.agent.post_message(main["id"], "agent", "task_ask", f"到时间了：{t['title']}。现在查一下吗？",
+                                {"task_id": t["id"]})
+        return True
+
+    def skip(self, task_id: int) -> dict:
+        """The user said not now: next time is one interval (or the next fixed time) from now."""
+        t = self.db.get("tasks", task_id)
+        self.db.update("tasks", task_id, next_run=self.next_run(t), asked_at=0)
+        self.agent.bus.publish("tasks")
+        return self.db.get("tasks", task_id)
 
     def next_run(self, t: dict) -> float:
         now = self.db.clock.now()
@@ -280,7 +307,7 @@ class Scheduler:
             t = self.db.get("tasks", task_id)
             if t is None:
                 raise KeyError(task_id)
-            self.db.update("tasks", task_id, next_run=self.next_run(t))
+            self.db.update("tasks", task_id, next_run=self.next_run(t), asked_at=0)
             extra, tainted, untrusted = self._last_result_context(t)
             if t["wake_reason"]:
                 extra = (extra + "\n\n" if extra else "") + f"## Why you're running now\nWoken early: {t['wake_reason']}."

@@ -154,7 +154,9 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
                 await mail.start()
                 scheduler.start()
             await agent.workflows.resume_all()  # workflows a restart cut off continue from their checkpoint
+            fresh = asyncio.create_task(agent.browser.user_edge.keep_fresh())  # pairing code for the extension
             yield
+            fresh.cancel()
         finally:
             await agent.close_compression()
             await agent.browser.close()
@@ -773,6 +775,9 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
     @app.post("/api/browser/sites/{sid}/window")
     async def browser_window(sid: int):
         site = need(db.get("browser_sites", sid), "browser site")
+        # The extension in the user's own Edge (opening Edge if it is closed); the old Chrome login window otherwise.
+        if not agent.browser.extension.status()['online'] and site['state'] != 'paused':
+            await agent.browser.user_edge.ensure(site)
         if agent.browser.extension.status()['online']:
             if site['state'] == 'paused':
                 raise HTTPException(400, '请先恢复网站')
@@ -1223,7 +1228,8 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         need(db.get("tasks", tid), "task")
         changes = {"title": _str(data, "title", max_len=120, min_len=1),
                    "instruction": _str(data, "instruction", max_len=2000, min_len=1),
-                   "interval_minutes": _int(data, "interval_minutes", 1, 525600), "enabled": _bool01(data, "enabled")}
+                   "interval_minutes": _int(data, "interval_minutes", 1, 525600), "enabled": _bool01(data, "enabled"),
+                   "ask_first": _bool01(data, "ask_first")}
         if changes["interval_minutes"] is not None:  # an interval set by hand replaces fixed clock times
             changes.update(repeat="", times="")
         db.update("tasks", tid, **{k: v for k, v in changes.items() if v is not None})
@@ -1250,6 +1256,11 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         if not done:  # e.g. waiting for your approval: don't hold the HTTP request hostage
             return JSONResponse({"status": "running", "task_id": tid}, status_code=202)
         return job.result()
+
+    @app.post("/api/tasks/{tid}/skip")
+    def skip_task(tid: int):
+        need(db.get("tasks", tid), "task")
+        return scheduler.skip(tid)
 
     @app.post("/api/tasks/{tid}/stop")
     async def stop_task(tid: int):
@@ -1603,4 +1614,6 @@ def main(argv: list[str] | None = None) -> None:  # `uv run wisp` / `python -m w
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)
     args = ap.parse_args(argv)
+    import os
+    os.environ["WISP_BASE"] = f"http://127.0.0.1:{args.port}"  # where Wise's own Edge finds this server
     uvicorn.run(create_app(), host=args.host, port=args.port)

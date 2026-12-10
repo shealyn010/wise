@@ -2,9 +2,12 @@ import { t } from './i18n.js';
 
 // The job pool (wisp/career.py): postings a job-search goal found, deduped, re-checked, each pushed once.
 // Status and the reason for turning one down are the user's: they shape what the goal looks for next.
+// "Greeting" and "Learning plan" ask in the main chat, where the job-coach skill writes them from the JD and resume.
 const STATUSES = ['new', 'interested', 'applied', 'interview', 'offer', 'declined', 'rejected', 'closed'];
 
-export async function jobBoard(container) {
+const OPEN = ['new', 'interested', 'applied', 'interview', 'offer'];
+
+export async function jobBoard(container, ask) {
   const r = await fetch('/api/jobs', { headers: { 'X-Wisp': '1' } });
   if (!r.ok || !container.isConnected) return;
   const data = await r.json();
@@ -33,7 +36,18 @@ export async function jobBoard(container) {
         body: JSON.stringify(body) });
       status.textContent = res.ok ? t('Saved.') : t((await res.json()).detail || 'Error');
     };
-    li.append(info, pick); list.append(li);
+    const side = document.createElement('span'); side.className = 'job-side'; side.append(pick);
+    li.append(info, side);
+    if (ask && OPEN.includes(j.status)) {
+      const name = `#${j.id} ${j.company} · ${j.title}`;
+      for (const [label, text] of [['Greeting', `用 job-coach 给岗位 ${name} 写一段打招呼语`],
+                                   ['Learning plan', `用 job-coach 对照我的简历，分析岗位 ${name} 的差距和学习路线`]]) {
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'link'; b.textContent = t(label);
+        b.onclick = () => ask(text);
+        side.append(b);
+      }
+    }
+    list.append(li);
   }
   section.append(summary, status, list);
   container.append(section);

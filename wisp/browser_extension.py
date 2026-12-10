@@ -93,7 +93,7 @@ class ExtensionBridge:
         jid = self.enqueue('read', site, url, links)
         future = self.waiters[jid] = asyncio.get_running_loop().create_future()
         try:
-            return await asyncio.wait_for(future, 25)
+            return await asyncio.wait_for(future, 45)  # page load (15 s) + waiting for its text to settle (~11 s)
         finally:
             self.jobs.pop(jid, None)
             self.waiters.pop(jid, None)
@@ -152,7 +152,7 @@ class ExtensionBridge:
         self.db.execute('DELETE FROM browser_extension_tabs WHERE id=?', (jid,))
         # A result may arrive immediately before the close event; let the read mark needs_user first.
         while jid in self.waiters:
-            await asyncio.sleep(0)
+            await asyncio.sleep(0.05)  # not 0: a busy loop would pin a CPU core until the read finishes
         try:
             if self.db.get('browser_sites', sid):
                 await self.browser.handled(sid)

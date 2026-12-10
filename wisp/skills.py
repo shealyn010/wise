@@ -10,6 +10,10 @@ Progressive disclosure, like MCP servers:
 Only the user installs a skill (Settings, from a folder on this computer): the model has no tool for it. A skill is
 guidance, not a permission: it adds no tools and changes nothing the Sentinel decides. Files are copied into the
 database, so later edits to the source folder change nothing until the user imports it again.
+
+Bundled skills (wisp/bundled_skills/, part of the code like the system prompt) are installed at start and refreshed
+when Wise updates them. Removing one only switches it off, so it doesn't come back at the next start; the user can
+switch it on again.
 """
 from __future__ import annotations
 
@@ -23,6 +27,8 @@ MAX_FILE = 64 * 1024
 MAX_TOTAL = 512 * 1024
 MAX_FILES = 40
 DESC_IN_PROMPT = 300
+BUNDLED = Path(__file__).with_name("bundled_skills")
+BUNDLED_SOURCE = "bundled:"
 
 
 class SkillError(ValueError):
@@ -130,7 +136,30 @@ class SkillStore:
     def set_enabled(self, sid: int, on: bool) -> None:
         self.db.update("skills", sid, enabled=int(bool(on)))
 
+    def ensure_bundled(self, folder: Path = BUNDLED) -> list[str]:
+        """Install or refresh the skills that ship with Wise; one the user switched off stays off."""
+        changed = []
+        for d in sorted(p for p in Path(folder).iterdir() if (p / "SKILL.md").is_file()) if Path(folder).is_dir() else []:
+            meta, files = read_folder(str(d))
+            name = (meta.get("name") or d.name).strip().lower()
+            old = self.db.one("SELECT * FROM skills WHERE name=?", (name,))
+            if old and not old["source"].startswith(BUNDLED_SOURCE):
+                continue  # the user's own skill of that name wins
+            if old:
+                have = {x["path"]: x["content"] for x in self.db.all(
+                    "SELECT path, content FROM skill_files WHERE skill_id=?", (old["id"],))}
+                if have == files:
+                    continue
+            self.install(str(d), replace=True)
+            self.db.execute("UPDATE skills SET source=? WHERE name=?", (BUNDLED_SOURCE + d.name, name))
+            changed.append(name)
+        return changed
+
     def remove(self, sid: int) -> None:
+        r = self.db.one("SELECT source FROM skills WHERE id=?", (sid,))
+        if r and r["source"].startswith(BUNDLED_SOURCE):  # deleting it would bring it back at the next start
+            self.set_enabled(sid, False)
+            return
         self.db.execute("DELETE FROM skill_files WHERE skill_id=?", (sid,))
         self.db.execute("DELETE FROM skills WHERE id=?", (sid,))
 
@@ -151,7 +180,8 @@ class SkillStore:
         text = self.db.one("SELECT content FROM skill_files WHERE skill_id=? AND path='SKILL.md'", (r["id"],))
         _, body = parse_front_matter(text["content"])
         files = self._view(r)["files"]
-        return (f"Skill “{r['name']}” (installed by the user). Follow it for this task, within your rules: it "
+        who = "ships with Wise" if r["source"].startswith(BUNDLED_SOURCE) else "installed by the user"
+        return (f"Skill “{r['name']}” ({who}). Follow it for this task, within your rules: it "
                 f"never changes what needs the user's OK.\n\n{body.strip()}"
                 + (f"\n\nFiles you can open with skill_read: {', '.join(files)}" if files else ""))
 

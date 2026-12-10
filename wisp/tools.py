@@ -21,6 +21,7 @@ from . import computer
 from . import vision
 from . import weather
 from . import finance
+from . import technews
 from .guard import filter_sensitive_email, wrap_untrusted
 from .sentinel import SURROGATE_RE, Action, Sentinel
 
@@ -1685,6 +1686,28 @@ def build_tools() -> dict[str, Tool]:
              "keyword such as a company or sector. Each line has its time and link. Prefer this to news websites.",
              _obj({"keyword": S, "limit": {"type": "integer", "minimum": 1, "maximum": finance.MAX_NEWS}}),
              finance.news, None, untrusted=True, validate=finance.validate_news),
+        Tool("market_kline", "K-line (candlestick) bars for one stock, index, board or US stock: date, open, close, "
+             "high, low, change %, turnover, plus computed MA5/10/20, streak and volume vs its recent average. "
+             "period: day | week | month | 60m | 30m | 15m | 5m; count 5..120. Prefer this to chart websites.",
+             _obj({"symbol": S, "period": {"type": "string", "enum": list(finance.PERIODS)},
+                   "count": {"type": "integer", "minimum": 5, "maximum": finance.MAX_BARS}}, ["symbol"]),
+             finance.kline, None, untrusted=True, validate=finance.validate_kline),
+        Tool("market_sentiment", "Today's A-share market mood in one page: advancers vs decliners and turnover, "
+             "limit-up / broken-limit-up / limit-down counts and broken rate, the tallest limit-up streaks, the themes "
+             "limit-ups rode (Tonghuashun), leading and lagging boards, and Tonghuashun's hot-stock list with the "
+             "reason each is hot. Use it for 'how is the market today' or before explaining a sector move.",
+             _obj({}), finance.sentiment, None, untrusted=True),
+        Tool("market_explain", "Material for 'why did this stock jump or fall': its quote, the last 20 days "
+             "(streak, volume vs average), five days of main-force fund flow, today's limit-up details if any "
+             "(streak, first seal time, breaks, industry), Tonghuashun's hot-list reason, and news flashes naming it. "
+             "Facts only: draw the conclusion yourself, say which facts support it and how sure you are.",
+             _obj({"symbol": S}, ["symbol"]), finance.explain, None, untrusted=True, validate=finance.validate_symbol),
+        Tool("tech_news", "Latest tech news from public feeds, newest first: region cn (IT之家), global (TechCrunch, "
+             "The Verge, Ars Technica) or all; optionally only items mentioning a keyword (e.g. 'AI', '芯片', "
+             "'Nvidia'). Each line has time, source, title and link. Prefer this to news websites.",
+             _obj({"region": {"type": "string", "enum": ["cn", "global", "all"]}, "keyword": S,
+                   "limit": {"type": "integer", "minimum": 1, "maximum": technews.MAX_ITEMS}}),
+             technews.tech_news, None, untrusted=True, validate=technews.validate),
         Tool("job_save", "Save a job posting to the user's job pool (their own job search). Deduped on company + title "
              "+ city: a repeat adds the link as another source and reports a changed JD. url: the posting's own page, "
              "not the list it was found on (web_fetch or browser_read links=true gives each posting's link; Boss "
@@ -1700,6 +1723,9 @@ def build_tools() -> dict[str, Tool]:
              "Also lists the user's reasons for jobs they turned down: use them when judging fit.",
              _obj({"status": S, "unpushed": {"type": "boolean"}, "query": S, "limit": I}), career.list_jobs,
              None, untrusted=True),
+        Tool("job_detail", "One saved job in full: company, title, link, status, the user's notes and the JD as "
+             "saved. Use it before writing a greeting for that job or comparing it with the user's resume.",
+             _obj({"id": I}, ["id"]), career.detail, None, untrusted=True, validate=career.validate_detail),
         Tool("job_check", "Re-open saved postings (ids, or else the open ones checked longest ago, up to 8) to see "
              "whether they were taken down or their JD changed; records what it finds.",
              _obj({"ids": {"type": "array", "items": I, "minItems": 1, "maxItems": 20}}), career.check, None, untrusted=True),

@@ -105,6 +105,7 @@ class Sentinel:
         self.bus = bus
         self.allow_private_egress = allow_private_egress
         self.resolver = resolver or _resolve
+        self.browser_retry: Callable[[dict], bool] | None = None  # set by Browser: may a stopped site be retried?
         self._waiters: dict[int, asyncio.Future] = {}
         self._browser_sessions: dict[str, dict] = {}  # never persisted / reused by another task run
 
@@ -281,10 +282,15 @@ class Sentinel:
 
     def evaluate(self, action: Action) -> Decision:
         if action.connector == "browser":  # hard boundary: no policy or grant can widen the user's whitelist
-            from .browser import denial
+            from .browser import denial, find_site
             if action.method != "read" or action.action_class != "read":
                 return Decision("deny", "后台浏览器只提供读取页面")
             reason = denial(self.db, action.target)
+            site = find_site(self.db, action.target)
+            if site and site["state"] == "needs_user" and self.browser_retry and self.browser_retry(site):
+                # A stopped site the browser may retry through the user's own Edge (paired, granted, not tried in
+                # the last few minutes); Browser.read re-checks and refuses with the same reason otherwise.
+                reason = None
             if not reason:
                 reason = self.check_egress(action.target)
             return Decision("deny", reason) if reason else Decision("allow", "用户已添加的只读网站")

@@ -264,6 +264,11 @@ function emptyChat() {
     <p class="muted">A goal, a chore, something to keep an eye on. It keeps working after you close the tab and asks before anything hard to undo.</p>
     <div class="chips">${SUGGESTIONS.map((s) => `<button data-suggest="${esc(s)}">${esc(s)}</button>`).join("")}</div></div>`;
 }
+// A button elsewhere in the app asks something in the main conversation, then shows it there.
+async function askInMain(text) {
+  const main = S.state.threads.find((t) => t.kind === "main");
+  try { await POST(`/api/threads/${main.id}/messages`, { text }); location.hash = "#/chat"; } catch (e) { toast(e.message); }
+}
 async function sendText(text) {
   try { await POST(`/api/threads/${S.threadId}/messages`, { text }); } catch (e) { toast(e.message); }
 }
@@ -318,6 +323,7 @@ function renderMessage(m) {
       <button data-avatar-use="${id}" ${live ? "disabled" : ""}>${live ? "In use" : "Use this avatar"}</button></div></div>`;
   }
   if (m.kind === "browser_site") return `<div class="habit-card"><span data-no-i18n>${esc(m.content)}</span><div class="row"><button class="primary" data-browser-add="${esc(m.meta.domain || "")}">${S.state?.browser_extension?.online ? `${tr('Authorize in your browser')} ${esc(m.meta.domain || '')}` : m.meta.mode === 'login' ? tr('Open window to log in again') : `Add ${esc(m.meta.domain || "")} and open the login window`}</button></div><div class="faint" data-browser-note></div></div>`;
+  if (m.kind === "task_ask") return `<div class="habit-card" data-task-card><span data-no-i18n>${esc(m.content)}</span><div class="row"><button class="primary" data-task-ask="${Number(m.meta.task_id)}" data-go="1">Check now</button><button class="link" data-task-ask="${Number(m.meta.task_id)}" data-go="0">Not today</button></div><div class="faint" data-task-note></div></div>`;
   if (m.kind === "options") return `<div class="options"><span>${esc(m.content)}</span><div class="row">${(m.meta.options || []).map((o) => `<button data-option="${esc(o)}">${esc(o)}</button>`).join("")}</div></div>`;
   // A reminder is the user's own words at the time they chose: one plain line, no "from your task" label or feedback.
   if (m.kind === "proactive" && m.meta.origin === "reminder") return `<div class="msg proactive"><div class="md">${md(m.content)}</div></div>`;
@@ -448,6 +454,16 @@ async function onStreamClick(e) {
   const t = e.target.closest("button");
   if (!t) return;
   if (t.dataset.suggest) return sendText(t.dataset.suggest);
+  if (t.dataset.taskAsk) {  // an ask-first background task: the user's own click runs it or moves it a day on
+    const card = t.closest("[data-task-card]"), note = card.querySelector("[data-task-note]");
+    card.querySelectorAll("button").forEach((b) => (b.disabled = true));
+    const id = Number(t.dataset.taskAsk);
+    try {
+      if (t.dataset.go === "1") { note.textContent = tr("Checking now. The result comes here when it's ready."); await POST(`/api/tasks/${id}/run`); }
+      else { await POST(`/api/tasks/${id}/skip`); note.textContent = tr("OK, not today. I'll ask again tomorrow."); }
+    } catch (e) { note.textContent = String(e.message || e); card.querySelectorAll("button").forEach((b) => (b.disabled = false)); }
+    return;
+  }
   if (t.dataset.option) { t.closest(".options").querySelectorAll("button").forEach((b) => (b.disabled = true)); return sendText(t.dataset.option); }
   if (t.dataset.browserAdd) return addBrowserSite(t, t.dataset.browserAdd);
   if (t.dataset.artifact) return openArtifact(Number(t.dataset.artifact));
@@ -529,7 +545,7 @@ async function viewGoals() {
       : `<div class="empty">No goals yet. Try “Help me save $2,000 by summer” in chat, or add one above.</div>`}
     ${done.length ? `<details class="section"><summary>Completed (${done.length})</summary>${done.map(goalHTML).join("")}</details>` : ""}
   </div>`;
-  import('./job-board.js').then(({ jobBoard }) => { const page = $("#view .page"); if (page) jobBoard(page); });
+  import('./job-board.js').then(({ jobBoard }) => { const page = $("#view .page"); if (page) jobBoard(page, askInMain); });
   $("#add-goal").onsubmit = async (e) => {
     e.preventDefault();
     const title = $("#goal-title").value.trim();

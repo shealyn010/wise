@@ -26,7 +26,8 @@ INTERVAL = 15
 RETENTION = 14 * 86400
 _OWNER = threading.Lock()  # one persistent context in this process, including visible login
 VERIFY_PHRASES = ("安全验证", "请完成验证", "登录后查看", "请先登录", "扫码登录后", "拖动滑块",
-                  "访问异常", "人机验证", "security verification", "verify you are human")
+                  "访问异常", "人机验证", "验证连接安全性", "security verification", "verify you are human",
+                  "protected by tencent cloud edgeone")
 SLIDERS = '.nc-container, .nc_wrapper, [class*="geetest"], [id*="captcha"], [class*="captcha"], [class*="slider-verify"]'
 
 
@@ -122,6 +123,11 @@ def denial(db, url: str) -> str | None:
         return "这个网站已暂停，请在连接页恢复"
     return None
 
+
+# Sites that send Playwright's headless Chrome to verification pages (EdgeOne / geetest, tested 2026-12-09): with the
+# extension paired they are read only through the user's Edge.
+BLOCKS_HEADLESS = ("zhipin.com", "zhaopin.com")
+RETRY_STOPPED = 300
 
 # Sites whose pages are empty shells without JavaScript or a login: web_fetch can't read them.
 NEEDS_BROWSER = ("zhipin.com", "zhaopin.com", "liepin.com", "lagou.com", "maimai.cn", "linkedin.com",
@@ -263,7 +269,13 @@ class Browser:
         self._route_error = ""
         self.resume = None
         from .browser_extension import ExtensionBridge
+        from .edge import UserEdge
         self.extension = ExtensionBridge(self)
+        self.user_edge = UserEdge(self.extension)
+        self._asked = {}  # site id -> when its browser permission tab was last opened
+        self._retried = {}  # site id -> when a stopped site was last retried through the extension
+        if sentinel is not None:
+            sentinel.browser_retry = self.may_retry
         merge_sites(db)
 
     def remember(self, ctx, url):
@@ -340,7 +352,13 @@ class Browser:
             self.error = "后台浏览器已关闭：无法启动本机 Chrome，请确认 Chrome 和 Playwright 可用后重启 Wisp"
             raise ValueError(self.error) from None
 
+    def may_retry(self, site) -> bool:
+        """A site stopped for login / verification may be read again through the user's own Edge."""
+        return bool(site and site['state'] == 'needs_user' and self.extension.available(site)
+                    and self.db.clock.now() - self._retried.get(site['id'], 0) > RETRY_STOPPED)
+
     async def _blocked(self, site_id: int, reason: str):
+        self._retried[site_id] = self.db.clock.now()  # no extension retry for RETRY_STOPPED after a fresh stop
         # Atomic state transition makes notification once per incident, even with several blocked requests.
         changed = self.db.execute("UPDATE browser_sites SET state='needs_user', state_reason=? "
                                   "WHERE id=? AND state='ok'", (reason, site_id)).rowcount
@@ -476,7 +494,8 @@ class Browser:
                     break
             if needs_user(frame.url, ""):
                 slider = True
-        issue = needs_user(page.url, text, slider)
+        # EdgeOne's check page says "Security Verification" only in its title.
+        issue = needs_user(page.url, text + " " + await page.title(), slider)
         if issue:
             await self._blocked(site_id, issue)
             raise ValueError("这个网站需要你先处理，已停止访问并通知你")
@@ -486,8 +505,16 @@ class Browser:
 
     async def read(self, url: str, links=False) -> str:
         async with self.lock:
+            retry = False
             if reason := denial(self.db, url):
-                return "DENIED: " + reason
+                # A site stopped for login / verification is retried through the user's own Edge every 5 minutes:
+                # the user handles it in the browser they use anyway, and may never come back to close a tab.
+                # (Found 2026-12-09: a stale stop from the old Chrome path kept refusing reads that Edge could do.)
+                stopped = find_site(self.db, url)
+                if not (urlsplit(url).scheme == 'https' and self.may_retry(stopped)):
+                    return "DENIED: " + reason
+                self._retried[stopped['id']] = self.db.clock.now()
+                retry = True
             if self.visible:
                 return "DENIED: 登录 / 验证窗口尚未关闭。请自行处理后关闭所有 Wisp 专用 Chrome 窗口，我会自动继续"
             if reason := self.sentinel.check_egress(url):
@@ -495,6 +522,20 @@ class Browser:
             site = find_site(self.db, url)
             load = page = None
             try:
+                if urlsplit(url).scheme == 'https' and not self.extension.available(site):
+                    if self.extension.status()['online']:
+                        # The extension in the user's Edge is there but this site isn't granted yet: open its
+                        # permission tab there (once per 10 minutes) instead of a page the site would block.
+                        now = self.db.clock.now()
+                        if now - self._asked.get(site['id'], 0) > 600:
+                            self._asked[site['id']] = now
+                            self.extension.enqueue('authorize', site)
+                        return ('DENIED: 已在你的 Edge 里打开授权页：点「授权 ' + site['domain'] + '」并同意，'
+                                '之后我就能在你的 Edge 后台读这个网站。')
+                    await self.user_edge.ensure(site)  # opens the user's Edge if the paired extension is offline
+                    if (not self.extension.available(site) and site['domain'] in BLOCKS_HEADLESS
+                            and self.extension.status()['paired']):
+                        raise ValueError('你的 Edge 没有连上 Wise（扩展离线）。打开 Edge 后我会自动重试。')
                 if urlsplit(url).scheme == 'https' and self.extension.available(site):
                     load = reserve(self.db, site, url)
                     try:
@@ -509,18 +550,22 @@ class Browser:
                             raise ValueError('扩展跳转目标不在原网站内，已停止读取')
                         if reason := self.sentinel.check_egress(target):
                             raise ValueError(reason)
-                        if reason := denial(self.db, target):
+                        if not retry and (reason := denial(self.db, target)):
                             raise ValueError(reason)
                         text = str(data.get('text', ''))[:48000]
                         issue = needs_user(target, text, bool(data.get('verification')))
                         if data['status'] == 'needs_user' or issue:
+                            if retry:
+                                self.db.update('browser_loads', load, outcome='needs_user')
+                                return ('DENIED: ' + site['domain'] + ' 仍需要你在 Edge 里登录或验证（标签页已打开）。'
+                                        '处理好就行，我 5 分钟后会自己再试。')
                             await self._blocked(site['id'], issue or '需要登录或安全验证')
                             raise ValueError('请在你的浏览器标签页中自行处理，完成后关闭该标签页，我会自动继续')
                         title = str(data.get('title', ''))[:500]
                         body = f'# {title}\n{text}'
                         if links:
                             lines, seen = [], set()
-                            for link in data.get('links', [])[:150]:
+                            for link in data.get('links', [])[:300]:
                                 href = str(link.get('url', ''))
                                 if urlsplit(href).scheme in ('http', 'https') and href not in seen:
                                     label = re.sub(r'\s+', ' ', str(link.get('text', ''))).strip()[:120] or '(no text)'
@@ -529,8 +574,19 @@ class Browser:
                             body = f'# {title}\n' + (f'Links on this page ({len(lines)}):\n' + '\n'.join(lines)
                                                       if lines else 'No links on this page.')
                         self.db.update('browser_loads', load, outcome='ok')
+                        if retry:
+                            self.db.update('browser_sites', site['id'], state='ok', state_reason='')
+                            self.bus.publish('browser')
+                            asyncio.get_running_loop().create_task(
+                                self._resume_site(self.db.get('browser_sites', site['id'])))
                         return f'Extension {target}\n' + clip(body, max(6000, connectors.NESTED_FETCH_CHARS.get()))
-                    self.db.update('browser_loads', load, outcome='extension_error')
+                    # Keep the extension's own reason: without it a failed read can't be told from a closed browser.
+                    error = str(data.get('error') or 'no answer')
+                    self.db.update('browser_loads', load, outcome=('extension_error: ' + error)[:200])
+                    if retry or site['domain'] in BLOCKS_HEADLESS:
+                        # The headless Chrome below is sent to verification pages by these sites, which would then
+                        # stop the site for a login the user has already done in Edge.
+                        raise ValueError('你的 Edge 没能读取这个页面：' + error[:300])
                     # A timed-out worker might already have opened the page. Charge both attempts and
                     # retain the interval before Playwright; unavailable extensions never consume a slot.
                     remaining = INTERVAL - (self.db.clock.now() - self.db.get('browser_sites', site['id'])['last_load'])
@@ -561,7 +617,9 @@ class Browser:
                 if load:
                     state = self.db.get("browser_sites", site["id"])
                     self.db.update("browser_loads", load, outcome="needs_user" if state and state["state"] == "needs_user" else "error")
-                return "ERROR: " + (denial(self.db, url) or self._route_error or str(exc) or "后台浏览器读取超时（最多 15 秒）")
+                # On a retry the site is still stopped; its stop message would hide what actually went wrong.
+                return "ERROR: " + ((not retry and denial(self.db, url)) or self._route_error or str(exc)
+                                    or "后台浏览器读取超时（最多 15 秒）")
             finally:
                 if self.context:
                     # Also discard blank popups: nothing from a completed read may keep running in the background.

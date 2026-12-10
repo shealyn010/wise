@@ -157,6 +157,10 @@
     "Checking the weather": "查询天气",
     "Checking market quotes": "查询行情",
     "Reading market news": "查看财经快讯",
+    "Reading K-line data": "查看 K 线",
+    "Reading market sentiment": "查看市场情绪",
+    "Looking into a price move": "分析股价异动",
+    "Reading tech news": "查看科技新闻",
     "Telling you about your goal": "通知你目标进展",
     "Mailboxes": "邮箱列表",
     "Speaking up on its own": "主动推送",
@@ -802,7 +806,7 @@
     "Add server": "添加服务器",
     "No servers yet.": "还没有服务器。",
     "Server added.": "已添加服务器。",
-    "Check now": "立即检查",
+    "Check now": "现在查",
     "Pause": "暂停",
     "watched by a goal": "有目标在关注",
     "up": "正常",
@@ -842,7 +846,12 @@
     "Open window to log in again": "打开窗口重新登录",
     "Log in yourself, then close all Wisp Chrome windows. I will continue automatically.": "请自行登录或验证，完成后关闭所有 Wisp 专用 Chrome 窗口，我会自动继续。",
     "At least 15 seconds between pages on each site; 60 pages per day by default. Close all Wisp Chrome windows after login to resume automatically.": "同一网站两次打开至少间隔 15 秒，默认每天最多 60 页。登录后关闭所有 Wisp 专用 Chrome 窗口，我会自动继续。",
-    "Allow read-only browsing for 20 minutes": "允许本次任务在此窗口只读浏览 20 分钟"
+    "Allow read-only browsing for 20 minutes": "允许本次任务在此窗口只读浏览 20 分钟",
+    "Not today": "今天不用",
+    "Checking now. The result comes here when it's ready.": "正在查，结果出来会发到这里。",
+    "OK, not today. I'll ask again tomorrow.": "好，今天不查，明天再问你。",
+    "Greeting": "写打招呼语",
+    "Learning plan": "学习路线"
   },
   "patterns": [
     ["same call, time (\\d+)", "相同调用第 $1 次"],

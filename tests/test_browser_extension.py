@@ -78,7 +78,21 @@ async def test_read_prefers_extension_and_preserves_quota_and_whitelist(cfg):
     assert bridge.read.await_count == 1
 
 
-@pytest.mark.parametrize('offline,grant', [(True, True), (False, False)])
+async def test_online_extension_without_site_permission_opens_its_permission_tab_not_playwright(cfg):
+    s = Stack(cfg)
+    site(s)
+    bridge, _ = paired(s)
+    bridge.read = AsyncMock(side_effect=AssertionError('not granted'))
+    s.agent.browser._launch = AsyncMock(side_effect=AssertionError('headless Chrome is blocked by these sites'))
+    out = await s.agent.browser.read('https://example.com')
+    assert out.startswith('DENIED:') and '授权 example.com' in out
+    assert [j['kind'] for j in bridge.jobs.values()] == ['authorize']
+    await s.agent.browser.read('https://example.com')
+    assert len(bridge.jobs) == 1  # not a second tab within ten minutes
+    s.agent.browser._launch.assert_not_awaited()
+
+
+@pytest.mark.parametrize('offline,grant', [(True, True)])
 async def test_unavailable_extension_falls_back_to_playwright(cfg, offline, grant):
     s = Stack(cfg)
     site(s)
@@ -241,3 +255,70 @@ async def test_browser_read_extension_output_is_untrusted_and_foreground_waits_f
     assert pending['options'] == ['once']
     s.sentinel.decide(pending['id'], True)
     assert '岗位' in await task
+
+
+async def test_stale_stop_is_retried_through_the_users_edge_and_cleared_on_success(cfg):
+    s = Stack(cfg)
+    added = site(s)
+    browser = s.agent.browser
+    bridge, _ = paired(s)
+    bridge.granted.add('example.com')
+    s.db.update('browser_sites', added['id'], state='needs_user', state_reason='old Chrome verification page')
+    browser._launch = AsyncMock(side_effect=AssertionError('no headless fallback'))
+    resumed = []
+    browser.resume = AsyncMock(side_effect=lambda wait: resumed.append(wait))
+    s.db.insert('browser_waits', domain='example.com', owner_kind='thread', owner_id=s.main,
+                created=s.db.clock.now(), url='https://example.com')
+    read = asyncio.create_task(browser.read('https://example.com'))
+    await asyncio.sleep(0)
+    jid = (await bridge.poll(['example.com']))['jobs'][0]['id']
+    await bridge.result(jid, {'status': 'ok', 'url': 'https://example.com/', 'title': 'Jobs', 'text': '岗位列表'})
+    assert (await read).startswith('Extension ')
+    await asyncio.sleep(0)
+    assert s.db.get('browser_sites', added['id'])['state'] == 'ok' and len(resumed) == 1
+    # A retry that still meets a login page keeps the stop and waits RETRY_STOPPED before trying again.
+    s.db.update('browser_sites', added['id'], state='needs_user')
+    browser._retried.clear()
+    s.db.update('browser_sites', added['id'], last_load=0)  # skip the 15-second spacing between loads
+    read = asyncio.create_task(browser.read('https://example.com'))
+    await asyncio.sleep(0)
+    jid = (await bridge.poll(['example.com']))['jobs'][0]['id']
+    await bridge.result(jid, {'status': 'needs_user', 'url': 'https://example.com/login', 'text': '请先登录'})
+    assert '5 分钟后' in await read
+    assert (await browser.read('https://example.com')).startswith('DENIED:')
+    assert s.db.get('browser_sites', added['id'])['state'] == 'needs_user'
+    browser._launch.assert_not_awaited()
+
+
+async def test_job_sites_never_fall_back_to_headless_chrome_when_the_extension_fails(cfg):
+    s = Stack(cfg)
+    sid = s.db.insert('browser_sites', domain='zhipin.com', created=s.db.clock.now())
+    browser = s.agent.browser
+    bridge, _ = paired(s)
+    bridge.granted.add('zhipin.com')
+    browser._launch = AsyncMock(side_effect=AssertionError('headless Chrome is sent to verification'))
+    read = asyncio.create_task(browser.read('https://www.zhipin.com/web/geek/jobs'))
+    await asyncio.sleep(0)
+    jid = (await bridge.poll(['zhipin.com']))['jobs'][0]['id']
+    await bridge.result(jid, {'status': 'error', 'error': 'Error: 网页加载超时'})
+    out = await read
+    assert out.startswith('ERROR:') and 'Edge' in out and '网页加载超时' in out
+    assert s.db.get('browser_sites', sid)['state'] == 'ok'
+    browser._launch.assert_not_awaited()
+
+
+def test_sentinel_lets_a_stopped_site_through_only_when_the_users_edge_may_retry_it(cfg):
+    from wisp.sentinel import Action
+    s = Stack(cfg)
+    added = site(s)
+    a = Action('browser', 'read', 'read', target='https://example.com/jobs')
+    s.db.update('browser_sites', added['id'], state='needs_user')
+    assert s.sentinel.evaluate(a).verdict == 'deny'  # no extension
+    bridge, _ = paired(s)
+    bridge.granted.add('example.com')
+    assert s.sentinel.evaluate(a).verdict == 'allow'
+    s.agent.browser._retried[added['id']] = s.db.clock.now()
+    assert s.sentinel.evaluate(a).verdict == 'deny'  # tried within RETRY_STOPPED
+    s.db.update('browser_sites', added['id'], state='paused')
+    s.agent.browser._retried.clear()
+    assert s.sentinel.evaluate(a).verdict == 'deny'

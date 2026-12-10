@@ -78,7 +78,7 @@ def test_reinstall_needs_replace_and_updates(stack, tmp_path):
     (d / "SKILL.md").write_text(SKILL.replace("零编造", "零编造，第二版"), encoding="utf-8")
     stack.db.skills.install(str(d), replace=True)
     assert "第二版" in stack.db.skills.load("interview-self-intro")
-    assert len(stack.db.skills.all()) == 1
+    assert [x["name"] for x in stack.db.skills.all()] == ["interview-self-intro", "job-coach"]
 
 
 def test_load_and_read(stack, tmp_path):
@@ -94,7 +94,7 @@ def test_load_and_read(stack, tmp_path):
 
 
 def test_prompt_has_one_line_per_enabled_skill(stack, tmp_path):
-    assert "Skills the user installed" not in stack.agent.system_prompt()
+    assert "interview-self-intro" not in stack.agent.system_prompt()
     s = stack.db.skills.install(str(make_skill(tmp_path)))
     prompt = stack.agent.system_prompt()
     assert "- interview-self-intro: Generate tailored self-introductions" in prompt
@@ -138,5 +138,44 @@ def test_api(cfg, tmp_path):
         assert c.post("/api/skills", json={"path": str(tmp_path / "nope")}).status_code == 400
         assert c.patch(f"/api/skills/{r['id']}", json={"enabled": False}).json()["enabled"] == 0
         assert c.delete(f"/api/skills/{r['id']}").json()["ok"]
-        assert c.get("/api/skills").json() == []
+        assert [x["name"] for x in c.get("/api/skills").json()] == ["job-coach"]
         assert c.post("/api/skills", json={"path": str(d)}, headers={"X-Wisp": ""}).status_code in (400, 403)
+
+
+# -- skills that ship with Wise (wisp/bundled_skills) ------------------------------------------------------------
+def test_bundled_skills_install_at_start_and_follow_updates(stack, tmp_path):
+    from wisp.skills import BUNDLED_SOURCE
+    coach = stack.db.skills.get("job-coach")  # installed when the agent started
+    assert coach and coach["enabled"] and coach["source"] == BUNDLED_SOURCE + "job-coach"
+    assert "- job-coach: For one job the user is interested in" in stack.agent.system_prompt()
+    assert "(ships with Wise)" in stack.db.skills.load("job-coach") and "三条红线" in stack.db.skills.load("job-coach")
+    assert stack.db.skills.ensure_bundled() == []  # unchanged: nothing rewritten
+    bundled = tmp_path / "bundled"
+    d = bundled / "job-coach"
+    d.mkdir(parents=True)
+    (d / "SKILL.md").write_text("---\nname: job-coach\ndescription: newer wording\n---\n新版\n", encoding="utf-8")
+    assert stack.db.skills.ensure_bundled(bundled) == ["job-coach"]
+    assert stack.db.skills.get("job-coach")["description"] == "newer wording"
+    assert stack.db.skills.get("job-coach")["id"] == coach["id"]
+
+
+def test_removing_a_bundled_skill_switches_it_off_for_good(stack):
+    sid = stack.db.skills.get("job-coach")["id"]
+    stack.db.skills.remove(sid)
+    stack.db.skills.ensure_bundled()  # the next start
+    assert stack.db.skills.get("job-coach")["enabled"] == 0
+    assert "job-coach" not in stack.agent.system_prompt()
+    stack.db.skills.set_enabled(sid, True)
+    assert "job-coach" in stack.agent.system_prompt()
+
+
+def test_the_users_own_skill_of_the_same_name_wins(stack, tmp_path):
+    sid = stack.db.skills.get("job-coach")["id"]
+    stack.db.execute("DELETE FROM skill_files WHERE skill_id=?", (sid,))
+    stack.db.execute("DELETE FROM skills WHERE id=?", (sid,))
+    d = tmp_path / "job-coach"
+    d.mkdir()
+    (d / "SKILL.md").write_text("---\nname: job-coach\ndescription: mine\n---\n我的版本\n", encoding="utf-8")
+    stack.db.skills.install(str(d))
+    assert stack.db.skills.ensure_bundled() == []
+    assert stack.db.skills.get("job-coach")["description"] == "mine"
