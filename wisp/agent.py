@@ -36,7 +36,7 @@ from .result_review import REVIEW_PROMPT, REPAIR_PROMPT, review_body, strip_trai
 STATUS_LABELS = {
     "mail_list": "Checking your inbox", "mail_read": "Reading an email", "mail_send": "Sending an email",
     "calendar_list": "Looking at your calendar", "calendar_create": "Updating your calendar",
-    "web_fetch": "Browsing the web", "shop_search": "Searching stores", "shop_buy": "Checking out",
+    "web_fetch": "Browsing the web", "web_search": "Searching the web", "plan_update": "Updating the plan", "shop_search": "Searching stores", "shop_buy": "Checking out",
     "browser_read": "Reading in the background browser",
     "weather": "Checking the weather", "market_quote": "Checking market quotes", "market_news": "Reading market news",
     "market_kline": "Reading K-line data", "market_sentiment": "Reading market sentiment",
@@ -99,7 +99,20 @@ class Agent:
         self.status = "Idle"
         self._compression_locks = {}
         self._precompress = {}
-        self.goal_reply_hook = None  # set by GoalRunner: (thread_id, text) -> handled?
+        from .hooks import HookManager
+        self.hooks = HookManager(log=lambda text: db.log("error", text))  # lifecycle events; see wisp/hooks.py
+        self.hooks.on("user_message", lambda thread_id, msg: habits.on_user_message(db, thread_id, msg),
+                      name="habits.signal")  # habit learning: only the user's own words (active hour, corrections)
+        self.hooks.on("prompt", lambda background, thread_id: habits.prompt_block(db),
+                      name="habits.prompt")  # only habits the user confirmed
+        from . import experience
+        self._hook_tasks: set[asyncio.Task] = set()  # reflections running after a run ended
+        self.hooks.on("request", lambda ctx, request: experience.use(db, ctx, request) if cfg.reflection else "",
+                      name="experience.lessons")
+        self.hooks.on("run_end", lambda ctx, kind, outcome, request: experience.on_run_end(self, ctx, kind, outcome,
+                                                                                         request),
+                      name="experience.reflect")
+        self.hooks.on("user_message", self._reflect_on_correction, name="experience.correction")
         from .handoff import Deliverer
         from .proactive import gate
         self.deliverer = Deliverer(self)  # background pieces are checked against current facts before they're sent
@@ -153,17 +166,65 @@ class Agent:
             pending.cancel()  # a user's new request takes priority over idle housekeeping
         self.sentinel.end_browser_thread(thread_id)
         msg = self.post_message(thread_id, "user", "text", text)
-        try:  # habit learning: only the user's own words (active hour, corrections)
-            habits.on_user_message(self.db, thread_id, msg)
-        except Exception:
-            pass
-        # The user answering a question a background goal run asked: hand it to the Goal Runner.
-        if self.goal_reply_hook and self.goal_reply_hook(thread_id, text):
+        self.hooks.emit("user_message", thread_id=thread_id, msg=msg)
+        # e.g. the user answering a question a background goal run asked: the Goal Runner takes it.
+        if self.hooks.first("user_reply", thread_id=thread_id, text=text):
             return msg
         if not self.is_running(thread_id):
             self.runs[thread_id] = asyncio.create_task(self._run_thread(thread_id, msg["id"] - 1))
             self.bus.publish("run", thread_id=thread_id, running=True)
         return msg
+
+    def _later(self, coro) -> asyncio.Task:
+        """Hook work that shouldn't hold up the run (a reflection call): tracked so it isn't garbage-collected."""
+        task = asyncio.create_task(coro)
+        self._hook_tasks.add(task)
+        task.add_done_callback(self._hook_tasks.discard)
+        return task
+
+    async def wait_hooks(self) -> None:
+        while self._hook_tasks:
+            await asyncio.gather(*list(self._hook_tasks), return_exceptions=True)
+
+    def _reflect_on_correction(self, thread_id: int, msg: dict) -> None:
+        """Reflexion with the user's correction as the feedback: one lesson for next time."""
+        from . import experience
+        got = experience.correction(self.db, thread_id, msg) if self.cfg.reflection else None
+        if got:
+            request, what, untrusted, tainted = got
+            self._later(experience.reflect(self, request, what, f"msg:{msg['id']}", "user correction", untrusted,
+                                           tainted))
+
+    def _end_run(self, ctx, kind: str, outcome: str, request: str) -> None:
+        """`run_end` for one request. The handlers get a snapshot: the run may go on to the next request and reset
+        its lists while they are still working."""
+        from types import SimpleNamespace
+        snap = SimpleNamespace(run_id=ctx.run_id, thread_id=ctx.thread_id, problems=list(ctx.problems),
+                               lessons=list(ctx.lessons), tainted=ctx.tainted, untrusted_seen=ctx.untrusted_seen,
+                               plan=ctx.plan)
+        self._later(self.hooks.emit_async("run_end", ctx=snap, kind=kind, outcome=outcome, request=request))
+
+    async def _plan_step(self, ctx, progress: str) -> None:
+        """Plan-and-Execute: plan a request that turned out long, or revise a plan that stalled or failed."""
+        from . import planning
+        if not self.cfg.plan_execute:
+            return
+        if ctx.plan is None:
+            if ctx.steps >= planning.PLAN_AFTER and not ctx.plan_tried:
+                ctx.plan_tried = True  # one try per request: an unusable answer isn't retried on every step
+                ctx.plan = await planning.make(self, ctx, ctx.request)
+            return
+        if planning.wants_replan(ctx.plan, ctx.steps):
+            failed = [s for s in ctx.plan.steps if s["status"] == "failed"]
+            ctx.problems.extend(f"plan step failed: {s['title']}" + (f" ({s['note']})" if s["note"] else "")
+                                for s in failed)
+            if not failed:
+                ctx.problems.append(f"no progress on the plan for {planning.STALL} steps")
+            revised = await planning.make(self, ctx, ctx.request, progress)
+            if revised is not None:
+                ctx.plan = revised
+            else:
+                ctx.plan.replans = planning.MAX_REPLANS  # the planner gave nothing usable: stop asking
 
     async def stop(self, thread_id: int) -> bool:
         if pending := self._precompress.get(thread_id):
@@ -305,9 +366,7 @@ class Agent:
                          "needs the user's OK:\n" + skills)
         if remembered:
             lines.append("\n## What you remember about the user (your long-term memory, user.md; private)\n" + remembered)
-        learned = habits.prompt_block(self.db)  # only habits the user confirmed
-        if learned:
-            lines.append(learned)
+        lines.extend(self.hooks.collect("prompt", background=background, thread_id=thread_id))
         return "\n".join(lines) + "\n\n" + identity
 
     def _history(self, thread_id: int, upto_id: int) -> list[dict]:
@@ -542,6 +601,8 @@ class Agent:
         base = self._history(thread_id, anchor)
         scratch: list[dict] = []
         now_note = {"role": "system", "content": self.now_text()}  # fixed per request: the tool loop stays cached
+        request_note = {"role": "system", "content": ""}  # lessons for this request (the `request` hook)
+        plan_note = {"role": "system", "content": ""}  # Plan-and-Execute: the plan, when there is one
         seen = anchor
         trow = self.db.get("threads", thread_id) or {}
         # A summary carries the labels of what it summarises.
@@ -561,7 +622,11 @@ class Agent:
                 if getattr(self.brain, "one_at_a_time", False):
                     fresh = [] if awaiting_answer else fresh[:1]
                 if fresh and not awaiting_answer:
+                    if requested:  # the previous request in this run is over: judge and reflect on it by itself
+                        self._end_run(ctx, "chat", "asked" if ctx.asked_user else "ok", ctx.request)
                     requested, used_tools, repairs = [], False, 0
+                    # A new request gets its own plan, problems and lessons.
+                    ctx.plan, ctx.plan_tried, ctx.problems, ctx.lessons = None, False, [], []
                 if fresh:
                     now_note["content"] = self.now_text()
                 for m in fresh:
@@ -572,9 +637,16 @@ class Agent:
                     repairs = 0
                     seen = m["id"]
                     awaiting_answer = True
-                    steps = 0
+                    steps = ctx.steps = 0
                     ctx.asked_user = False
                     ctx.call_sigs, ctx.cap_escalated = set(), False  # a new request: loop detection starts over
+                if fresh:
+                    from . import planning
+                    request_note["content"] = "\n\n".join(self.hooks.collect("request", ctx=ctx, request=ctx.request))
+                    if self.cfg.plan_execute and not ctx.plan_tried and planning.looks_long(ctx.request):
+                        self.set_status("Planning")
+                        ctx.plan_tried = True
+                        ctx.plan = await planning.make(self, ctx, ctx.request)
                 if ctx.asked_user and not fresh:
                     break
                 if steps >= self.cfg.max_steps:
@@ -583,6 +655,7 @@ class Agent:
                     else:
                         self.post_message(thread_id, "agent", "text",
                                           "I've taken a lot of steps on this — pausing here. Tell me how to continue.")
+                        ctx.problems.append("hit the step limit before finishing")
                         break
                 steps += 1
                 ctx.steps = steps  # usage rows and run traces record which step of the request this is
@@ -590,8 +663,11 @@ class Agent:
                 if not ctx.tainted and self.memory_text():
                     self._taint(ctx)  # always-on memory: the user's private facts are in this context
                 compact_tool_results(scratch, ctx)
+                from . import planning
+                plan_note["content"] = planning.note(ctx.plan) if ctx.plan else ""
                 messages = [{"role": "system", "content": self.system_prompt(thread_id=thread_id, memory=True)
-                             + summary_text}] + base + [now_note] + scratch
+                             + summary_text}] + base + [now_note] + ([request_note] if request_note["content"] else []) \
+                    + scratch + ([plan_note] if plan_note["content"] else [])
                 reply = await self._step(ctx, messages)
                 if not reply.tool_calls and (reply.content or used_tools or steps > 1):
                     offer = strip_trailing_offer(reply.content) != (reply.content or '').rstrip()
@@ -599,6 +675,10 @@ class Agent:
                         accepted, feedback = (await self._review_result(ctx, ctx.request, full_evidence(scratch, ctx),
                                                                         reply.content)
                                               if used_tools or steps > 1 else (True, ''))
+                        if used_tools or steps > 1:
+                            self.hooks.emit("review", ctx=ctx, accepted=accepted, feedback=feedback)
+                            if not accepted:
+                                ctx.problems.append("the result review sent the draft back: " + feedback[:400])
                         if offer:
                             accepted = False
                             feedback += ('\nThe answer ends in an unsolicited offer. Complete any useful feasible '
@@ -640,6 +720,9 @@ class Agent:
                 for c in reply.tool_calls:
                     result = await self.execute_tool(ctx, c.name, c.arguments, approval_thread=thread_id)
                     scratch.append({"role": "tool", "tool_call_id": c.id, "name": c.name, "content": result})
+                    self.hooks.emit("tool_result", ctx=ctx, name=c.name, args=c.arguments, result=result)
+                await self._plan_step(ctx, _recent_results(scratch))
+            self._end_run(ctx, "chat", "asked" if ctx.asked_user else "ok", ctx.request)
         except asyncio.CancelledError:
             self.sentinel.expire_run(run_id)
             self.db.log("run_stopped", "You stopped the run", run_id)
@@ -651,6 +734,8 @@ class Agent:
             raise
         except Exception as e:  # keep the agent alive; surface the problem
             self.db.log("error", f"Run failed: {e}", run_id)
+            ctx.problems.append(f"the run failed: {type(e).__name__}")
+            self._end_run(ctx, "chat", "error", ctx.request)
             self.post_message(thread_id, "agent", "notice", f"Something went wrong: {e}",
                               untrusted=ctx.untrusted_seen or None)
         finally:
@@ -1066,6 +1151,11 @@ class Agent:
             + (("\n\n" + extra_system) if extra_system else "")
         messages = [{"role": "system", "content": system}, {"role": "system", "content": self.now_text()},
                     {"role": "user", "content": instruction}]
+        ctx.request = instruction
+        lessons = "\n\n".join(self.hooks.collect("request", ctx=ctx, request=instruction))
+        if lessons:
+            messages.append({"role": "system", "content": lessons})
+        plan_note = {"role": "system", "content": ""}
         self._active += 1
         self.set_status("Working in the background")
         self.db.log("background", f"Background {'goal run' if goal_id else 'task'}: {instruction[:80]}", run_id,
@@ -1089,12 +1179,27 @@ class Agent:
                 for c in reply.tool_calls:
                     res = await self.execute_tool(ctx, c.name, c.arguments, approval_thread=None)
                     messages.append({"role": "tool", "tool_call_id": c.id, "name": c.name, "content": res})
+                    self.hooks.emit("tool_result", ctx=ctx, name=c.name, args=c.arguments, result=res)
+                if ctx.workflow is None:  # a workflow step is already one piece of a plan
+                    had_plan = ctx.plan is not None
+                    await self._plan_step(ctx, _recent_results(messages))
+                    if ctx.plan is not None:
+                        plan_note["content"] = planning_note(ctx.plan)
+                        if not had_plan:
+                            messages.append(plan_note)
             if ctx.workflow is not None and reply.tool_calls:
                 raise RuntimeError("workflow step reached its step limit without a final answer")
+            if reply.tool_calls:
+                ctx.problems.append("hit the step limit before finishing")
+            self._end_run(ctx, "background", "ok", instruction)
             return final, ctx
         except asyncio.CancelledError:
             self.sentinel.expire_run(run_id)
             self.db.log("run_stopped", "You stopped a background run", run_id, task_id=task_id, goal_id=goal_id)
+            raise
+        except Exception as e:
+            ctx.problems.append(f"the run failed: {type(e).__name__}: {str(e)[:200]}")
+            self._end_run(ctx, "background", "error", instruction)
             raise
         finally:
             if ctx.workflow is not None:
@@ -1106,6 +1211,17 @@ class Agent:
 
 
 PRO_PREFIXES = ("/pro", "／pro")
+
+
+def _recent_results(messages: list[dict], n: int = 4) -> str:
+    """The last few tool results, for a plan revision (outside text stays data: the planner has no tools)."""
+    tools = [m for m in messages if m.get("role") == "tool"][-n:]
+    return "\n".join(f"[{m.get('name')}] {str(m.get('content'))[:600]}" for m in tools)
+
+
+def planning_note(plan) -> str:
+    from .planning import note
+    return note(plan)
 
 
 def uncertain_effect(db, name: str, detail: str = "") -> RuntimeError:

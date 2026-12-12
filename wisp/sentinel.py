@@ -367,6 +367,11 @@ class Sentinel:
             if action.method == 'read' and (not action.target.startswith('folder:') or
                     not self.db.get('accessible_folders', action.target[7:])):
                 return Decision('deny', 'Folder is not accessible')
+        if action.connector == "web" and action.method == "search" and action.tainted:
+            # Every search goes to the same host with free text the model wrote: once private data is in the run,
+            # each query is the user's call (no grant or browse-freely setting covers it).
+            return Decision("ask", "this run has read your private data, and a search sends text it wrote; check "
+                                   "the query before it leaves", ["once"])
         if self._matching_grant(action):
             return Decision("allow", "matches an existing grant")
         if action.connector == "screen":

@@ -147,6 +147,19 @@ CREATE TABLE IF NOT EXISTS signals (
     value TEXT NOT NULL DEFAULT '', ref TEXT NOT NULL DEFAULT '', untrusted INTEGER NOT NULL DEFAULT 0, thread_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS ix_signals_ts ON signals(ts);
+-- Plan-and-Execute: the plan a long request was worked through (wisp/planning.py).
+CREATE TABLE IF NOT EXISTS run_plans (
+    run_id TEXT PRIMARY KEY, thread_id INTEGER, request TEXT NOT NULL DEFAULT '', steps TEXT NOT NULL DEFAULT '[]',
+    replans INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL
+);
+-- Reflexion-style lessons from the assistant's own attempts (wisp/experience.py). status: active | retired.
+CREATE TABLE IF NOT EXISTS experiences (
+    id INTEGER PRIMARY KEY, created REAL NOT NULL, updated REAL NOT NULL, last_used REAL, text TEXT NOT NULL,
+    trigger TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '', outcome TEXT NOT NULL DEFAULT '',
+    uses INTEGER NOT NULL DEFAULT 0, helpful INTEGER NOT NULL DEFAULT 0, harmful INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active', untrusted INTEGER NOT NULL DEFAULT 0, tainted INTEGER NOT NULL DEFAULT 0,
+    retired_reason TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS habits (
     id INTEGER PRIMARY KEY, text TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'other', evidence TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'proposed', created REAL NOT NULL, decided REAL

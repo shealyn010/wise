@@ -60,6 +60,10 @@ class RunContext:
     cleared: dict = field(default_factory=dict)
     cap_escalated: bool = False
     force_planner: bool = False  # the user asked for the stronger model for this request ("/pro ...")
+    plan: Any = None  # Plan-and-Execute: wisp.planning.Plan for a long request
+    plan_tried: bool = False  # the planner was already asked for this request
+    lessons: list = field(default_factory=list)  # experience ids shown to this run (judged when it ends)
+    problems: list = field(default_factory=list)  # what went wrong (review rejected, step limit, failed steps)
     # Computer control: the latest numbered element list (computer_look / computer_act) and actions taken this run.
     screen_items: list | None = None
     screen_window: str = ""
@@ -343,6 +347,32 @@ async def h_web_fetch(ctx, a):
                 "use browser_read on the same URL instead.)")
     # Never hand real credentials back to the model, even if the site echoes them.
     return ctx.sentinel.redact_secrets(out.replace(url, a["url"]))
+
+
+async def h_web_search(ctx, a):
+    from . import websearch
+    return await websearch.search(str(a["query"])[:200], min(max(int(a.get("limit") or 8), 1), 10))
+
+
+def search_action(ctx: RunContext, a: dict) -> Action:
+    """Its own method, so a grant for fetching from the search host never covers what a search sends; the approval
+    card shows the query itself, not a percent-encoded URL."""
+    from . import websearch
+    query = str(a.get("query", ""))[:200]
+    url = websearch.search_url(query)
+    return Action("web", "search", "egress", target=url, purpose=f"Search the web for “{query}”",
+                  params={"url": url, "query": query, "method": "GET"}, tainted=ctx.tainted, run_id=ctx.run_id,
+                  task_id=ctx.task_id, http_method="GET", untrusted_seen=ctx.untrusted_seen, goal_id=ctx.goal_id)
+
+
+async def h_plan_update(ctx, a):
+    from . import planning
+    if ctx.plan is None:
+        return "No plan for this request: just carry on."
+    out = planning.update(ctx.plan, int(a.get("step") or 0), str(a.get("status", "")), str(a.get("note", "")),
+                          ctx.steps)
+    planning.save(ctx.db, ctx, ctx.plan)
+    return out
 
 
 async def h_shop_search(ctx, a):
@@ -1812,6 +1842,15 @@ def build_tools() -> dict[str, Tool]:
              h_artifact_update,
              _act("self", "artifact_update", "write", lambda a: f"artifact:{a.get('id')}",
                   lambda a: f"Replace the content of artifact #{a.get('id')}")),
+        Tool("web_search", "Search the web (Bing). Returns titles, links and snippets; open a result with web_fetch. "
+             "Use it to look up facts, compare options, or check the pros and cons of an approach.",
+             _obj({"query": S, "limit": {"type": "integer", "minimum": 1, "maximum": 10}}, ["query"]), h_web_search,
+             untrusted=True),
+        Tool("plan_update", "Mark progress on the plan for this request (shown as 'Plan for this request'): step "
+             "number, status done | failed | skipped (or doing), and a short note. A failed step makes the plan "
+             "get revised.",
+             _obj({"step": I, "status": {"type": "string", "enum": ["doing", "done", "failed", "skipped"]},
+                   "note": S}, ["step", "status"]), h_plan_update),
         Tool("todo_list", "List the user's to-dos (shown on their desktop board).",
              _obj({"include_done": {"type": "boolean"}}), h_todo_list, reads_user_data=True),
         Tool("workflow_create", "Split a request into steps that run in parallel in the background (a DAG). nodes: "
@@ -2050,6 +2089,7 @@ def web_action(ctx: RunContext, a: dict) -> Action:
 
 TOOLS = build_tools()
 TOOLS["web_fetch"].action = web_action
+TOOLS["web_search"].action = search_action
 
 
 def describe_args(a: dict) -> str:

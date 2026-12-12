@@ -1,8 +1,14 @@
 import asyncio
+import os
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
+
+# Planning and reflection make extra model calls that scripted brains don't expect; tests that cover them
+# turn them on explicitly (Config(plan_execute=True, reflection=True)).
+os.environ.setdefault("WISP_PLAN_EXECUTE", "0")
+os.environ.setdefault("WISP_REFLECTION", "0")
 
 from wisp.agent import Agent
 from wisp.brain import SUMMARY_CHECK_PROMPT, BrainReply, DemoBrain, ToolCall
@@ -45,7 +51,9 @@ def calls(*pairs):
 
 @pytest.fixture
 def cfg(tmp_path):
-    return Config(data_dir=tmp_path, scheduler_enabled=False, allow_private_egress=False)
+    # Planning and reflection make extra model calls; tests that script replies turn them on explicitly.
+    return Config(data_dir=tmp_path, scheduler_enabled=False, allow_private_egress=False, plan_execute=False,
+                  reflection=False)
 
 
 @pytest.fixture(autouse=True)

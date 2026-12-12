@@ -1348,6 +1348,20 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         db.update("messages", m["id"], meta={**(m.get("meta") or {}), "feedback": value})
         return {"ok": True}
 
+    @app.get("/api/experiences")
+    def list_experiences():
+        """The assistant's own lessons (Reflexion-style), newest first; retired ones carry the reason."""
+        return db.all("SELECT * FROM experiences ORDER BY status='active' DESC, id DESC LIMIT 200")
+
+    @app.delete("/api/experiences/{eid}")
+    def retire_experience(eid: int):
+        row = db.get("experiences", eid)
+        if row is None:
+            raise HTTPException(404, "no such lesson")
+        if row["status"] == "active":
+            db.update("experiences", eid, status="retired", updated=db.clock.now(), retired_reason="removed by you")
+        return db.get("experiences", eid)
+
     @app.get("/api/habits")
     def list_habits():
         return db.all("SELECT * FROM habits WHERE status IN ('proposed','active') ORDER BY id DESC")

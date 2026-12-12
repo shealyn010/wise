@@ -53,7 +53,7 @@ class GoalRunner:
     def __init__(self, db: DB, agent: Agent):
         self.db, self.agent = db, agent
         self.running: dict[int, asyncio.Task] = {}
-        agent.goal_reply_hook = self.handle_reply
+        agent.hooks.on("user_reply", lambda thread_id, text: self.handle_reply(thread_id, text), name="goals.reply")
 
     # -- selection --------------------------------------------------------------------
     def due(self, now: float) -> list[dict]:

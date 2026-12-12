@@ -179,6 +179,8 @@ class Scheduler:
             jobs.append(asyncio.create_task(self._sync_holidays()))
         if habits.due(self.db, now):  # once a day: turn the user's own signals into habits to confirm
             jobs.append(asyncio.create_task(habits.reflect(self.agent)))
+            from . import experience
+            experience.maintain(self.db)  # ...and retire lessons that went stale, kept failing or were superseded
         slot = self.checkin.due_slot(now)
         if slot is not None:  # run() logs the check-in first thing, so this slot won't fire twice
             jobs.append(asyncio.create_task(self.checkin.run(slot)))

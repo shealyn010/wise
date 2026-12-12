@@ -42,6 +42,9 @@ class Config:
     # Tests run a local HTTP server; production keeps SSRF protection on.
     allow_private_egress: bool = field(default_factory=lambda: _bool(os.environ.get("WISP_ALLOW_PRIVATE_EGRESS")))
     max_steps: int = 12
+    # Plan-and-Execute for long requests (wisp/planning.py) and Reflexion-style lessons (wisp/experience.py).
+    plan_execute: bool = field(default_factory=lambda: _bool(os.environ.get("WISP_PLAN_EXECUTE"), True))
+    reflection: bool = field(default_factory=lambda: _bool(os.environ.get("WISP_REFLECTION"), True))
     run_now_wait: float = 15.0  # seconds 'Run now' waits before answering 202
     # Extra Host header values to accept (comma separated), e.g. a LAN name if you expose Wisp yourself.
     allowed_hosts: list[str] = field(default_factory=lambda: [h.strip().lower() for h in
