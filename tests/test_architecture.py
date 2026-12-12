@@ -237,7 +237,7 @@ def test_a_search_is_an_egress_the_sentinel_checks(cfg):
 async def test_the_look_back_checks_pros_and_cons_and_sees_earlier_lessons(cfg):
     from wisp.lookback import LookBack
     brain = ScriptedBrain([BrainReply("NOTHING")])
-    s = Stack(dataclasses.replace(cfg, reflection=True), brain)
+    s = Stack(dataclasses.replace(cfg, reflection=True, lookback_search=True), brain)
     X.add(s.db, "比较框架时先看维护活跃度", "框架 对比 选型", "t", "review", False)
     for text in ("我想选一个 agent 框架", "那就用 LangGraph 框架吧"):
         s.db.insert("messages", thread_id=s.main, role="user", kind="text", content=text, created=s.db.clock.now())
