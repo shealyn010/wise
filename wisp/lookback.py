@@ -129,7 +129,8 @@ class LookBack:
             prefs = proactive.prefs_block(self.db)
             from . import experience
             lessons = experience.block(experience.retrieve(self.db, text)).replace(
-                "## Lessons from your earlier attempts", "## Lessons from earlier", 1)
+                "## Lessons from your earlier attempts", "## Lessons from earlier", 1) \
+                if getattr(self.agent.cfg, "reflection", False) else ""
             extra = GUIDE + (f"\n\n{prefs}" if prefs else "") + (f"\n\n{lessons}" if lessons else "") \
                 + f"\n\n## The conversation “{t['title']}”\n{chat}"
             result, ctx = await self.agent.background(INSTRUCTION, extra_system=extra, tainted=bool(t["tainted"]),

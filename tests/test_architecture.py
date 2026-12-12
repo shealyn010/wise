@@ -237,7 +237,7 @@ def test_a_search_is_an_egress_the_sentinel_checks(cfg):
 async def test_the_look_back_checks_pros_and_cons_and_sees_earlier_lessons(cfg):
     from wisp.lookback import LookBack
     brain = ScriptedBrain([BrainReply("NOTHING")])
-    s = Stack(cfg, brain)
+    s = Stack(dataclasses.replace(cfg, reflection=True), brain)
     X.add(s.db, "比较框架时先看维护活跃度", "框架 对比 选型", "t", "review", False)
     for text in ("我想选一个 agent 框架", "那就用 LangGraph 框架吧"):
         s.db.insert("messages", thread_id=s.main, role="user", kind="text", content=text, created=s.db.clock.now())
@@ -314,3 +314,4 @@ async def test_each_request_in_one_run_is_judged_on_its_own(cfg):
     reflection = next(m for m in brain.seen if m[0]["content"].startswith("SELF-REFLECTION."))
     assert "列出我的目标和下一步" in reflection[1]["content"] and "天气" not in reflection[1]["content"]
     assert s.db.one("SELECT COUNT(*) n FROM experiences")["n"] == 1
+
