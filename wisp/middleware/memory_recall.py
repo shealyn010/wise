@@ -25,5 +25,7 @@ class MemoryRecall(Middleware):
             return None
         if not ctx.tainted:
             self.agent._taint(ctx)
+        if any(recall.outside(r) for r in found):  # outside content is entering the context
+            self.agent._mark_untrusted(ctx)
         store.touch([r["id"] for r in found], ctx.run_id, query=(request or "")[:120])
         return recall.note(found)

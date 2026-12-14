@@ -252,7 +252,7 @@
    [
     "<run1>",
     "memory",
-    "Memory reject: - likes green tea (came from outside content (email, web, files), not from the user)"
+    "Memory reject: came from outside content (email, web, files), not from the user"
    ]
   ],
   "spans": [

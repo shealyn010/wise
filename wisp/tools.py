@@ -39,6 +39,9 @@ class RunContext:
     task_id: int | None = None
     tainted: bool = False  # has read private data (persists per thread)
     untrusted_seen: bool = False  # has ingested outside content (mail, web) during this run
+    # Read content the user didn't write (files, images, calendar invites): not wrapped as untrusted, but a memory
+    # proposed after it is judged as possibly coming from outside (wisp/memory/gate.py).
+    outside_read: bool = False
     post: Callable[..., Any] | None = None  # agent.post_message bound to this run
     deliver: Callable[[int], Any] | None = None  # agent.deliverer.process: check and send a hand-off (goal_notify)
     asked_user: bool = False
@@ -453,8 +456,8 @@ def request_user_words(ctx) -> tuple[list[str], list[int]]:
         if m["role"] == "user" and m["kind"] == "text":
             texts.append(m["content"])
             ids.append(m["id"])
-        elif m["role"] == "agent" and m["kind"] == "text" and texts:
-            break
+        elif m["role"] != "user" and texts:  # anything Wise posted before them ends this request (a reply,
+            break                            # a notice from a stopped run, a card)
     return texts[::-1], ids[::-1]
 
 
@@ -463,8 +466,14 @@ async def h_memory_read(ctx, a):
     if not MEMORY_NAME.match(name):
         return "Invalid memory file name."
     if name == "user.md":
+        from .memory import recall
         rows = _memory_store(ctx).active()
-        return "".join(f"- [m{r['id']}] {r['content']}\n" for r in rows) or "(no memories yet)"
+        own = [r for r in rows if not recall.outside(r)]
+        other = [r for r in rows if recall.outside(r)]
+        if other:
+            _wf_label(ctx, untrusted=True, tainted=True)
+        text = "".join(recall.line(r) + "\n" for r in own) + (recall.outside_block(other) if other else "")
+        return text or "(no memories yet)"
     p = ctx.memory_dir / name
     return p.read_text(encoding="utf-8") if p.exists() else f"(memory file {name} is empty)"
 
@@ -475,6 +484,12 @@ async def h_memory_write(ctx, a):
         return "Invalid memory file name (use lowercase like notes.md)."
     if name == "user.md":
         return _memory_write_user(ctx, a)
+    from .memory.gate import is_permission, is_secret
+    content = str(a.get("content", ""))
+    if is_secret(content):  # the never-memory rules hold for every memory file, not only user.md
+        return "Not saved: credentials never go into memory."
+    if is_permission(content):
+        return "Not saved: memory can't change what needs the user's OK."
     p = ctx.memory_dir / name
     p.parent.mkdir(parents=True, exist_ok=True)
     if a.get("mode", "append") == "replace":
@@ -510,7 +525,7 @@ def _memory_write_user(ctx, a) -> str:
 def _judge_one(ctx, store, content, words, msg_ids, a) -> str:
     from .memory import decide
     content = re.sub(r"^\[m\d+\]\s*", "", content.strip())
-    v = decide(content, words, ctx.untrusted_seen, store.forgotten_terms())
+    v = decide(content, words, ctx.untrusted_seen or ctx.outside_read, store.forgotten_terms())
     replaces = []
     for r in a.get("replaces") or []:
         try:
@@ -519,7 +534,7 @@ def _judge_one(ctx, store, content, words, msg_ids, a) -> str:
             pass
     mid = store.apply(content, v, kind=str(a.get("kind", "fact")), source_thread=ctx.thread_id,
                       source_msgs=msg_ids, replaces=replaces, run_id=ctx.run_id)
-    ctx.db.log("memory", f"Memory {v.status}: {content[:60]} ({v.reason})", ctx.run_id)
+    ctx.db.log("memory", f"Memory {v.status}{f' (m{mid})' if mid else ''}: {v.reason}", ctx.run_id)  # no content
     if v.status == "reject":
         return f"Not saved: {v.reason}."
     if v.status == "candidate":
@@ -536,7 +551,11 @@ async def h_memory_search(ctx, a):
     rows = recall.relevant(store.active(), query, k=8, budget=900)
     rows += recall.relevant(store.list("archived"), query, k=3, budget=300)  # out of the prompt, not forgotten
     store.touch([r["id"] for r in rows], ctx.run_id, query=query[:120], via="memory_search")
-    out = ["Memories:\n" + ("\n".join(recall.line(r) for r in rows) if rows else "(none match)")]
+    own = [r for r in rows if not recall.outside(r)]
+    other = [r for r in rows if recall.outside(r)]
+    out = ["Memories:\n" + ("\n".join(recall.line(r) for r in own) if own else "(none match)")
+           + ("\n" + recall.outside_block(other) if other else "")]
+    seen_outside = bool(other)
     sums = ctx.db.all("SELECT s.thread_id, t.title, s.trusted_summary, s.untrusted_summary FROM thread_summaries s "
                       "JOIN threads t ON t.id = s.thread_id WHERE s.thread_id != ? ORDER BY s.updated DESC LIMIT 200",
                       (ctx.thread_id or -1,))
@@ -553,7 +572,10 @@ async def h_memory_search(ctx, a):
             if d["untrusted"]:
                 text += "\n" + wrap_untrusted("earlier conversation", d["untrusted"][:400])
             parts.append(text)
+        seen_outside = seen_outside or any(d["untrusted"] for _, d in hits)
         out.append("Earlier conversations:\n" + "\n\n".join(parts))
+    if seen_outside:  # outside content entered the context: what the run does next is checked as after a fetched page
+        _wf_label(ctx, untrusted=True, tainted=True)
     return "\n\n".join(out)
 
 
@@ -561,7 +583,7 @@ async def h_memory_forget(ctx, a):
     store = _memory_store(ctx)
     ids = store.forget(str(a.get("query", "")), ctx.run_id)
     store.export()
-    ctx.db.log("memory", f"Forgot {len(ids)} memories about “{str(a.get('query', ''))[:40]}”", ctx.run_id)
+    ctx.db.log("memory", f"Forgot {len(ids)} memories", ctx.run_id)  # not what: it was forgotten
     ctx.bus.publish("memory", file="user.md")
     return f"Forgot {len(ids)} memories; this topic won't be saved again unless the user asks." if ids else \
         "Nothing stored matched; noted not to save it."
@@ -1956,7 +1978,8 @@ def build_tools() -> dict[str, Tool]:
              h_memory_write,
              _act("self", "memory_write", "write", lambda a: str(a.get("file", "user.md")),
                   lambda a: f"{'Rewrite' if a.get('mode') == 'replace' else 'Add to'} memory file "
-                            f"{a.get('file', 'user.md')}: “{str(a.get('content', ''))[:120]}”"),
+                            f"{a.get('file', 'user.md')}: “{str(a.get('content', ''))[:120]}”"
+                            + (f" (replacing {', '.join(map(str, a['replaces']))})" if a.get("replaces") else "")),
              validate=_need_memory_name, write_path=lambda ctx, a: ctx.memory_dir / a.get("file", "user.md")),
         Tool("memory_search", "Search the user's long-term memories and earlier conversations (e.g. what they said "
              "about a trip last month). Use it when the memories shown with a request don't cover what you need.",

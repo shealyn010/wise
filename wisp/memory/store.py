@@ -9,8 +9,11 @@ the tables.
 Every change is an event (memory_events): added / rejected / candidate / confirmed / superseded / deleted /
 injected, with the run and the reason, so what the agent believes can always be traced back and audited.
 
-Deleting is for real: the content is erased and only a tombstone stays (id, the user's forget terms, the time),
-so "forget X" can't come back through a later extraction (the gate checks the terms).
+Deleting is for real: the content is erased and only a tombstone stays: the id, the time and FINGERPRINTS of what
+was forgotten (length + hash of the normalized text, text.fingerprint), never the text itself. The gate checks new
+proposals against them, so "forget X" can't come back through a later extraction. Forgetting reaches every status
+(active, waiting, archived, replaced). Events and logs never carry a deleted memory's text, and a rejected
+proposal that looked like a credential is logged without its content.
 
 user.md stays as a human-editable VIEW of the active memories: written from the table after every change; when
 the user edits the file (or the Settings page writes it), reconcile() takes their version as the truth.
@@ -21,7 +24,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .gate import Verdict
+from .gate import Verdict, is_secret
+from .text import fingerprint, squeeze
 
 DEFAULT_NS = "local:default"
 KINDS = ("profile", "preference", "fact", "episode")
@@ -57,9 +61,10 @@ class MemoryStore:
         return self.list("candidate")
 
     def forgotten_terms(self) -> list[str]:
+        """Fingerprints (text.fingerprint) of everything the user had forgotten."""
         rows = self.db.all("SELECT forget_terms FROM memories WHERE ns=? AND status='deleted' AND forget_terms!=''",
                            (self.ns,))
-        return sorted({t for r in rows for t in r["forget_terms"].split("\n") if t})
+        return sorted({t for r in rows for t in r["forget_terms"].split("\n") if ":" in t})
 
     def find(self, content: str) -> dict | None:
         return self.db.one("SELECT * FROM memories WHERE ns=? AND status IN ('active','candidate') AND content=?",
@@ -69,9 +74,10 @@ class MemoryStore:
     def apply(self, content: str, verdict: Verdict, kind: str = "fact", source_thread: int | None = None,
               source_msgs: list[int] = (), replaces: list[int] = (), run_id: str | None = None) -> int | None:
         """Store a proposal the gate has judged. Returns the id, or None when rejected or already known."""
-        content = content.strip()
+        content = " ".join((content or "").split())  # one line: a line break would split it in user.md
         if verdict.status == "reject":
-            self.event("rejected", run_id=run_id, reason=verdict.reason, content=content[:200],
+            self.event("rejected", run_id=run_id, reason=verdict.reason,
+                       content="[withheld: looked like a credential]" if is_secret(content) else content[:200],
                        source_thread=source_thread)
             return None
         if self.find(content):
@@ -86,8 +92,25 @@ class MemoryStore:
                    reason=verdict.reason, source_thread=source_thread, source_msgs=list(source_msgs))
         if verdict.status == "active":
             for old in replaces:
-                self.supersede(int(old), mid, run_id)
+                if self.may_replace(int(old), content, kind, alone=len(replaces) == 1):
+                    self.supersede(int(old), mid, run_id)
+                else:
+                    self.event("replace_refused", int(old), run_id, by=mid)
         return mid
+
+    def may_replace(self, old_id: int, new_content: str, kind: str = "fact", alone: bool = True) -> bool:
+        """The model names what a new fact replaces; it can't use that to wipe unrelated memories. Allowed when
+        they share a meaningful word (喜欢喝冰美式 -> 现在喝热拿铁 share 喝), or, for updates that share none
+        (在杭州做产品经理 -> 已搬到上海), when it is the one memory named and of the same kind. Replaced memories are
+        kept as 'superseded' with the event, so a wrong replacement can be seen and undone."""
+        from .text import chars, latin, stem
+        old = self.get(old_id)
+        if not old or old["status"] != "active":
+            return False
+        a, b = old["content"], new_content
+        if chars(a) & chars(b) or {stem(w) for w in latin(a)} & {stem(w) for w in latin(b)}:
+            return True
+        return alone and old["kind"] == (kind if kind in KINDS else "fact")
 
     def supersede(self, old_id: int, new_id: int, run_id: str | None = None) -> bool:
         old = self.get(old_id)
@@ -112,32 +135,38 @@ class MemoryStore:
         return True
 
     def forget(self, query: str, run_id: str | None = None, terms: list[str] | None = None) -> list[int]:
-        """Delete every active or waiting memory that mentions the query (any of its terms). The content is
-        erased; the tombstone keeps only the forget terms so the topic can't sneak back in."""
-        terms = [t for t in (terms or _terms(query)) if t]
-        if not terms:
+        """Delete every memory, in any status, that mentions the query. "钢琴课，游泳课" forgets both topics;
+        within one topic every part must match ("朵朵的钢琴课" forgets 朵朵's piano lessons, not 朵朵 herself).
+        Compared normalized (spaces, width, case and zero-width characters don't matter). The content is erased;
+        the tombstone keeps fingerprints of the topics so they can't sneak back in."""
+        groups = [g for g in ([[t] for t in terms] if terms else _topics(query)) if g]
+        if not groups:
             return []
-        rows = [r for r in self.db.all("SELECT * FROM memories WHERE ns=? AND status IN ('active','candidate')",
-                                       (self.ns,)) if any(t in r["content"] for t in terms)]
-        now = self.db.clock.now()
+        rows = [r for r in self.db.all("SELECT * FROM memories WHERE ns=? AND status IN "
+                                       "('active','candidate','archived','superseded')", (self.ns,))
+                if any(all(squeeze(t) in squeeze(r["content"]) for t in g) for g in groups)]
+        prints = "\n".join(p for p in (fingerprint("".join(g)) if len(g) == 1 else fingerprint(max(g, key=len))
+                                       for g in groups) if p)
         for r in rows:
-            self.db.execute("UPDATE memories SET status='deleted', content='', forget_terms=?, updated=? "
-                            "WHERE ns=? AND id=?", ("\n".join(terms), now, self.ns, r["id"]))
-            self.event("deleted", r["id"], run_id, terms=terms)
+            self._erase(r, prints, run_id, by="forget")
         if not rows:  # nothing stored yet: still remember the wish, so extraction won't add it later
+            now = self.db.clock.now()
             mid = self.db.insert("memories", ns=self.ns, kind="fact", content="", status="deleted", trust="user_said",
-                                 forget_terms="\n".join(terms), created=now, updated=now)
-            self.event("deleted", mid, run_id, terms=terms, nothing_stored=True)
+                                 forget_terms=prints, created=now, updated=now)
+            self.event("deleted", mid, run_id, by="forget", nothing_stored=True)
         return [r["id"] for r in rows]
+
+    def _erase(self, row: dict, prints: str, run_id: str | None, **detail: Any) -> None:
+        self.db.execute("UPDATE memories SET status='deleted', content='', forget_terms=?, updated=? "
+                        "WHERE ns=? AND id=?", (prints, self.db.clock.now(), self.ns, row["id"]))
+        self.event("deleted", row["id"], run_id, was=row["status"], **detail)
 
     def delete(self, memory_id: int, by: str = "user") -> bool:
         """The user removed one memory (Settings) or discarded a waiting one: erased, and it stays gone."""
         row = self.get(memory_id)
-        if not row or row["status"] not in ("active", "candidate", "archived"):
+        if not row or row["status"] not in ("active", "candidate", "archived", "superseded"):
             return False
-        self.db.execute("UPDATE memories SET status='deleted', content='', forget_terms=?, updated=? WHERE ns=? AND id=?",
-                        (row["content"], self.db.clock.now(), self.ns, memory_id))
-        self.event("deleted", memory_id, by=by, was=row["status"])
+        self._erase(row, fingerprint(row["content"]), None, by=by)
         self.export()
         return True
 
@@ -196,21 +225,20 @@ class MemoryStore:
 
     def reconcile(self, text: str, run_id: str | None = None) -> int:
         """The user's own edit of user.md is the truth: new lines become memories they vouched for, removed lines
-        are deleted. Returns the number of changes."""
+        are deleted (with a tombstone, so they don't come back). Returns the number of changes.
+        Lines that are unchanged keep their memory, and with it its trust (saving the page as it is changes
+        nothing). Lines matched by squeezed text, so re-spacing a line doesn't turn outside content into the user's."""
         lines = _lines(text)
-        current = {r["content"]: r for r in self.active()}
+        current = {squeeze(r["content"]): r for r in self.active()}
+        keep = {squeeze(x) for x in lines}
         changes = 0
         for line in lines:
-            if line not in current and not self.find(line):
+            if squeeze(line) not in current and not self.find(line):
                 self.apply(line, Verdict("active", "user_confirmed", "written by the user in user.md"), run_id=run_id)
                 changes += 1
-        keep = set(lines)
-        for content, r in current.items():
-            if content not in keep:
-                now = self.db.clock.now()
-                self.db.execute("UPDATE memories SET status='deleted', content='', updated=? WHERE ns=? AND id=?",
-                                (now, self.ns, r["id"]))
-                self.event("deleted", r["id"], run_id, by="user edit of user.md")
+        for key, r in current.items():
+            if key not in keep:
+                self._erase(r, fingerprint(r["content"]), run_id, by="user edit of user.md")
                 changes += 1
         self.export()
         return changes
@@ -268,6 +296,13 @@ def _lines(text: str) -> list[str]:
     return out
 
 
-def _terms(query: str) -> list[str]:
+def _topics(query: str) -> list[list[str]]:
+    """"钢琴课，游泳课" -> [[钢琴课], [游泳课]]; "朵朵的钢琴课" -> [[朵朵, 钢琴课]] (split on filler words)."""
     import re
-    return [t for t in re.split(r"[\s,，、;；。]+", (query or "").strip()) if len(t) >= 2]
+    from .text import FILLER
+    out = []
+    for part in re.split(r"[,，、;；。/|]+|\band\b|和|还有|以及", query or ""):
+        words = [w for w in re.split(r"[\s" + "".join(FILLER) + r"]+", part.strip()) if len(squeeze(w)) >= 2]
+        if words:
+            out.append(words)
+    return out

@@ -12,6 +12,10 @@ from .base import Middleware
 RESULT_MAX_CHARS = 48_000
 
 
+# Content the user didn't write, though not wrapped as untrusted: a memory proposed after reading it may come from it.
+OUTSIDE_FOR_MEMORY = {"file_read", "image_read", "calendar_list", "doc_open", "doc_read", "doc_search", "files_read"}
+
+
 class ToolOutput(Middleware):
     name = "tool_output"
     critical = True
@@ -26,6 +30,8 @@ class ToolOutput(Middleware):
                          tool=name)
         if tool.reads_user_data:
             agent._taint(ctx)
+        if name in OUTSIDE_FOR_MEMORY and not result.startswith(("ERROR", "DENIED")):
+            ctx.outside_read = True
         if tool.untrusted and not result.startswith(("ERROR", "DENIED")):
             agent._mark_untrusted(ctx)
             signals = detect_injection(result)
