@@ -83,8 +83,11 @@ async def test_each_run_remembers_earlier_runs_but_not_conversations(cfg, clock)
     for p in prompts:
         assert "## Goal #%d: Plan the offsite" % gid in p and "[%d] ○ Book venue" % (gid + 1) in p
         assert "bank" not in p
-    first_steps = [m for m in brain.seen if "## Goal Runner" in m[0]["content"] and len(m) == 2]
-    assert all(m[1] == {"role": "user", "content": f"Advance goal #{gid}."} for m in first_steps)
+    # A run's first step is [system, clock, instruction]: the instruction is the only user message.
+    first_steps = [m for m in brain.seen if "## Goal Runner" in m[0]["content"] and len(m) == 3]
+    assert len(first_steps) == 3
+    assert all(m[1]["content"].startswith("Now:") for m in first_steps)
+    assert all(m[2] == {"role": "user", "content": f"Advance goal #{gid}."} for m in first_steps)
 
 
 # ---------------------------------------------------------------------------------- taint
