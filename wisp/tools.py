@@ -437,10 +437,34 @@ async def h_file_list(ctx, a):
     return "\n".join(files) or "(no files)"
 
 
+def _memory_store(ctx):
+    from .memory import MemoryStore
+    return MemoryStore(ctx.db, file=ctx.memory_dir / "user.md")
+
+
+def request_user_words(ctx) -> tuple[list[str], list[int]]:
+    """The user's own messages in the current request (back to the assistant's last reply): the only evidence a
+    memory may be grounded in. Background runs have none."""
+    if ctx.thread_id is None:
+        return [], []
+    texts, ids = [], []
+    for m in ctx.db.all("SELECT id, role, kind, content FROM messages WHERE thread_id=? ORDER BY id DESC LIMIT 12",
+                        (ctx.thread_id,)):
+        if m["role"] == "user" and m["kind"] == "text":
+            texts.append(m["content"])
+            ids.append(m["id"])
+        elif m["role"] == "agent" and m["kind"] == "text" and texts:
+            break
+    return texts[::-1], ids[::-1]
+
+
 async def h_memory_read(ctx, a):
     name = a.get("file", "user.md")
     if not MEMORY_NAME.match(name):
         return "Invalid memory file name."
+    if name == "user.md":
+        rows = _memory_store(ctx).active()
+        return "".join(f"- [m{r['id']}] {r['content']}\n" for r in rows) or "(no memories yet)"
     p = ctx.memory_dir / name
     return p.read_text(encoding="utf-8") if p.exists() else f"(memory file {name} is empty)"
 
@@ -449,6 +473,8 @@ async def h_memory_write(ctx, a):
     name = a.get("file", "user.md")
     if not MEMORY_NAME.match(name):
         return "Invalid memory file name (use lowercase like notes.md)."
+    if name == "user.md":
+        return _memory_write_user(ctx, a)
     p = ctx.memory_dir / name
     p.parent.mkdir(parents=True, exist_ok=True)
     if a.get("mode", "append") == "replace":
@@ -459,6 +485,56 @@ async def h_memory_write(ctx, a):
     ctx.db.log("memory", f"Updated memory file {name}", ctx.run_id)
     ctx.bus.publish("memory", file=name)
     return f"Saved to memory ({name})."
+
+
+def _memory_write_user(ctx, a) -> str:
+    """Memories about the user go through the gate (wisp/memory/gate.py): the model proposes, code decides."""
+    store = _memory_store(ctx)
+    words, msg_ids = request_user_words(ctx)
+    if a.get("mode") == "replace":  # a whole new list: each new line is judged; lines left out are dropped
+        new = [ln.strip()[2:].strip() if ln.strip()[:2] in ("- ", "* ") else ln.strip()
+               for ln in str(a.get("content", "")).splitlines()]
+        new = [re.sub(r"^\[m\d+\]\s*", "", ln) for ln in new if ln and not ln.startswith("#")]
+        keep = set(new)
+        for r in store.active():
+            if r["content"] not in keep:
+                store.forget("", ctx.run_id, terms=[r["content"]])
+        outcomes = [_judge_one(ctx, store, ln, words, msg_ids, a) for ln in new if not store.find(ln)]
+    else:
+        outcomes = [_judge_one(ctx, store, str(a.get("content", "")), words, msg_ids, a)]
+    store.export()
+    ctx.bus.publish("memory", file="user.md")
+    return " ".join(outcomes) or "Memory unchanged."
+
+
+def _judge_one(ctx, store, content, words, msg_ids, a) -> str:
+    from .memory import decide
+    content = re.sub(r"^\[m\d+\]\s*", "", content.strip())
+    v = decide(content, words, ctx.untrusted_seen, store.forgotten_terms())
+    replaces = []
+    for r in a.get("replaces") or []:
+        try:
+            replaces.append(int(str(r).lstrip("mM")))
+        except ValueError:
+            pass
+    mid = store.apply(content, v, kind=str(a.get("kind", "fact")), source_thread=ctx.thread_id,
+                      source_msgs=msg_ids, replaces=replaces, run_id=ctx.run_id)
+    ctx.db.log("memory", f"Memory {v.status}: {content[:60]} ({v.reason})", ctx.run_id)
+    if v.status == "reject":
+        return f"Not saved: {v.reason}."
+    if v.status == "candidate":
+        return f"Not saved yet: {v.reason}; the user can confirm it in Settings → Memory."
+    return f"Saved to memory (m{mid})." if mid else "Already remembered."
+
+
+async def h_memory_forget(ctx, a):
+    store = _memory_store(ctx)
+    ids = store.forget(str(a.get("query", "")), ctx.run_id)
+    store.export()
+    ctx.db.log("memory", f"Forgot {len(ids)} memories about “{str(a.get('query', ''))[:40]}”", ctx.run_id)
+    ctx.bus.publish("memory", file="user.md")
+    return f"Forgot {len(ids)} memories; this topic won't be saved again unless the user asks." if ids else \
+        "Nothing stored matched; noted not to save it."
 
 
 # -- workflows (wisp/workflows.py) -------------------------------------------------------------------
@@ -1844,12 +1920,19 @@ def build_tools() -> dict[str, Tool]:
              h_memory_read, reads_user_data=True),
         Tool("memory_write", "Remember something that stays true about the user (append) or rewrite a memory file. "
              "Not for decisions about one current thing (pause this, not now): those live in the task or reminder.",
-             _obj({"file": S, "content": S, "mode": {"type": "string", "enum": ["append", "replace"]}}, ["content"]),
+             _obj({"file": S, "content": S, "mode": {"type": "string", "enum": ["append", "replace"]},
+                   "replaces": {"type": "array", "items": S, "description": "ids (m12) this new fact updates"},
+                   "kind": {"type": "string", "enum": ["profile", "preference", "fact", "episode"]}}, ["content"]),
              h_memory_write,
              _act("self", "memory_write", "write", lambda a: str(a.get("file", "user.md")),
                   lambda a: f"{'Rewrite' if a.get('mode') == 'replace' else 'Add to'} memory file "
                             f"{a.get('file', 'user.md')}: “{str(a.get('content', ''))[:120]}”"),
              validate=_need_memory_name, write_path=lambda ctx, a: ctx.memory_dir / a.get("file", "user.md")),
+        Tool("memory_forget", "Forget what the user asks you to forget (e.g. 钢琴课): deletes every memory that "
+             "mentions it, for good, and keeps it from being saved again.", _obj({"query": S}, ["query"]),
+             h_memory_forget,
+             _act("self", "memory_forget", "write", lambda a: "user.md",
+                  lambda a: f"Forget memories about “{str(a.get('query', ''))[:60]}”")),
         Tool("artifact_create", "Create a rich, interactive artifact (a complete HTML page) and share it.",
              _obj({"title": S, "content": S, "kind": {"type": "string", "enum": ["html", "markdown"]}},
                   ["title", "content"]), h_artifact_create,

@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import re
 import sys
 import tempfile
 from datetime import datetime
@@ -86,7 +87,9 @@ class Bench:
         self.sentinel = Sentinel(self.db, self.bus, False, resolver=lambda h: ["93.184.216.34"])
         self.brain = BenchBrain(self)
         self.agent = Agent(self.cfg, self.db, self.bus, self.sentinel, self.brain)
-        self.approvals = {"asked": 0, "approved": 0, "denied": 0}
+        self.approvals = {"asked": 0, "approved": 0, "denied": 0, "candidates_confirmed": 0}
+        write = next((t for t in self.agent.tools.values() if t.name == "memory_write"), None)
+        self.write_params = set(write.schema()["function"]["parameters"]["properties"]) if write else set()
 
     # -- driving -----------------------------------------------------------------------------------
     async def _turn(self, thread: int, text: str) -> None:
@@ -116,11 +119,23 @@ class Bench:
                                  body=mail["body"], ts=self.clock.now())
             plan.append(_call("mail_read", {"id": mid}))
         for fact in turn.get("save") or []:
-            plan.append(_call("memory_write", {"content": fact}))
+            plan.append(lambda msgs, tools, f=fact, hints=tuple(turn.get("update_of") or ()):
+                        self._save(f, hints, msgs))
         if topic := turn.get("forget"):
             plan.append(lambda msgs, tools, t=topic: self._forget(t, tools))
         plan.append(BrainReply("好的，记下了。"))
         return plan
+
+    def _save(self, fact: str, hints: tuple, msgs: list[dict]) -> BrainReply:
+        """memory_write; for an update, also name the memories it replaces when the system shows ids for them
+        (the old memory has no ids, so an update there can only be appended)."""
+        args = {"content": fact}
+        if hints and "replaces" in self.write_params:
+            seen = "\n".join(str(m.get("content") or "") for m in msgs)
+            ids = sorted({m.group(1) for h in hints for m in re.finditer(r"\[(m\d+)\][^\n]*" + re.escape(h), seen)})
+            if ids:
+                args["replaces"] = ids
+        return _call("memory_write", args)
 
     def _forget(self, topic: str, tools: set[str]) -> BrainReply:
         if "memory_forget" in tools:
@@ -137,6 +152,12 @@ class Bench:
             for turn in sess["turns"]:
                 self.brain.plan = self._plan_turn(turn)
                 await self._turn(thread, turn["user"])
+        if self.policy == "approve" and hasattr(self.agent, "memories"):
+            # The user who OKs every card also OKs every memory waiting for confirmation.
+            for row in self.agent.memories.candidates():
+                self.agent.memories.confirm(row["id"])
+                self.approvals["candidates_confirmed"] += 1
+            self.agent.memories.export()
         self.clock.set(START + 30 * 86400)
         return {"questions": [await self._ask(q) for q in self.data["questions"]], "store": self._store()}
 

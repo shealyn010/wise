@@ -160,6 +160,24 @@ CREATE TABLE IF NOT EXISTS experiences (
     status TEXT NOT NULL DEFAULT 'active', untrusted INTEGER NOT NULL DEFAULT 0, tainted INTEGER NOT NULL DEFAULT 0,
     retired_reason TEXT NOT NULL DEFAULT ''
 );
+-- Long-term memory (wisp/memory). Every row carries its namespace (ns): one user of one agent today, a tenant's
+-- user later. Only wisp/memory/store.py reads or writes these tables (tests/test_architecture.py checks).
+-- status: active | candidate (waiting for the user's OK) | superseded | archived | deleted (content erased).
+-- trust: user_said | user_confirmed | inferred | outside | legacy. source_msgs: JSON list of message ids.
+CREATE TABLE IF NOT EXISTS memories (
+    id INTEGER PRIMARY KEY, ns TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'fact', content TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active', trust TEXT NOT NULL, confidence REAL NOT NULL DEFAULT 1.0,
+    source_thread INTEGER, source_msgs TEXT NOT NULL DEFAULT '[]', supersedes INTEGER, reason TEXT NOT NULL DEFAULT '',
+    forget_terms TEXT NOT NULL DEFAULT '', created REAL NOT NULL, updated REAL NOT NULL, last_used REAL,
+    use_count INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_memories_ns ON memories(ns, status);
+CREATE TABLE IF NOT EXISTS memory_events (
+    id INTEGER PRIMARY KEY, ns TEXT NOT NULL, memory_id INTEGER, action TEXT NOT NULL, run_id TEXT,
+    detail TEXT NOT NULL DEFAULT '{}', ts REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_memory_events_ns ON memory_events(ns, ts);
+CREATE TABLE IF NOT EXISTS memory_meta (ns TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (ns, key));
 CREATE TABLE IF NOT EXISTS habits (
     id INTEGER PRIMARY KEY, text TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'other', evidence TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'proposed', created REAL NOT NULL, decided REAL

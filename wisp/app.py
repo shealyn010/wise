@@ -1501,7 +1501,10 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         content = data.get("content", "")
         if not isinstance(content, str) or len(content) > 200_000:
             raise HTTPException(400, "content must be a string (max 200k chars)")
-        (cfg.workspace / "memory" / name).write_text(content, encoding="utf-8")
+        if name == "user.md":  # the user's own edit is the truth for their memories (wisp/memory/store.py)
+            db.memories.reconcile(content)
+        else:
+            (cfg.workspace / "memory" / name).write_text(content, encoding="utf-8")
         db.log("memory", f"You edited memory file {name}")
         return memory_get(name)
 

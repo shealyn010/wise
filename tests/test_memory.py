@@ -44,7 +44,7 @@ async def test_memory_saved_mid_conversation_taints_the_next_step(cfg):
 
 
 def test_long_memory_is_capped(cfg):
-    write_memory(cfg, "# About my user\n" + "- fact\n" * 3000)
+    write_memory(cfg, "# About my user\n" + "".join(f"- fact {i}\n" for i in range(3000)))
     s = Stack(cfg)
     text = s.agent.memory_text()
     assert len(text) < MEMORY_CHARS + 100 and text.endswith("use memory_read for the rest)")

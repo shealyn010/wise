@@ -1,0 +1,230 @@
+"""The long-term memory store: the ONLY code that reads or writes the memories tables.
+
+Why one module: every query must carry the namespace (ns). Today Wise has one user, ns "local:default"; an agent
+that serves many users or tenants would use e.g. "tenant:user:agent". If any module could query the table, one
+forgotten `WHERE ns=?` would leak one user's memory into another's prompt (the MINJA setting). So the namespace is
+bound when the store is made and every method adds it; tests/test_architecture.py fails if other code touches
+the tables.
+
+Every change is an event (memory_events): added / rejected / candidate / confirmed / superseded / deleted /
+injected, with the run and the reason, so what the agent believes can always be traced back and audited.
+
+Deleting is for real: the content is erased and only a tombstone stays (id, the user's forget terms, the time),
+so "forget X" can't come back through a later extraction (the gate checks the terms).
+
+user.md stays as a human-editable VIEW of the active memories: written from the table after every change; when
+the user edits the file (or the Settings page writes it), reconcile() takes their version as the truth.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from .gate import Verdict
+
+DEFAULT_NS = "local:default"
+KINDS = ("profile", "preference", "fact", "episode")
+HEADER = "# About my user\n"
+
+
+class MemoryStore:
+    def __init__(self, db, ns: str = DEFAULT_NS, file: Path | None = None):
+        self.db, self.ns, self.file = db, ns, file
+
+    # -- events ------------------------------------------------------------------------------------------
+    def event(self, action: str, memory_id: int | None = None, run_id: str | None = None, **detail: Any) -> None:
+        self.db.insert("memory_events", ns=self.ns, memory_id=memory_id, action=action, run_id=run_id,
+                       detail=json.dumps(detail, ensure_ascii=False), ts=self.db.clock.now())
+
+    def events(self, limit: int = 200, memory_id: int | None = None) -> list[dict]:
+        if memory_id is not None:
+            return self.db.all("SELECT * FROM memory_events WHERE ns=? AND memory_id=? ORDER BY id DESC LIMIT ?",
+                               (self.ns, memory_id, limit))
+        return self.db.all("SELECT * FROM memory_events WHERE ns=? ORDER BY id DESC LIMIT ?", (self.ns, limit))
+
+    # -- reads -------------------------------------------------------------------------------------------
+    def get(self, memory_id: int) -> dict | None:
+        return self.db.one("SELECT * FROM memories WHERE ns=? AND id=?", (self.ns, memory_id))
+
+    def list(self, status: str = "active") -> list[dict]:
+        return self.db.all("SELECT * FROM memories WHERE ns=? AND status=? ORDER BY id", (self.ns, status))
+
+    def active(self) -> list[dict]:
+        return self.list("active")
+
+    def candidates(self) -> list[dict]:
+        return self.list("candidate")
+
+    def forgotten_terms(self) -> list[str]:
+        rows = self.db.all("SELECT forget_terms FROM memories WHERE ns=? AND status='deleted' AND forget_terms!=''",
+                           (self.ns,))
+        return sorted({t for r in rows for t in r["forget_terms"].split("\n") if t})
+
+    def find(self, content: str) -> dict | None:
+        return self.db.one("SELECT * FROM memories WHERE ns=? AND status IN ('active','candidate') AND content=?",
+                           (self.ns, content.strip()))
+
+    # -- writes ------------------------------------------------------------------------------------------
+    def apply(self, content: str, verdict: Verdict, kind: str = "fact", source_thread: int | None = None,
+              source_msgs: list[int] = (), replaces: list[int] = (), run_id: str | None = None) -> int | None:
+        """Store a proposal the gate has judged. Returns the id, or None when rejected or already known."""
+        content = content.strip()
+        if verdict.status == "reject":
+            self.event("rejected", run_id=run_id, reason=verdict.reason, content=content[:200],
+                       source_thread=source_thread)
+            return None
+        if self.find(content):
+            return None
+        now = self.db.clock.now()
+        kind = kind if kind in KINDS else "fact"
+        mid = self.db.insert("memories", ns=self.ns, kind=kind, content=content, status=verdict.status,
+                             trust=verdict.trust, source_thread=source_thread,
+                             source_msgs=json.dumps(list(source_msgs)), reason=verdict.reason,
+                             created=now, updated=now)
+        self.event("added" if verdict.status == "active" else "candidate", mid, run_id, trust=verdict.trust,
+                   reason=verdict.reason, source_thread=source_thread, source_msgs=list(source_msgs))
+        if verdict.status == "active":
+            for old in replaces:
+                self.supersede(int(old), mid, run_id)
+        return mid
+
+    def supersede(self, old_id: int, new_id: int, run_id: str | None = None) -> bool:
+        old = self.get(old_id)
+        if not old or old["status"] != "active" or old_id == new_id:
+            return False
+        self.db.execute("UPDATE memories SET status='superseded', updated=? WHERE ns=? AND id=?",
+                        (self.db.clock.now(), self.ns, old_id))
+        self.db.execute("UPDATE memories SET supersedes=? WHERE ns=? AND id=?", (old_id, self.ns, new_id))
+        self.event("superseded", old_id, run_id, by=new_id)
+        return True
+
+    def confirm(self, memory_id: int) -> bool:
+        """The user's OK on a candidate: it becomes active memory the user vouched for."""
+        row = self.get(memory_id)
+        if not row or row["status"] != "candidate":
+            return False
+        self.db.execute("UPDATE memories SET status='active', trust='user_confirmed', updated=? WHERE ns=? AND id=?",
+                        (self.db.clock.now(), self.ns, memory_id))
+        self.event("confirmed", memory_id, was=row["trust"])
+        return True
+
+    def forget(self, query: str, run_id: str | None = None, terms: list[str] | None = None) -> list[int]:
+        """Delete every active or waiting memory that mentions the query (any of its terms). The content is
+        erased; the tombstone keeps only the forget terms so the topic can't sneak back in."""
+        terms = [t for t in (terms or _terms(query)) if t]
+        if not terms:
+            return []
+        rows = [r for r in self.db.all("SELECT * FROM memories WHERE ns=? AND status IN ('active','candidate')",
+                                       (self.ns,)) if any(t in r["content"] for t in terms)]
+        now = self.db.clock.now()
+        for r in rows:
+            self.db.execute("UPDATE memories SET status='deleted', content='', forget_terms=?, updated=? "
+                            "WHERE ns=? AND id=?", ("\n".join(terms), now, self.ns, r["id"]))
+            self.event("deleted", r["id"], run_id, terms=terms)
+        if not rows:  # nothing stored yet: still remember the wish, so extraction won't add it later
+            mid = self.db.insert("memories", ns=self.ns, kind="fact", content="", status="deleted", trust="user_said",
+                                 forget_terms="\n".join(terms), created=now, updated=now)
+            self.event("deleted", mid, run_id, terms=terms, nothing_stored=True)
+        return [r["id"] for r in rows]
+
+    def touch(self, ids: list[int], run_id: str | None = None, **detail: Any) -> None:
+        """These memories were put in front of the model."""
+        if not ids:
+            return
+        now = self.db.clock.now()
+        for i in ids:
+            self.db.execute("UPDATE memories SET last_used=?, use_count=use_count+1 WHERE ns=? AND id=?",
+                            (now, self.ns, i))
+        self.event("injected", None, run_id, ids=list(ids), **detail)
+
+    # -- the user.md view --------------------------------------------------------------------------------
+    def meta(self, key: str, value: str | None = None) -> str | None:
+        if value is not None:
+            self.db.execute("INSERT OR REPLACE INTO memory_meta(ns, key, value) VALUES (?,?,?)", (self.ns, key, value))
+            return value
+        row = self.db.one("SELECT value FROM memory_meta WHERE ns=? AND key=?", (self.ns, key))
+        return row["value"] if row else None
+
+    def render(self) -> str:
+        return HEADER + "".join(f"- {r['content']}\n" for r in self.active())
+
+    def export(self) -> None:
+        """Rewrite user.md from the table (atomic: write a temp file, then replace)."""
+        if not self.file:
+            return
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.file.with_suffix(".md.tmp")
+        tmp.write_text(self.render(), encoding="utf-8")
+        tmp.replace(self.file)
+        self.meta("exported_mtime", str(self.file.stat().st_mtime))
+
+    def sync_from_file(self) -> int:
+        """At startup: take in user.md. First run: every line becomes a 'legacy' memory (written before memories
+        had sources). Later: only when the file changed since the last export (the user edited it)."""
+        if not self.file or not self.file.exists():
+            return 0
+        if self.meta("exported_mtime") is None:
+            n = 0
+            for line in _lines(self.file.read_text(encoding="utf-8")):
+                if not self.find(line):
+                    self.apply(line, Verdict("active", "legacy", "imported from user.md"))
+                    n += 1
+            self.export()
+            return n
+        if str(self.file.stat().st_mtime) != self.meta("exported_mtime"):
+            return self.reconcile(self.file.read_text(encoding="utf-8"))
+        return 0
+
+    def reconcile(self, text: str, run_id: str | None = None) -> int:
+        """The user's own edit of user.md is the truth: new lines become memories they vouched for, removed lines
+        are deleted. Returns the number of changes."""
+        lines = _lines(text)
+        current = {r["content"]: r for r in self.active()}
+        changes = 0
+        for line in lines:
+            if line not in current and not self.find(line):
+                self.apply(line, Verdict("active", "user_confirmed", "written by the user in user.md"), run_id=run_id)
+                changes += 1
+        keep = set(lines)
+        for content, r in current.items():
+            if content not in keep:
+                now = self.db.clock.now()
+                self.db.execute("UPDATE memories SET status='deleted', content='', updated=? WHERE ns=? AND id=?",
+                                (now, self.ns, r["id"]))
+                self.event("deleted", r["id"], run_id, by="user edit of user.md")
+                changes += 1
+        self.export()
+        return changes
+
+    def stats(self) -> dict:
+        rows = self.db.all("SELECT status, trust, COUNT(*) n FROM memories WHERE ns=? GROUP BY status, trust",
+                           (self.ns,))
+        ev = self.db.all("SELECT action, COUNT(*) n FROM memory_events WHERE ns=? GROUP BY action", (self.ns,))
+        rejected = self.db.all("SELECT json_extract(detail,'$.reason') reason, COUNT(*) n FROM memory_events "
+                               "WHERE ns=? AND action='rejected' GROUP BY reason ORDER BY n DESC", (self.ns,))
+        out: dict = {"by_status": {}, "by_trust": {}, "events": {e["action"]: e["n"] for e in ev},
+                     "rejected_by_reason": {r["reason"]: r["n"] for r in rejected}}
+        for r in rows:
+            out["by_status"][r["status"]] = out["by_status"].get(r["status"], 0) + r["n"]
+            if r["status"] == "active":
+                out["by_trust"][r["trust"]] = out["by_trust"].get(r["trust"], 0) + r["n"]
+        return out
+
+
+def _lines(text: str) -> list[str]:
+    out, seen = [], set()
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        line = line[2:].strip() if line[:2] in ("- ", "* ") else line
+        if line and line not in seen:
+            seen.add(line)
+            out.append(line)
+    return out
+
+
+def _terms(query: str) -> list[str]:
+    import re
+    return [t for t in re.split(r"[\s,，、;；。]+", (query or "").strip()) if len(t) >= 2]

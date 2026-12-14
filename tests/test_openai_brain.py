@@ -44,7 +44,7 @@ async def test_full_agent_loop_with_openai_brain(cfg):
     second = seen[1]["messages"]
     assert second[-2]["tool_calls"][0]["id"] == "t1"
     assert second[-1] == {"role": "tool", "tool_call_id": "t1", "name": "memory_write",
-                          "content": "Saved to memory (user.md)."}
+                          "content": "Saved to memory (m1)."}
     assert len(seen[0]["tools"]) >= 20
     assert "Prefers mornings" in (cfg.workspace / "memory" / "user.md").read_text(encoding="utf-8")
 
