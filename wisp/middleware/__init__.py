@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .base import Middleware, ModelCall, Pipeline
 from .context_budget import ContextBudget
+from .context_window import ContextWindow
 from .deferred_tools import DeferredTools
 from .lessons import Lessons
 from .loop_detection import LoopDetection
@@ -23,6 +24,7 @@ def build(agent) -> Pipeline:
         ModelRetry(),      # model: transient endpoint failures are retried with backoff
         OutputLimit(),     # model: a reply cut at the output limit never runs half-written tool calls
         DeferredTools(),   # model: rarely used tool schemas stay out until loaded; tool_search
+        ContextWindow(),   # model: fit the model's window (counting the tools sent); one retry on overflow
         PrivateMemory(),   # step: always-on memory taints a chat run
         ContextBudget(),   # step: old tool results are cleared once they outgrow the budget
         ToolOutput(),      # tool: redact, clip, label and scan what a tool returned (before anyone reads it)

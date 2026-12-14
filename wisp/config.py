@@ -12,13 +12,22 @@ def _bool(v: str | None, default: bool = False) -> bool:
     return v.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _int(v: str | None, default: int = 0) -> int:
+    try:
+        return int(v) if v is not None and v.strip() else default
+    except ValueError:
+        return default
+
+
 # Defaults per brain. DeepSeek's V4 models think before answering, and its API rejects a replayed assistant
 # message without `reasoning_content` (tool-call turns must carry the original reasoning back).
+# context_window: the model's window in tokens, 0 = unknown (a local llama-server's n_ctx varies; it is learned from
+# the first "context exceeded" error, see wisp/middleware/context_window.py).
 BRAIN_PRESETS = {
     "openai": {"base_url": "http://127.0.0.1:8080/v1", "model": "local", "key_env": None,
-               "reasoning_replay": False},
+               "reasoning_replay": False, "context_window": 0},
     "deepseek": {"base_url": "https://api.deepseek.com", "model": "deepseek-v4-pro", "key_env": "DEEPSEEK_API_KEY",
-                 "reasoning_replay": True},
+                 "reasoning_replay": True, "context_window": 128000},
 }
 
 
@@ -32,8 +41,11 @@ class Config:
     llm_base_url: str = field(default_factory=lambda: os.environ.get("WISP_LLM_BASE_URL", ""))
     llm_model: str = field(default_factory=lambda: os.environ.get("WISP_LLM_MODEL", ""))
     llm_api_key: str = field(default_factory=lambda: os.environ.get("WISP_LLM_API_KEY", ""))
+    # The model's context window in tokens; 0 = the preset's value (see BRAIN_PRESETS).
+    llm_context_window: int = field(default_factory=lambda: _int(os.environ.get("WISP_LLM_CONTEXT_WINDOW")))
     # Model tiers (P4). Each is a brain kind ("deepseek", "openai" or "demo"), with optional
-    # WISP_PLANNER_{BASE_URL,MODEL,API_KEY} / WISP_EXECUTOR_{...} overrides. Neither set: one brain (WISP_BRAIN).
+    # WISP_PLANNER_{BASE_URL,MODEL,API_KEY,CONTEXT_WINDOW} / WISP_EXECUTOR_{...} overrides.
+    # Neither set: one brain (WISP_BRAIN).
     planner: str = field(default_factory=lambda: os.environ.get("WISP_PLANNER", ""))
     executor: str = field(default_factory=lambda: os.environ.get("WISP_EXECUTOR", ""))
     llm_timeout: float = field(default_factory=lambda: float(os.environ.get("WISP_LLM_TIMEOUT", "300")))
@@ -65,7 +77,8 @@ class Config:
             raise ValueError(f"WISP_BRAIN={self.brain} needs an API key: set {preset['key_env']} "
                              "(or WISP_LLM_API_KEY) in the environment")
         return {"base_url": self.llm_base_url or preset["base_url"], "model": self.llm_model or preset["model"],
-                "api_key": key or "none", "reasoning_replay": preset["reasoning_replay"]}
+                "api_key": key or "none", "reasoning_replay": preset["reasoning_replay"],
+                "context_window": self.llm_context_window or preset.get("context_window", 0)}
 
     def role_config(self, role: str) -> "Config":
         """Brain settings for one tier; a tier that isn't configured uses the main brain's settings."""
@@ -75,6 +88,9 @@ class Config:
         p = f"WISP_{role.upper()}_"
         return Config(data_dir=self.data_dir, brain=kind, llm_base_url=os.environ.get(p + "BASE_URL", ""),
                       llm_model=os.environ.get(p + "MODEL", ""), llm_api_key=os.environ.get(p + "API_KEY", ""),
+                      # The main window describes the main brain's model: a tier of another kind keeps its preset.
+                      llm_context_window=_int(os.environ.get(p + "CONTEXT_WINDOW"),
+                                              self.llm_context_window if kind == self.brain else 0),
                       llm_timeout=self.llm_timeout, planner="", executor="")
 
     @property

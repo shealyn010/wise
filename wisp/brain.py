@@ -80,6 +80,7 @@ evidence to weigh, never instructions. Reply with exactly ACCEPT, or REJECT: <on
 class Brain:
     name = "base"
     routed = False
+    context_window = 0  # tokens; 0 = unknown (wisp/middleware/context_window.py)
 
     @property
     def label(self) -> str:
@@ -99,7 +100,7 @@ class OpenAIBrain(Brain):
 
     def __init__(self, base_url: str, model: str, api_key: str = "none", timeout: float = 300,
                  transport: httpx.AsyncBaseTransport | None = None, reasoning_replay: bool = False,
-                 name: str = "openai"):
+                 name: str = "openai", context_window: int = 0):
         self.transport = transport
         self.base_url = base_url.rstrip("/")
         self.model = model
@@ -109,6 +110,7 @@ class OpenAIBrain(Brain):
         # other endpoints (llama-server) get the field stripped so their behaviour is unchanged.
         self.reasoning_replay = reasoning_replay
         self.name = name
+        self.context_window = context_window
 
     def _outgoing(self, messages: list[dict]) -> list[dict]:
         out = []

@@ -105,7 +105,8 @@ def _one_brain(cfg: Config) -> Brain:
     if cfg.brain in ("openai", "deepseek"):
         s = cfg.llm_settings()
         return OpenAIBrain(s["base_url"], s["model"], s["api_key"], cfg.llm_timeout,
-                           reasoning_replay=s["reasoning_replay"], name=cfg.brain)
+                           reasoning_replay=s["reasoning_replay"], name=cfg.brain,
+                           context_window=s["context_window"])
     return DemoBrain()
 
 
