@@ -1049,3 +1049,16 @@
   直接调用没加载的工具也照常执行（Sentinel 和工具自身检查不变，隐藏 schema 只为省 token，不是安全手段），
   并且从下一步起带上它的 schema。聊天时工具列表从 80 个、31.9k 字符降到 43 个、17.1k 字符（-46%，每次调用
   省约 4–5k token）。名字列表是固定的，不影响前缀缓存。`WISP_DEFER_TOOLS=0` 关闭。
+
+## 45. 后台运行的循环可选跑在 LangGraph（create_agent）上（2026-12-14）
+
+- `WISP_LANGGRAPH_LOOP=1` 时，`background()` 的循环由 `wisp/lc/` 跑在 LangChain 1.6 `create_agent` 的图上；默认关，走 `_native_loop`。
+  聊天循环不变。
+- 框架负责：循环图、模型节点（`handler`）、工具节点、消息状态、每次运行的上下文、`jump_to` 结束、`ModelCallLimitMiddleware` 兜底。
+  Wise 负责、整段调用不重写：`_step`、`execute_tool`、`pipeline.before_step / tail_notes / after_tools`。
+- 发给模型的字节和旧循环一致（原样字典经 `model_settings` 传入，原始 BrainReply 经 `response_metadata` 带回）。
+  工具按回复顺序逐个执行，一个失败后面的不开始。图不带检查点（`checkpointer=False`，嵌套在工作流图里也不继承）。
+  开了 LangSmith 追踪而没设 `WISP_LC_TRACE=1` 时会关掉追踪。
+- 测试：`tests/parity/` 29 个场景的黄金轨迹（从旧代码录制），两个循环都必须一致；`pytest --loop=legacy|langgraph|both`；
+  `tests/lc/test_drift.py` 防止两条路径各写各的规则。详见 `docs/learning-middleware-langgraph.md` 第二部分。
+- 顺带修了 `Agent.wait_hooks` 在任务都已完成时不让出事件循环、一直空转的问题。

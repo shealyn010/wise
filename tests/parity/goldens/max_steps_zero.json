@@ -1,0 +1,56 @@
+{
+ "events": [
+  {
+   "ev": "run",
+   "instruction": "anything"
+  },
+  {
+   "ev": "hook_async",
+   "event": "run_end"
+  }
+ ],
+ "runs": [
+  {
+   "instruction": "anything",
+   "goal_id": null,
+   "task_id": null,
+   "final": null,
+   "error": {
+    "type": "UnboundLocalError",
+    "message": "cannot access local variable 'reply' where it is not associated with a value"
+   },
+   "ctx": {
+    "steps": 0,
+    "tokens": 0,
+    "problems": [
+     "the run failed: UnboundLocalError: cannot access local variable 'reply' where it is not associated with a value"
+    ],
+    "call_sigs": [],
+    "cap_escalated": false,
+    "escalate": null,
+    "cleared": {},
+    "refs": [],
+    "tainted": false,
+    "untrusted_seen": false,
+    "promoted": [],
+    "effect_counts": {},
+    "loop_stop": false
+   }
+  }
+ ],
+ "rows": {
+  "brain_usage": [],
+  "activity": [
+   [
+    "<run1>",
+    "background",
+    "Background task: anything"
+   ]
+  ],
+  "spans": [],
+  "messages": [],
+  "approvals": [],
+  "side_effects": []
+ },
+ "texts": {}
+}

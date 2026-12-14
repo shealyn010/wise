@@ -214,6 +214,8 @@ uv run python -m evals.run --brain routed --set all    # DeepSeek planner + 本�
 uv run pytest -q
 ```
 
+后台任务的运行循环可以切换：默认用原来的循环（legacy），设置 `WISP_LANGGRAPH_LOOP=1` 后默认用 LangGraph 循环（`wisp/lc/`）。测试时用 `--loop=legacy|langgraph|both` 指定，`both` 会让每个测试在两种循环下各跑一遍（测试 id 后面带 `[legacy]` / `[langgraph]`）。`tests/parity` 不管选哪个都会两种都跑，并和同一份黄金轨迹比对；已知在 LangGraph 循环下失败的测试登记在 `tests/conftest.py` 的 `XFAIL_LANGGRAPH`，目前为空。
+
 测试一共 370 个（另有 12 个 JS 单元测试：7 个 Markdown 和 5 个宠物状态/窗口策略测试，由 pytest 调用已有 Node 运行，不依赖 Electron）：
 
 - 单元测试：sentinel、guard、scheduler、openai_brain、deepseek_brain、clock；

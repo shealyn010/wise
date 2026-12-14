@@ -43,6 +43,10 @@ async def _complete(call: ModelCall) -> BrainReply:
     """The innermost model call, after every middleware's wrap_model."""
     return await call.brain.complete(call.messages, call.tools)
 
+# A workflow step that still wants tools at the cap fails with this (both run loops: Agent._native_loop and
+# wisp/lc import the one string).
+STEP_LIMIT = "workflow step reached its step limit without a final answer"
+
 STATUS_LABELS = {
     "mail_list": "Checking your inbox", "mail_read": "Reading an email", "mail_send": "Sending an email",
     "calendar_list": "Looking at your calendar", "calendar_create": "Updating your calendar",
@@ -181,6 +185,9 @@ class Agent:
     async def wait_hooks(self) -> None:
         while self._hook_tasks:
             await asyncio.gather(*list(self._hook_tasks), return_exceptions=True)
+            # gather() over tasks that are already done returns without yielding, so their done-callbacks (which
+            # take them out of the set) would never run and this loop would spin forever.
+            await asyncio.sleep(0)
 
     def _end_run(self, ctx, kind: str, outcome: str, request: str) -> None:
         """`run_end` for one request. The handlers get a snapshot: the run may go on to the next request and reset
@@ -706,19 +713,25 @@ class Agent:
         return bool(getattr(self.brain, "routed", False))
 
     async def _step(self, ctx: RunContext, messages: list[dict], goal_run: bool = False,
-                    first: bool = False) -> BrainReply:
+                    first: bool = False, innermost=_complete) -> BrainReply:
         """One model step. With two tiers the executor thinks, unless the previous step asked for escalation
         or this is a goal run's planning step; an executor reply that is unusable (unknown tool, unparseable
-        arguments, a repeat of an earlier call) is discarded and the planner redoes the step."""
+        arguments, a repeat of an earlier call) is discarded and the planner redoes the step.
+
+        `innermost` is the call under every wrap_model: the LangGraph loop (wisp/lc/) passes one that goes
+        through its model node, so the step's routing stays here, in one copy. Nested calls (after_step's
+        forced stop, reviews) keep the default."""
         reason, ctx.escalate = ctx.escalate, None
         if not self.routed:
-            reply = await self._think(messages, goal_run, ctx=ctx)
+            reply = await self._think(messages, goal_run, ctx=ctx, innermost=innermost)
         else:
             role = "planner" if reason or ctx.force_planner or (goal_run and first) else "executor"
             why = reason or ("user asked for /pro" if ctx.force_planner else "plan" if role == "planner" else "")
-            reply = await self._think(messages, goal_run, ctx=ctx, role=role, reason=why, escalated=bool(reason))
+            reply = await self._think(messages, goal_run, ctx=ctx, role=role, reason=why, escalated=bool(reason),
+                                      innermost=innermost)
             if role == "executor" and (bad := self._unusable(ctx, reply)):
-                reply = await self._think(messages, goal_run, ctx=ctx, role="planner", reason=bad, escalated=True)
+                reply = await self._think(messages, goal_run, ctx=ctx, role="planner", reason=bad, escalated=True,
+                                          innermost=innermost)
         reply = await self.pipeline.after_step(ctx, messages, reply)
         for c in reply.tool_calls:
             ctx.call_sigs.add(_call_sig(c))
@@ -736,7 +749,7 @@ class Agent:
 
     async def _think(self, messages: list[dict], goal_run: bool = False, ctx: RunContext | None = None,
                      role: str = "single", reason: str = "", escalated: bool = False,
-                     no_tools: bool = False) -> BrainReply:
+                     no_tools: bool = False, innermost=_complete) -> BrainReply:
         # Goal bookkeeping tools only make sense (and only pass Sentinel) inside a goal run.
         # A workflow step can't start or steer workflows (no nesting): it never even sees those tools.
         nested = ctx is not None and ctx.workflow is not None
@@ -746,7 +759,7 @@ class Agent:
             raise WorkflowStopped(why)
         brain = self.brain.pick(role) if role in ("planner", "executor") and hasattr(self.brain, 'pick') else self.brain
         call = ModelCall(messages, tools, brain, ctx=ctx, role=role, reason=reason, escalated=escalated)
-        reply = await self.pipeline.call_model(call, _complete)
+        reply = await self.pipeline.call_model(call, innermost)
         if ctx is not None and ctx.stop_check is not None and (why := ctx.stop_check()):
             raise WorkflowStopped(why)
         return reply
@@ -1048,6 +1061,34 @@ class Agent:
         task.add_done_callback(lambda t: self.parked.pop(t, None))
 
     # -- background --------------------------------------------------------------------
+    async def _native_loop(self, ctx: RunContext, messages: list[dict], goal_run: bool) -> tuple[str, BrainReply]:
+        """background()'s own step loop: step, run the tools one by one, repeat until a reply without tool calls
+        or the step cap. Returns (final, last reply); the caller judges a reply that still wants tools.
+        WISP_LANGGRAPH_LOOP=1 swaps this for wisp/lc/loop.py's run_loop, which calls the same agent methods.
+        max_steps=0 without tiers never steps: `reply` is unbound and the run fails, as it always has."""
+        final = ""
+        for i in range(self.cfg.max_steps + 1):
+            if i == self.cfg.max_steps:
+                if not self.routed:
+                    if ctx.workflow is not None:
+                        raise RuntimeError(STEP_LIMIT)
+                    break
+                ctx.cap_escalated, ctx.escalate = True, "step limit reached"  # planner gets the last word
+            ctx.steps += 1
+            self.pipeline.before_step(ctx, messages)
+            reply = await self._step(ctx, messages + self.pipeline.tail_notes(ctx), goal_run=goal_run,
+                                     first=i == 0)
+            if not reply.tool_calls:
+                final = reply.content
+                break
+            messages.append(tool_call_message(reply))
+            for c in reply.tool_calls:
+                res = await self.execute_tool(ctx, c.name, c.arguments, approval_thread=None)
+                messages.append({"role": "tool", "tool_call_id": c.id, "name": c.name, "content": res})
+                self.hooks.emit("tool_result", ctx=ctx, name=c.name, args=c.arguments, result=res)
+            await self.pipeline.after_tools(ctx, messages)
+        return final, reply
+
     async def run_background(self, instruction: str, task_id: int | None = None) -> str:
         final, _ctx = await self.background(instruction, task_id=task_id)
         return final
@@ -1073,32 +1114,16 @@ class Agent:
         self.set_status("Working in the background")
         self.db.log("background", f"Background {'goal run' if goal_id else 'task'}: {instruction[:80]}", run_id,
                     task_id=task_id, goal_id=goal_id)
-        final = ""
         try:
             if notes := await self.pipeline.on_request(ctx, instruction):
                 messages.append({"role": "system", "content": notes})
-            for i in range(self.cfg.max_steps + 1):
-                if i == self.cfg.max_steps:
-                    if not self.routed:
-                        if ctx.workflow is not None:
-                            raise RuntimeError("workflow step reached its step limit without a final answer")
-                        break
-                    ctx.cap_escalated, ctx.escalate = True, "step limit reached"  # planner gets the last word
-                ctx.steps += 1
-                self.pipeline.before_step(ctx, messages)
-                reply = await self._step(ctx, messages + self.pipeline.tail_notes(ctx), goal_run=goal_id is not None,
-                                         first=i == 0)
-                if not reply.tool_calls:
-                    final = reply.content
-                    break
-                messages.append(tool_call_message(reply))
-                for c in reply.tool_calls:
-                    res = await self.execute_tool(ctx, c.name, c.arguments, approval_thread=None)
-                    messages.append({"role": "tool", "tool_call_id": c.id, "name": c.name, "content": res})
-                    self.hooks.emit("tool_result", ctx=ctx, name=c.name, args=c.arguments, result=res)
-                await self.pipeline.after_tools(ctx, messages)
+            if self.cfg.langgraph_loop:
+                from wisp.lc.loop import run_loop  # lazy: the legacy loop never loads the graph code
+                final, reply = await run_loop(self, ctx, messages, goal_run=goal_id is not None)
+            else:
+                final, reply = await self._native_loop(ctx, messages, goal_run=goal_id is not None)
             if ctx.workflow is not None and reply.tool_calls:
-                raise RuntimeError("workflow step reached its step limit without a final answer")
+                raise RuntimeError(STEP_LIMIT)
             if reply.tool_calls:
                 ctx.problems.append("hit the step limit before finishing")
             self._end_run(ctx, "background", "ok", instruction)

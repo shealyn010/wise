@@ -63,6 +63,9 @@ class Config:
     reflection: bool = field(default_factory=lambda: _bool(os.environ.get("WISP_REFLECTION"), False))
     # The look-back checking the pros and cons of what a chat settled on with web_search: off for now (tokens).
     lookback_search: bool = field(default_factory=lambda: _bool(os.environ.get("WISP_LOOKBACK_SEARCH"), False))
+    # Run background()'s step loop on a LangGraph create_agent graph (wisp/lc/) instead of the native loop.
+    # Off until both loops pass the same parity goldens; WISP_LANGGRAPH_LOOP=1 turns it on.
+    langgraph_loop: bool = field(default_factory=lambda: _bool(os.environ.get("WISP_LANGGRAPH_LOOP"), False))
     run_now_wait: float = 15.0  # seconds 'Run now' waits before answering 202
     # Extra Host header values to accept (comma separated), e.g. a LAN name if you expose Wisp yourself.
     allowed_hosts: list[str] = field(default_factory=lambda: [h.strip().lower() for h in

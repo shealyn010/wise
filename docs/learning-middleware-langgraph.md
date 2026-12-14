@@ -212,3 +212,93 @@ Wise 自己多做的几点：
 审查这一块用了“变异测试”（mutation testing）：故意把代码改坏 18 处（比如把工具调用和结果拆开、把隐藏的 schema 也算进去、
 去掉不算工具的退路），每一处都至少有一个测试会失败，才说明测试真的守得住这些行为。
 三位审查员共报了 16 个问题，全部属实，已修。其中最重要的一个：重试有可能比失败的那次请求还大，也就是违反了第 3、5 条。
+
+---
+
+## 第二部分：把后台运行的循环迁到 LangGraph（`wisp/lc/`）
+
+### 7. 目标：复用框架的“循环”，不重写 Wise 的“规则”
+
+LangChain 1.x 的 `create_agent` 把 agent 循环做成了一张现成的 LangGraph 图：
+
+```
+before_model → model 节点（handler 调模型）→ 有工具调用？→ tools 节点 → 回到 before_model
+                                         └→ 没有 → 结束
+```
+
+图本身、消息状态（`add_messages`）、每次运行的上下文（`context_schema` / `runtime.context`）、
+提前结束（`jump_to: "end"`）、调用次数兜底（`ModelCallLimitMiddleware`）、以后的检查点 / 人工审批 / LangSmith 观测，
+都是框架现成的。我们要的就是这些。
+
+Wise 自己的规则（双层路由和废弃重做、工具可见性、重试、截断、上下文窗口、审批、幂等、工具输出处理）
+**整段调用，不在 LangChain 那边重写一份**：
+
+| 位置 | 挂在哪个钩子 | 调用的 Wise 代码 |
+|---|---|---|
+| `WiseLoop.abefore_model` | 每步之前 | 上一批工具的 `after_tools`、步数上限、`before_step`（压缩等） |
+| `WiseLoop.awrap_model_call` | 模型节点 | `Agent._step` 整个（路由、重做、`after_step`），最内层换成框架的 `handler` |
+| `WiseTools.awrap_tool_call` | 工具节点 | `Agent.execute_tool`（Sentinel、审批、幂等、ToolOutput） |
+
+**为什么不直接换成 LangChain 内置中间件？** 设计阶段让三个方案打擂台（适配器 / 全原生 / 最保守），评审选了适配器方案。
+全原生方案的问题是语义对不上：内置重试不看 `Retry-After`，内置路由只在开头选一次模型、不能“这步回复坏了换模型重做”，
+内置摘要会改写历史，HITL 必须有检查点。硬换会改变行为，而且 `_accept`、循环检测的强制收尾这些嵌套调用还走老代码，
+**同一套规则在两处各写一份，慢慢就漂移了**。这和第一部分讲的“降低耦合”是同一个道理：规则只能有一个出处。
+
+开关 `WISP_LANGGRAPH_LOOP` 默认关；两个循环调用的是同一批函数（`_step`、`execute_tool`、`pipeline.*`）。
+
+### 8. 几个关键实现（每个都有探针验证过）
+
+1. **字节级一致**：模型节点真的被调用，但 Brain 拿到的是 Wise 原样的消息字典——通过
+   `request.override(model_settings={"wise_call": call})` 原封不动地传进 `BrainChatModel._agenerate`，
+   原始 `BrainReply` 放在 `AIMessage.response_metadata` 里原样带回（对象身份不变）。
+   所以发给 DeepSeek 的内容、前缀缓存命中、token 统计和旧循环一字不差。
+   消息转换器是自己写的，没用 `convert_to_openai_messages`，因为它会丢 `reasoning_content`。
+2. **工具按顺序执行**：LangGraph 默认把一次回复里的多个工具调用**并行**跑。对 Wise 很危险（发邮件、下单有先后，
+   还可能停下来等审批，幂等键按出现顺序编号）。`WiseTools` 里加了一道“闸门”：每个调用等前面的做完才开始；
+   任何一个出错，后面的永远不开始（LangGraph 会把同批其他任务直接取消）。
+   没用 `max_concurrency=1`，因为它会漏进子 runnable。
+3. **步数上限**：LangGraph 的 `recursion_limit` 数的是“节点”（中间件节点也算），不是模型调用次数，
+   所以按步数换算并留余量；再用内置 `ModelCallLimitMiddleware` 当兜底（它只会在有 bug 时触发）。
+   真正的上限语义（工作流报错、双层时规划模型说最后一句）在 `abefore_model` 里，和 `_native_loop` 一致，共用一个 `STEP_LIMIT` 常量。
+4. **压缩写回状态**：`before_step` 里 ContextBudget 会把旧工具结果清成 `[cleared]`，
+   改动按消息 id 写回图状态（长度变了就 `RemoveMessage(REMOVE_ALL_MESSAGES)` 整体替换），下一步看到的才是压缩后的。
+5. **隐私**：如果环境里开了 LangSmith 追踪而没设 `WISP_LC_TRACE=1`，运行时关掉追踪——提示词是私人内容，不能悄悄发出去。
+
+### 9. 怎么保证迁移没改坏：黄金轨迹 + 双循环测试
+
+这是重构核心代码的标准手法，叫 **characterization test / golden master**：先把现有行为“拍照”，改完再对照。
+
+- **改之前**先用旧代码录了 29 个场景的完整轨迹（`tests/parity/goldens/`）：每次调模型发了什么、每个工具的参数和结果、
+  各个中间件阶段在第几步运行、最终状态、数据库里写了什么。场景覆盖未知工具、步数上限（单层 / 双层 / 工作流）、
+  审批同意和拒绝、中途取消、外层超时、截断重试、503 带 Retry-After、上下文溢出等。
+- 改完后两个循环跑同一批场景，**必须和同一份黄金轨迹一致**。唯一接受的差异是 `max_steps=0`（旧循环抛 UnboundLocalError，新循环抛明确的 RuntimeError）。
+- `pytest --loop=legacy|langgraph|both` 让**整套已有测试**在两个循环下各跑一遍，不用改任何测试。
+- **AST 防漂移测试**（`tests/lc/test_drift.py`）：`wisp/lc` 只准调用规定的几个 agent / pipeline 方法，
+  步数上限读写的 RunContext 字段必须和 `_native_loop` 一样。以后有人在新循环里另写一套规则，测试会直接失败。
+
+### 10. 审查抓到的问题（复用框架时最值得学的部分）
+
+三位审查员（行为一致性 / 安全与并发 / LangChain 用法与测试）报了 12 条，归并后 8 个缺陷，全部属实已修，每个都补了测试并做了变异验证。
+最有教育意义的几个：
+
+1. **“没传参数”不等于“关闭”**（三位审查员都独立发现）。Wise 的工作流本身就是一张带 SQLite 检查点的 LangGraph 图。
+   工作流某一步里跑 `background()` 时，我们的循环图成了它的**嵌套子图**，而 LangGraph 的规则是子图 `checkpointer=None`
+   表示“继承父图的”。结果每一步都会把整段对话写进工作流数据库，重启后还可能从半截恢复——旧循环根本没这行为。
+   修法：编译时显式 `checkpointer=False`，并且在 `outside_graph()` 里启动（清掉继承来的 runnable config）。
+   **教训：复用框架时，对每个默认值都要问一句“它默认会做什么”，尤其是嵌套使用时的继承规则。**
+2. **异常穿过框架会换类型**。工具里冒出的 `CancelledError` 会被 LangGraph 包成 `NodeCancelledError`（普通 Exception），
+   `background()` 的取消分支就接不到，会被当成失败记录。修法：在边界处换回 `CancelledError`。
+   **教训：框架和自己代码的交界处，要专门测异常类型和对象身份。** 同理，新增了 HTTP 503 / 上下文溢出的场景，
+   证明重试中间件在新循环里拿到的还是原始的 `httpx.HTTPStatusError`。
+3. **上下文泄漏**。工具或钩子派生的后台任务会复制 LangChain 的 runnable config，里面挂着整张图的通道和本次运行对象，
+   任务活多久它们就活多久。修法：Wise 自己的代码都在 `outside_graph()` 里跑，只有模型节点的 `handler` 留在框架的 config 下（好让回调能看到模型调用）。
+4. **框架的全局开关**：LangChain 有全局 LLM 缓存，别处一旦开启，我们的适配器会命中旧回复、跳过真正的模型调用。修法：`BrainChatModel.cache = False`。
+5. **测试看不见的东西守不住**：最初的黄金轨迹看不到“中间件阶段在哪一步运行”，故意把 `after_tools` 在上限那步跳过，所有测试照样通过。
+   给记录器加上阶段事件后，这个变异才被抓住。
+
+### 11. 这一步没做的（下一步）
+
+- 聊天循环的迁移（第二步）；
+- 把 Wise 的阶段换成 LangChain 原生中间件（重试、工具搜索、摘要、HITL 审批）——要先解决语义差异；
+- 检查点 / 线程持久化、原生 ChatOpenAI 模型、流式输出、LangSmith 观测；
+- 默认打开开关、删掉 `_native_loop`——等在真实实例上长期对比一致之后再决定。

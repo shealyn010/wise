@@ -13,13 +13,74 @@ os.environ.setdefault("WISP_DEFER_TOOLS", "0")  # scripted brains call any tool;
 
 from wisp.agent import Agent
 from wisp.brain import SUMMARY_CHECK_PROMPT, BrainReply, DemoBrain, ToolCall
-from wisp.config import Config
+from wisp.config import Config, _bool
 from wisp.connectors import seed
 from wisp.db import DB
 from wisp.events import EventBus
 from wisp.scheduler import Scheduler
 from wisp.sentinel import Sentinel
 from wisp.result_review import REVIEW_PROMPT
+
+# -- background()'s run loop: Agent._native_loop ("legacy") or wisp/lc on LangGraph ("langgraph") ------------
+LOOPS = ("legacy", "langgraph")
+# Tests that fail on the LangGraph loop, as {test id without its loop id: reason}. Fix the cause rather than add
+# one here; it must be empty before the default flips (strict: an entry that starts passing fails the run).
+XFAIL_LANGGRAPH: dict[str, str] = {}
+
+
+def pytest_addoption(parser):
+    parser.addoption("--loop", choices=(*LOOPS, "both"), default=None,
+                     help="background()'s run loop for every test: legacy, langgraph, or both (each test once per "
+                          "loop, ids [legacy]/[langgraph]). Default: langgraph if WISP_LANGGRAPH_LOOP is on, "
+                          "else legacy.")
+
+
+def selected_loop(config) -> str:
+    return config.getoption("--loop") or ("langgraph" if _bool(os.environ.get("WISP_LANGGRAPH_LOOP"), False)
+                                          else "legacy")
+
+
+def _pins_loop(metafunc) -> bool:
+    """A test that parametrizes wise_loop itself picks its own loops (parity: always both; tests/lc: one)."""
+    for m in metafunc.definition.iter_markers("parametrize"):
+        names = m.args[0]
+        if "wise_loop" in ([n.strip() for n in names.split(",")] if isinstance(names, str) else names):
+            return True
+    return False
+
+
+def pytest_generate_tests(metafunc):
+    if selected_loop(metafunc.config) == "both" and "wise_loop" in metafunc.fixturenames \
+            and not _pins_loop(metafunc):
+        metafunc.parametrize("wise_loop", LOOPS, indirect=True)
+
+
+def _without_loop_id(nodeid: str) -> str:
+    base, _, params = nodeid.partition("[")
+    rest = [p for p in params[:-1].split("-") if p != "langgraph"] if params else []
+    return base + (f"[{'-'.join(rest)}]" if rest else "")
+
+
+def pytest_collection_modifyitems(config, items):
+    if not XFAIL_LANGGRAPH:
+        return
+    for item in items:
+        spec = getattr(item, "callspec", None)
+        loop = spec.params.get("wise_loop") if spec and "wise_loop" in spec.params else selected_loop(config)
+        if loop == "langgraph" and (reason := XFAIL_LANGGRAPH.get(_without_loop_id(item.nodeid))):
+            item.add_marker(pytest.mark.xfail(reason=reason, strict=True))
+
+
+@pytest.fixture(autouse=True)
+def wise_loop(request, monkeypatch):
+    """Config reads WISP_LANGGRAPH_LOOP when it is built, so setting it here puts every test on the selected loop
+    without editing the test. Autouse fixtures run before the test's own (cfg, stack); a test that passes
+    langgraph_loop= to Config keeps its own choice."""
+    loop = getattr(request, "param", None) or selected_loop(request.config)
+    if loop not in LOOPS:  # "both" on a test that wasn't parametrized (it can't be: see pytest_generate_tests)
+        raise pytest.UsageError(f"no single loop selected for {request.node.nodeid}")
+    monkeypatch.setenv("WISP_LANGGRAPH_LOOP", "1" if loop == "langgraph" else "0")
+    return loop
 
 
 class ScriptedBrain:
