@@ -46,6 +46,8 @@ class Config:
     # also what the look-back retrieves): off for now, it costs an extra model call per run that went wrong;
     # WISP_REFLECTION=1 turns it on.
     plan_execute: bool = field(default_factory=lambda: _bool(os.environ.get("WISP_PLAN_EXECUTE"), True))
+    # Deferred tools (wisp/middleware/deferred_tools.py): rarely used tool schemas load on demand via tool_search.
+    defer_tools: bool = field(default_factory=lambda: _bool(os.environ.get("WISP_DEFER_TOOLS"), True))
     reflection: bool = field(default_factory=lambda: _bool(os.environ.get("WISP_REFLECTION"), False))
     # The look-back checking the pros and cons of what a chat settled on with web_search: off for now (tokens).
     lookback_search: bool = field(default_factory=lambda: _bool(os.environ.get("WISP_LOOKBACK_SEARCH"), False))

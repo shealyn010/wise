@@ -11,7 +11,6 @@ Events (payload keyword arguments in brackets):
     user_reply     (thread_id, text)              intercept: a handler returning True takes the message
                                                   (the agent then doesn't start a run for it)
     prompt         (background, thread_id)        collect: text blocks appended to the system prompt
-    request        (ctx, request)                 collect: per-request notes (lessons, plans) next to the request
     tool_result    (ctx, name, args, result)      observers: after each tool call
     review         (ctx, accepted, feedback)      observers: the result review's verdict on a draft answer
     run_end        (ctx, kind, outcome, request)  observers (awaited): a chat or background run finished
@@ -20,6 +19,9 @@ Rules:
 - A failing handler is logged and skipped; it never breaks the run or the other handlers.
 - Handlers run in priority order (lower first), then registration order.
 - Registering the same name again replaces the old handler, so re-wiring (tests, reloads) can't double up.
+
+Hooks are for listening. The run's own stages (retries, compaction, tool output, loop detection, plans, lessons)
+are middlewares in wisp/middleware, which run in a fixed order and may change what passes through them.
 """
 from __future__ import annotations
 
@@ -27,7 +29,7 @@ import inspect
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-EVENTS = ("user_message", "user_reply", "prompt", "request", "tool_result", "review", "run_end")
+EVENTS = ("user_message", "user_reply", "prompt", "tool_result", "review", "run_end")
 
 
 @dataclass(order=True)

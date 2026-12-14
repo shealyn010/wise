@@ -9,6 +9,7 @@ import pytest
 # turn them on explicitly (Config(plan_execute=True, reflection=True)).
 os.environ.setdefault("WISP_PLAN_EXECUTE", "0")
 os.environ.setdefault("WISP_REFLECTION", "0")
+os.environ.setdefault("WISP_DEFER_TOOLS", "0")  # scripted brains call any tool; tests of deferral turn it on
 
 from wisp.agent import Agent
 from wisp.brain import SUMMARY_CHECK_PROMPT, BrainReply, DemoBrain, ToolCall
@@ -53,7 +54,7 @@ def calls(*pairs):
 def cfg(tmp_path):
     # Planning and reflection make extra model calls; tests that script replies turn them on explicitly.
     return Config(data_dir=tmp_path, scheduler_enabled=False, allow_private_egress=False, plan_execute=False,
-                  reflection=False)
+                  reflection=False, defer_tools=False)
 
 
 @pytest.fixture(autouse=True)

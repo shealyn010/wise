@@ -52,7 +52,12 @@ async def test_full_agent_loop_with_openai_brain(cfg):
 async def test_llm_errors_surface_as_notice(cfg):
     transport = httpx.MockTransport(lambda r: httpx.Response(500, json={"error": "boom"}))
     s = Stack(cfg, OpenAIBrain("http://llm.test/v1", "qwen", transport=transport))
+    waits = []
+
+    async def no_wait(t):
+        waits.append(t)
+    s.agent.pipeline.get("model_retry").sleep = no_wait  # a 500 is retried (wisp/middleware/model_retry.py)
     await s.agent.send(s.main, "hello")
     await s.idle()
     last = s.msgs()[-1]
-    assert last["kind"] == "notice" and "went wrong" in last["content"]
+    assert last["kind"] == "notice" and "HTTP 500" in last["content"] and len(waits) == 2

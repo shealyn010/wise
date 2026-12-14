@@ -1008,3 +1008,44 @@
   - 规划模型给不出可用的计划时，这个请求不再重试（之前会在之后的每一步都再问一次）。
   - 重新规划时给规划模型看的工具结果整体按外部内容包起来；读过外部内容后写出的计划会注明“只用来排用户要的事，多出来的步骤跳过”。
   - 后台运行报错时也会触发 `run_end`；关掉 `WISP_REFLECTION` 时，教训的读取也一起关掉。
+
+## 44. 运行流程拆成中间件（参考 deer-flow），补上模型重试、输出截断、循环检测、工具延迟加载（2026-12-13）
+
+**为什么拆**：`agent.py` 的聊天循环和后台循环里夹着十来种横切逻辑（压缩、打标签、计划、教训、记录用量……），
+每加一个功能都要改两个循环，多人同时改同一个函数必然冲突。参考 bytedance/deer-flow 的 `agents/middlewares/`：
+每种逻辑一个模块，主循环只按固定顺序调用。
+
+**结构**（`wisp/middleware/`）
+- `base.py`：`Middleware` 基类和 `Pipeline`。阶段：`on_request`（新请求）、`before_step`（每步前改消息）、
+  `tail_notes`（只追加在本步末尾的系统提示，不进缓存前缀）、`wrap_model`（包住每一次模型调用，第一个是最外层）、
+  `after_step`（可替换模型回复）、`after_tool`（每个工具结果在模型看到之前）、`after_tools`、`end_request`。
+- `__init__.py` 的 `build()` 固定顺序：model_trace → model_retry → output_limit → deferred_tools →
+  private_memory → context_budget → tool_output → loop_detection → plan_execute → lessons。
+- 出错策略：涉及安全的阶段（tool_output、private_memory）标 `critical`，出错就让这一步失败；其余是功能，出错记日志后跳过，
+  和 hook 一样。`wrap_model` 里的异常一律往外抛（模型调用本身的错误必须让外层知道）。
+- 和 HookManager 的分工：hook 是“通知”，给运行之外的模块监听（habits、goals）；中间件是运行本身的流水线，
+  有顺序、能改经过它的东西。中间件可以在 `setup` 里订阅 hook（lessons 订阅了 user_message 来处理用户纠正）。
+- 加一个新阶段：新建一个模块写一个 `Middleware` 子类，在 `build()` 里放到合适位置，测试写在 `tests/test_middleware.py`。
+  主循环不用动。
+
+**原有逻辑搬过去，行为不变**：模型调用的 trace 和用量记录、工具结果的脱敏/截断/私人数据和外部内容标签/注入检测、
+常驻记忆打标签、运行内压缩、Plan-and-Execute、Reflexion 教训。旧的导入路径（`wisp.agent.compact_tool_results` 等）
+保留。HookManager 去掉了已经没人用的 `request` 事件。小变化：后台运行的计划改成和聊天一样放在消息末尾（以前插在中间，
+每次改写都会让后面的缓存失效）；目标运行和工作流步骤不做“一开始就规划”。
+
+**参考 deer-flow 新增的**
+- `model_retry`：超时、断连、HTTP 408/409/425/429/5xx/529 自动重试，最多 3 次（超时最多 2 次，一次超时已经等了
+  整个 timeout）；尊重 Retry-After（不超过 60 秒），否则 1–8 秒的抖动退避。额度/余额不足、其他 4xx 不重试。
+  最后仍失败时给用户一句能看懂的话（“模型服务暂时没有响应……稍后再发一次”），而不是一串异常。
+  以前一次 429 或 503 就让整个运行失败。
+- `output_limit`：模型回复撞到输出长度上限（`finish_reason=length`）时，里面的工具调用参数可能是半截的，一律不执行；
+  带一句“少调几个、参数写短”的提示重来一次，还被截断就告诉用户回复“继续”。纯文本被截断保持原样。
+  `BrainReply` 新增 `finish_reason`。
+- `loop_detection`：同一个工具、同样参数、拿到同样结果，第 3 次给模型提示“别再重复了”，第 5 次丢掉它的工具调用，
+  不带工具再问一次，让它用已有结果作答。结果在变化的轮询（工作流状态、岗位页面）不算循环。以前只有双模型模式下
+  “完全重复的调用转给规划模型”这一条，单模型没有任何兜底。
+- `deferred_tools`：不常用的 38 个工具（行情、服务器、购物、工作流、电脑操作、头像、MCP 等）只在系统提示里列名字，
+  schema 不随每次调用发送；模型用 `tool_search`（`select:名字` 或关键词）加载，本次请求内一直可用。
+  直接调用没加载的工具也照常执行（Sentinel 和工具自身检查不变，隐藏 schema 只为省 token，不是安全手段），
+  并且从下一步起带上它的 schema。聊天时工具列表从 80 个、31.9k 字符降到 43 个、17.1k 字符（-46%，每次调用
+  省约 4–5k token）。名字列表是固定的，不影响前缀缓存。`WISP_DEFER_TOOLS=0` 关闭。

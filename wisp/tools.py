@@ -62,6 +62,12 @@ class RunContext:
     force_planner: bool = False  # the user asked for the stronger model for this request ("/pro ...")
     plan: Any = None  # Plan-and-Execute: wisp.planning.Plan for a long request
     plan_tried: bool = False  # the planner was already asked for this request
+    # Middleware state, reset per request (wisp/middleware): deferred tools loaded with tool_search, and loop
+    # detection's (result digest, repeats) by call signature.
+    promoted: set = field(default_factory=set)
+    loop: dict = field(default_factory=dict)
+    loop_note: str = ""
+    loop_stop: bool = False
     lessons: list = field(default_factory=list)  # experience ids shown to this run (judged when it ends)
     problems: list = field(default_factory=list)  # what went wrong (review rejected, step limit, failed steps)
     # Computer control: the latest numbered element list (computer_look / computer_act) and actions taken this run.
@@ -86,6 +92,12 @@ class RunContext:
     workflow_accounted_tokens: int = 0
     request: str = ''
     call_tool: Callable[[str, dict], Awaitable[str]] | None = None  # guarded nested requests, bound by Agent
+
+    def new_request(self) -> None:
+        """A chat run moved on to a new request: per-request state starts over (follow-ups folded into an
+        unanswered request keep it)."""
+        self.plan, self.plan_tried, self.problems, self.lessons = None, False, [], []
+        self.promoted, self.loop, self.loop_note, self.loop_stop = set(), {}, "", False
 
     @property
     def files_dir(self) -> Path:
@@ -352,6 +364,11 @@ async def h_web_fetch(ctx, a):
 async def h_web_search(ctx, a):
     from . import websearch
     return await websearch.search(str(a["query"])[:200], min(max(int(a.get("limit") or 8), 1), 10))
+
+
+async def _h_tool_search(ctx: RunContext, a: dict) -> str:
+    from .middleware.deferred_tools import h_tool_search
+    return await h_tool_search(ctx, a)
 
 
 def search_action(ctx: RunContext, a: dict) -> Action:
@@ -1851,6 +1868,9 @@ def build_tools() -> dict[str, Tool]:
              "get revised.",
              _obj({"step": I, "status": {"type": "string", "enum": ["doing", "done", "failed", "skipped"]},
                    "note": S}, ["step", "status"]), h_plan_update),
+        Tool("tool_search", "Load tools listed under 'More tools' so you can call them: query \"select:name1,name2\" "
+             "for exact names, or English keywords to find matching tools. Returns their descriptions and parameters.",
+             _obj({"query": S}, ["query"]), _h_tool_search),
         Tool("todo_list", "List the user's to-dos (shown on their desktop board).",
              _obj({"include_done": {"type": "boolean"}}), h_todo_list, reads_user_data=True),
         Tool("workflow_create", "Split a request into steps that run in parallel in the background (a DAG). nodes: "

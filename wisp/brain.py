@@ -39,6 +39,8 @@ class BrainReply:
     usage: dict = field(default_factory=dict)
     # How many of the prompt tokens the endpoint served from its prefix cache (part of prompt_tokens, not extra).
     cached_tokens: int = 0
+    # Why the model stopped: "stop", "tool_calls", or "length" when it hit the output limit (wisp/middleware).
+    finish_reason: str = ""
 
 
 SUMMARY_CHARS = 4000
@@ -132,7 +134,8 @@ class OpenAIBrain(Brain):
                                   headers={"Authorization": f"Bearer {self.api_key}"})
             r.raise_for_status()
         data = r.json()
-        msg = data["choices"][0]["message"]
+        choice = data["choices"][0]
+        msg = choice["message"]
         content = re.sub(r"<think>.*?</think>", "", msg.get("content") or "", flags=re.S).strip()
         calls = []
         for tc in msg.get("tool_calls") or []:
@@ -146,7 +149,7 @@ class OpenAIBrain(Brain):
         u = data.get("usage") or {}
         usage = {k: int(u[k]) for k in ("prompt_tokens", "completion_tokens") if isinstance(u.get(k), (int, float))}
         return BrainReply(content, calls, reasoning=reasoning if isinstance(reasoning, str) else "", usage=usage,
-                          cached_tokens=cached_tokens(u))
+                          cached_tokens=cached_tokens(u), finish_reason=str(choice.get("finish_reason") or ""))
 
 
 # =====================================================================================
