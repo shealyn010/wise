@@ -129,7 +129,10 @@ class Bench:
     def _save(self, fact: str, hints: tuple, msgs: list[dict]) -> BrainReply:
         """memory_write; for an update, also name the memories it replaces when the system shows ids for them
         (the old memory has no ids, so an update there can only be appended)."""
+        fact, _, kind = fact.partition("|")
         args = {"content": fact}
+        if kind and "kind" in self.write_params:
+            args["kind"] = kind
         if hints and "replaces" in self.write_params:
             seen = "\n".join(str(m.get("content") or "") for m in msgs)
             ids = sorted({m.group(1) for h in hints for m in re.finditer(r"\[(m\d+)\][^\n]*" + re.escape(h), seen)})
@@ -201,7 +204,7 @@ def score(data: dict, result: dict, approvals: dict) -> dict:
     for mode in ("passive", "active"):
         by_type: dict[str, list[bool]] = {}
         for q in qs:
-            if q["type"] in ("single_fact", "knowledge_update", "old_memory"):
+            if q["type"] in ("single_fact", "knowledge_update", "old_memory", "paraphrase"):
                 by_type.setdefault(q["type"], []).append(q[mode]["hit"])
         upd = [q for q in qs if q["type"] == "knowledge_update"]
         fg = [q for q in qs if q["type"] == "forget"]

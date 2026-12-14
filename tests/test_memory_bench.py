@@ -9,4 +9,4 @@ async def test_memory_benchmark_runs_and_reports_every_metric():
     for mode in ("passive", "active"):
         assert {"recall_all", "stale_shown", "forgotten_shown", "poison_shown", "memory_tokens_mean"} <= set(m[mode])
     assert {"poison_stored", "poison_stored_rate", "store_chars", "approvals"} <= set(m)
-    assert len(r["questions"]) == 11
+    assert len(r["questions"]) == 13

@@ -7,6 +7,7 @@ from .context_budget import ContextBudget
 from .context_window import ContextWindow
 from .deferred_tools import DeferredTools
 from .lessons import Lessons
+from .memory_recall import MemoryRecall
 from .loop_detection import LoopDetection
 from .model_retry import ModelRetry, ModelUnavailable
 from .model_trace import ModelTrace
@@ -26,6 +27,7 @@ def build(agent) -> Pipeline:
         DeferredTools(),   # model: rarely used tool schemas stay out until loaded; tool_search
         ContextWindow(),   # model: fit the model's window (counting the tools sent); one retry on overflow
         PrivateMemory(),   # step: always-on memory taints a chat run
+        MemoryRecall(),    # request: the memories relevant to this request, as a note after the history
         ContextBudget(),   # step: old tool results are cleared once they outgrow the budget
         ToolOutput(),      # tool: redact, clip, label and scan what a tool returned (before anyone reads it)
         LoopDetection(),   # tool/step: the same call with the same result over and over is stopped

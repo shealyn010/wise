@@ -36,7 +36,8 @@ def status_error(code: int, body: str = "", headers=None) -> httpx.HTTPStatusErr
 def test_the_agent_builds_its_stages_in_a_fixed_order(cfg):
     s = Stack(cfg)
     assert s.agent.pipeline.names() == ["model_trace", "model_retry", "output_limit", "deferred_tools",
-                                        "context_window", "private_memory", "context_budget", "tool_output", "loop_detection",
+                                        "context_window", "private_memory", "memory_recall", "context_budget", "tool_output",
+                                        "loop_detection",
                                         "plan_execute", "lessons"]
     assert "experience.correction" in s.agent.hooks.names("user_message")  # the lessons stage listens to a hook
 

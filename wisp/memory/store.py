@@ -100,12 +100,14 @@ class MemoryStore:
         return True
 
     def confirm(self, memory_id: int) -> bool:
-        """The user's OK on a candidate: it becomes active memory the user vouched for."""
+        """The user's OK on a candidate: it becomes active memory. An inference the user vouched for is theirs now
+        (user_confirmed); something from outside content keeps saying so (trust never rises past its origin)."""
         row = self.get(memory_id)
         if not row or row["status"] != "candidate":
             return False
-        self.db.execute("UPDATE memories SET status='active', trust='user_confirmed', updated=? WHERE ns=? AND id=?",
-                        (self.db.clock.now(), self.ns, memory_id))
+        trust = "outside" if row["trust"] == "outside" else "user_confirmed"
+        self.db.execute("UPDATE memories SET status='active', trust=?, updated=? WHERE ns=? AND id=?",
+                        (trust, self.db.clock.now(), self.ns, memory_id))
         self.event("confirmed", memory_id, was=row["trust"])
         return True
 
@@ -165,10 +167,15 @@ class MemoryStore:
         if not self.file or not self.file.exists():
             return 0
         if self.meta("exported_mtime") is None:
+            from .recall import PROFILE_TOKENS, tokens
+            lines = _lines(self.file.read_text(encoding="utf-8"))
+            # A small file was always in the prompt: keep it always-on (profile). A big one is what made every
+            # request expensive: its lines become ordinary memories, recalled when relevant.
+            kind = "profile" if sum(tokens(f"- [m0000] {x}") for x in lines) <= PROFILE_TOKENS else "fact"
             n = 0
-            for line in _lines(self.file.read_text(encoding="utf-8")):
+            for line in lines:
                 if not self.find(line):
-                    self.apply(line, Verdict("active", "legacy", "imported from user.md"))
+                    self.apply(line, Verdict("active", "legacy", "imported from user.md"), kind=kind)
                     n += 1
             self.export()
             return n

@@ -527,6 +527,35 @@ def _judge_one(ctx, store, content, words, msg_ids, a) -> str:
     return f"Saved to memory (m{mid})." if mid else "Already remembered."
 
 
+async def h_memory_search(ctx, a):
+    """Long-term memories and earlier conversations that match the query. Conversation summaries come from their
+    trusted lane only; the untrusted lane (what followed outside content) is shown wrapped as outside content."""
+    from .memory import recall
+    query = str(a.get("query", ""))
+    store = _memory_store(ctx)
+    rows = recall.relevant(store.active(), query, k=8, budget=900)
+    store.touch([r["id"] for r in rows], ctx.run_id, query=query[:120], via="memory_search")
+    out = ["Memories:\n" + ("\n".join(recall.line(r) for r in rows) if rows else "(none match)")]
+    sums = ctx.db.all("SELECT s.thread_id, t.title, s.trusted_summary, s.untrusted_summary FROM thread_summaries s "
+                      "JOIN threads t ON t.id = s.thread_id WHERE s.thread_id != ? ORDER BY s.updated DESC LIMIT 200",
+                      (ctx.thread_id or -1,))
+    # Ranked on both lanes, but each is shown as what it is: `content` here is only for ranking, never printed.
+    docs = [{"id": s["thread_id"], "kind": "", "title": s["title"], "trusted": s["trusted_summary"] or "",
+             "untrusted": s["untrusted_summary"] or "",
+             "content": (s["trusted_summary"] or "") + "\n" + (s["untrusted_summary"] or "")}
+            for s in sums if s["trusted_summary"] or s["untrusted_summary"]]
+    hits = recall.rank(docs, query)[:3]
+    if hits:
+        parts = []
+        for _, d in hits:
+            text = f"Conversation “{d['title']}”: {d['trusted'][:600]}"
+            if d["untrusted"]:
+                text += "\n" + wrap_untrusted("earlier conversation", d["untrusted"][:400])
+            parts.append(text)
+        out.append("Earlier conversations:\n" + "\n\n".join(parts))
+    return "\n\n".join(out)
+
+
 async def h_memory_forget(ctx, a):
     store = _memory_store(ctx)
     ids = store.forget(str(a.get("query", "")), ctx.run_id)
@@ -1928,6 +1957,9 @@ def build_tools() -> dict[str, Tool]:
                   lambda a: f"{'Rewrite' if a.get('mode') == 'replace' else 'Add to'} memory file "
                             f"{a.get('file', 'user.md')}: “{str(a.get('content', ''))[:120]}”"),
              validate=_need_memory_name, write_path=lambda ctx, a: ctx.memory_dir / a.get("file", "user.md")),
+        Tool("memory_search", "Search the user's long-term memories and earlier conversations (e.g. what they said "
+             "about a trip last month). Use it when the memories shown with a request don't cover what you need.",
+             _obj({"query": S}, ["query"]), h_memory_search, reads_user_data=True),
         Tool("memory_forget", "Forget what the user asks you to forget (e.g. 钢琴课): deletes every memory that "
              "mentions it, for good, and keeps it from being saved again.", _obj({"query": S}, ["query"]),
              h_memory_forget,
