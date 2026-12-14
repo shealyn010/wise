@@ -965,14 +965,29 @@ async function renderDrawer() {
     const files = await GET("/api/memory");
     const current = S.memFile || "user.md";
     const f = await GET(`/api/memory/${current}`);
+    let panel = "";
+    if (current === "user.md") {  // the structured view of long-term memory (wisp/memory)
+      const [waiting, active, stats] = await Promise.all([GET("/api/memories?status=candidate"), GET("/api/memories"), GET("/api/memories/stats")]);
+      const TRUST = { user_said: "you said it", user_confirmed: "you confirmed", inferred: "inferred", outside: "from outside content", legacy: "older memory" };
+      const row = (m, wait) => `<div class="act"><span><b>m${m.id}</b> ${esc(m.content)} <span class="badge">${esc(TRUST[m.trust] || m.trust)}</span>${m.kind === "profile" ? ` <span class="badge">profile</span>` : ""}
+        <span class="faint">${m.source_title ? `· from “${esc(m.source_title)}”` : ""}${m.last_used ? ` · last used ${agoText(m.last_used)}` : ""}${wait ? ` · ${esc(m.reason)}` : ""}</span></span>
+        <span>${wait ? `<button data-mconfirm="${m.id}">Keep</button> ` : ""}<button data-mdel="${m.id}">${wait ? "Discard" : "Forget"}</button></span></div>`;
+      const blocked = Object.entries(stats.rejected_by_reason || {});
+      panel = `<h3 style="margin-bottom:6px">Waiting for your OK</h3>${waiting.length ? waiting.map((m) => row(m, true)).join("") : `<p class="faint">Nothing waiting.</p>`}
+        <h3 style="margin:16px 0 6px">What ${esc(S.profile.name)} remembers (${active.length})</h3>${active.length ? active.slice(0, 60).map((m) => row(m, false)).join("") : `<p class="faint">No memories yet.</p>`}
+        ${blocked.length ? `<h3 style="margin:16px 0 6px">Blocked from memory</h3>${blocked.map(([r, n]) => `<div class="act"><span>${esc(r)}</span><span class="badge">${n}</span></div>`).join("")}` : ""}
+        <h3 style="margin:16px 0 6px">Edit as text</h3>`;
+    }
     body.innerHTML = `<p class="faint">These files are ${esc(S.profile.name)}'s memory and personality. Edit them directly; changes apply to the next thing it does.</p>
-      <div class="chips">${files.map((x) => `<button data-mem="${x.name}" class="${x.name === current ? "on" : ""}">${esc(MEM_LABELS[x.name] || x.name)}</button>`).join("")}</div>
+      ${panel}<div class="chips">${files.map((x) => `<button data-mem="${x.name}" class="${x.name === current ? "on" : ""}">${esc(MEM_LABELS[x.name] || x.name)}</button>`).join("")}</div>
       <div class="mem"><textarea id="mem-text" aria-label="Memory file ${esc(current)}">${esc(f.content)}</textarea></div>
       <div class="row" style="margin-top:8px"><button class="primary" id="mem-save">Save ${esc(current)}</button></div>`;
     body.onclick = async (e) => {
       const b = e.target.closest("button");
       if (b?.dataset.mem) { S.memFile = b.dataset.mem; renderDrawer(); }
       if (b?.id === "mem-save") { await api("PUT", `/api/memory/${current}`, { content: $("#mem-text").value }); toast("Memory saved"); }
+      if (b?.dataset.mconfirm) { await api("POST", `/api/memories/${b.dataset.mconfirm}/confirm`); toast("Memory kept"); renderDrawer(); }
+      if (b?.dataset.mdel) { await api("DELETE", `/api/memories/${b.dataset.mdel}`); toast("Memory forgotten"); renderDrawer(); }
     };
   }
 }

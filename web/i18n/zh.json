@@ -350,6 +350,20 @@
     "Mark done": "标记完成",
     "Meet your agent": "认识你的代理",
     "Memory saved": "记忆已保存",
+    "Memory kept": "已保留这条记忆",
+    "Memory forgotten": "已忘掉这条记忆",
+    "Waiting for your OK": "等你确认",
+    "Blocked from memory": "被拦下、没有记住的",
+    "Edit as text": "按文本编辑",
+    "Keep": "保留",
+    "Discard": "不要",
+    "Forget": "忘掉",
+    "No memories yet.": "还没有记忆。",
+    "you said it": "你说过",
+    "you confirmed": "你确认过",
+    "inferred": "推断",
+    "from outside content": "来自外部内容",
+    "older memory": "早期记忆",
     "Name": "名称",
     "Needs your OK": "需要你的批准",
     "Network": "网络",
@@ -1086,6 +1100,10 @@
     [
       "Choose which services (.+) can reach\\. You decide what it may read and what it may change in Settings\\.",
       "选择 $1 可以连接哪些服务。它能读取什么、能修改什么，在「设置」里由你决定。"
+    ],
+    [
+      "What (.+) remembers \\((\\d+)\\)",
+      "$1 记得的事（$2 条）"
     ],
     [
       "How (.+) looks, sounds and how often it speaks up on its own\\.",

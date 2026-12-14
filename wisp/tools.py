@@ -534,6 +534,7 @@ async def h_memory_search(ctx, a):
     query = str(a.get("query", ""))
     store = _memory_store(ctx)
     rows = recall.relevant(store.active(), query, k=8, budget=900)
+    rows += recall.relevant(store.list("archived"), query, k=3, budget=300)  # out of the prompt, not forgotten
     store.touch([r["id"] for r in rows], ctx.run_id, query=query[:120], via="memory_search")
     out = ["Memories:\n" + ("\n".join(recall.line(r) for r in rows) if rows else "(none match)")]
     sums = ctx.db.all("SELECT s.thread_id, t.title, s.trusted_summary, s.untrusted_summary FROM thread_summaries s "

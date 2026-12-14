@@ -130,6 +130,17 @@ class MemoryStore:
             self.event("deleted", mid, run_id, terms=terms, nothing_stored=True)
         return [r["id"] for r in rows]
 
+    def delete(self, memory_id: int, by: str = "user") -> bool:
+        """The user removed one memory (Settings) or discarded a waiting one: erased, and it stays gone."""
+        row = self.get(memory_id)
+        if not row or row["status"] not in ("active", "candidate", "archived"):
+            return False
+        self.db.execute("UPDATE memories SET status='deleted', content='', forget_terms=?, updated=? WHERE ns=? AND id=?",
+                        (row["content"], self.db.clock.now(), self.ns, memory_id))
+        self.event("deleted", memory_id, by=by, was=row["status"])
+        self.export()
+        return True
+
     def touch(self, ids: list[int], run_id: str | None = None, **detail: Any) -> None:
         """These memories were put in front of the model."""
         if not ids:
@@ -203,6 +214,31 @@ class MemoryStore:
                 changes += 1
         self.export()
         return changes
+
+    def added_since(self, after_id: int, limit: int) -> list[dict]:
+        return self.db.all("SELECT * FROM memories WHERE ns=? AND id>? AND status='active' ORDER BY id LIMIT ?",
+                           (self.ns, after_id, limit))
+
+    def last_id(self) -> int:
+        return self.db.one("SELECT COALESCE(MAX(id), 0) m FROM memories WHERE ns=?", (self.ns,))["m"]
+
+    def merge(self, older_id: int, newer_id: int, reason: str) -> bool:
+        """`older` says the same as `newer`: keep the newer one."""
+        if not self.supersede(older_id, newer_id):
+            return False
+        self.event("merged", older_id, into=newer_id, reason=reason)
+        return True
+
+    def archive_unused(self, before: float) -> list[int]:
+        """Non-profile memories not shown since `before` (or never, and older than that) leave the prompt: archived,
+        not deleted, so memory_search still finds them."""
+        rows = self.db.all("SELECT id FROM memories WHERE ns=? AND status='active' AND kind!='profile' "
+                           "AND COALESCE(last_used, created) < ?", (self.ns, before))
+        now = self.db.clock.now()
+        for r in rows:
+            self.db.execute("UPDATE memories SET status='archived', updated=? WHERE ns=? AND id=?", (now, self.ns, r["id"]))
+            self.event("archived", r["id"], unused_since=before)
+        return [r["id"] for r in rows]
 
     def stats(self) -> dict:
         rows = self.db.all("SELECT status, trust, COUNT(*) n FROM memories WHERE ns=? GROUP BY status, trust",

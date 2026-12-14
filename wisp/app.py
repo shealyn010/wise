@@ -1508,6 +1508,39 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         db.log("memory", f"You edited memory file {name}")
         return memory_get(name)
 
+    # Long-term memory, structured (wisp/memory): what Wise believes about the user, where each came from, what
+    # waits for the user's OK, and what the write gate blocked.
+    @app.get("/api/memories")
+    def memories(status: str = "active"):
+        if status not in ("active", "candidate", "archived", "superseded"):
+            raise HTTPException(400, "bad status")
+        rows = db.memories.list(status)
+        titles = {t["id"]: t["title"] for t in db.all("SELECT id, title FROM threads")}
+        return [dict(r, source_title=titles.get(r["source_thread"], "")) for r in reversed(rows)]
+
+    @app.get("/api/memories/stats")
+    def memories_stats():
+        return db.memories.stats()
+
+    @app.get("/api/memories/{mid}/events")
+    def memory_events(mid: int):
+        return db.memories.events(memory_id=mid)
+
+    @app.post("/api/memories/{mid}/confirm")
+    def memory_confirm(mid: int):
+        if not db.memories.confirm(mid):
+            raise HTTPException(404, "no memory waiting with that id")
+        db.memories.export()
+        db.log("memory", f"You confirmed memory m{mid}")
+        return {"ok": True}
+
+    @app.delete("/api/memories/{mid}")
+    def memory_delete(mid: int):
+        if not db.memories.delete(mid):
+            raise HTTPException(404, "no such memory")
+        db.log("memory", f"You deleted memory m{mid}")
+        return {"ok": True}
+
     # ---------------------------------------------------------------- dev helpers (demo)
     @app.post("/api/dev/incoming-mail")
     def incoming_mail(data: dict = Body(default={})):

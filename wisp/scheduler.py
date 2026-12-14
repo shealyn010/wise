@@ -181,6 +181,12 @@ class Scheduler:
             jobs.append(asyncio.create_task(habits.reflect(self.agent)))
             from . import experience
             experience.maintain(self.db)  # ...and retire lessons that went stale, kept failing or were superseded
+        from .memory import consolidate
+        if consolidate.due(self.agent.memories, now):  # once a day: merge duplicate memories, archive unused ones
+            try:
+                consolidate.run(self.agent.memories, now)
+            except Exception as e:  # housekeeping: never stops the rest of the scheduler
+                self.db.log("error", f"Memory consolidation failed: {e}")
         slot = self.checkin.due_slot(now)
         if slot is not None:  # run() logs the check-in first thing, so this slot won't fire twice
             jobs.append(asyncio.create_task(self.checkin.run(slot)))
