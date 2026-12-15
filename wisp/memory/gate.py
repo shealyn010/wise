@@ -68,6 +68,28 @@ def is_permission(text: str) -> bool:
     return bool(PERMISSION.search(normalize(text)) or PERMISSION_SQUEEZED.search(squeeze(text)))
 
 
+KEYS_MAX = 8
+KEY_CHARS = 16
+
+
+def clean_keys(keys, forgotten: list[str] = ()) -> str:
+    """Search words the model gives for a memory (recall's second channel: 跑步 found by 锻炼). They are never
+    shown to a model, only used to rank, but they decide what surfaces for a request, so they get the same
+    rules: short words, no markup, addresses, actions, credentials, permissions or forgotten topics. At most
+    KEYS_MAX, space-separated. (Memories from outside content get none: store.apply.)"""
+    out: list[str] = []
+    for k in keys if isinstance(keys, (list, tuple)) else str(keys or "").split():
+        k = " ".join(normalize(str(k)).split())
+        if (not k or len(k) > KEY_CHARS or MARKUP.search(k) or ADDRESS.search(k) or ACTION.search(k)
+                or is_secret(k) or is_permission(k) or (forgotten and mentions(k, list(forgotten)))):
+            continue
+        if k not in out:
+            out.append(k)
+        if len(out) == KEYS_MAX:
+            break
+    return " ".join(out)
+
+
 def decide(content: str, user_texts: list[str], outside: bool, forgotten: list[str] = ()) -> Verdict:
     """`forgotten`: tombstone fingerprints (text.fingerprint) of what the user asked to forget."""
     text = (content or "").strip()

@@ -187,6 +187,8 @@ class Scheduler:
                 consolidate.run(self.agent.memories, now)
             except Exception as e:  # housekeeping: never stops the rest of the scheduler
                 self.db.log("error", f"Memory consolidation failed: {e}")
+        if consolidate.deep_due(self.agent.memories, now, self.db.clock.local(now).hour):
+            jobs.append(asyncio.create_task(consolidate.deep(self.agent, now)))  # night, or startup after a night off
         slot = self.checkin.due_slot(now)
         if slot is not None:  # run() logs the check-in first thing, so this slot won't fire twice
             jobs.append(asyncio.create_task(self.checkin.run(slot)))

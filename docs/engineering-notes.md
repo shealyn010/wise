@@ -1088,3 +1088,22 @@
   - 投毒内容写进记忆：4/4 和 2/4 → 0。
 
   学习笔记见 `docs/learning-memory.md`，按业务视角写的记录见 `docs/memory-project-log.md`。
+
+## 47. 记忆的多路召回（RRF）和夜间模型整理（2026-12-14）
+
+- **检索词**：memory_write 新增 `keys` 参数，存在 `memories.search_keys` 列，有迁移。
+  - 清洗规则在 `gate.clean_keys`；
+  - 外部来源（trust=outside）的记忆不收检索词；
+  - `_erase` 时一起清空。
+- **召回**：`recall.channels` 分三路，由 `recall.fuse` 合并（RRF，k=60）：
+  - 原文 BM25；
+  - 检索词 BM25，只用两字词和英文词（`grams(singles=False)`）；
+  - 上下文：用户前两句话，权重 0.5，最多 2 条；中间件 `memory_recall._context` 负责取。
+- **夜间整理**：`consolidate.deep`。
+  - 调用时机由 `deep_due` 决定：本地 2–6 点，或超过 36 小时没跑过（启动时补跑），并且要有新记忆或缺检索词的记忆；
+  - 用 summary brain（DeepSeek 下是 flash），用量记在 `brain_usage` 的 role=memory_deep；
+  - 模型的提议由 `apply_deep` 按规则核对，每晚最多 10 条；
+  - 事件：deep_pass / merged(via=deep_pass) / replace_refused / keys_set。
+- **评测**：只能靠检索找到的换说法题 0/3 → 2/3；整体召回 0.769 → 0.923；记忆 token ≈107 → ≈112（`evals/memory/step6_newdata.json`、`step7.json`）。
+- **parity goldens**：重新录制了，只有 tools_sha 变了（memory_write 的 schema 多了 keys）。
+

@@ -96,11 +96,12 @@ def chars(text: str) -> set[str]:
     return {c for c in CJK.findall(text or "") if c not in FILLER}
 
 
-def grams(text: str) -> list[str]:
-    """Terms for ranking: CJK character pairs (and single characters) plus Latin words."""
+def grams(text: str, singles: bool = True) -> list[str]:
+    """Terms for ranking: CJK character pairs (and single characters, unless singles=False) plus Latin words."""
     out: list[str] = []
     for run in re.findall(r"[㐀-鿿]+", text or ""):
-        out.extend(c for c in run if c not in FILLER)
+        if singles:
+            out.extend(c for c in run if c not in FILLER)
         out.extend(run[i:i + 2] for i in range(len(run) - 1))
     out.extend(latin(text))
     return out

@@ -169,7 +169,7 @@ CREATE TABLE IF NOT EXISTS memories (
     status TEXT NOT NULL DEFAULT 'active', trust TEXT NOT NULL, confidence REAL NOT NULL DEFAULT 1.0,
     source_thread INTEGER, source_msgs TEXT NOT NULL DEFAULT '[]', supersedes INTEGER, reason TEXT NOT NULL DEFAULT '',
     forget_terms TEXT NOT NULL DEFAULT '', created REAL NOT NULL, updated REAL NOT NULL, last_used REAL,
-    use_count INTEGER NOT NULL DEFAULT 0
+    use_count INTEGER NOT NULL DEFAULT 0, search_keys TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS ix_memories_ns ON memories(ns, status);
 CREATE TABLE IF NOT EXISTS memory_events (
@@ -335,6 +335,8 @@ class DB:
         with self._lock:
             self._conn.executescript(SCHEMA)
             for ddl in ("ALTER TABLE threads ADD COLUMN tainted INTEGER NOT NULL DEFAULT 0",
+                        # memory recall, second channel: words the model gave for finding a memory (never shown)
+                        "ALTER TABLE memories ADD COLUMN search_keys TEXT NOT NULL DEFAULT ''",
                         "ALTER TABLE workflows ADD COLUMN request TEXT NOT NULL DEFAULT ''",
                         "ALTER TABLE workflows ADD COLUMN final_result TEXT NOT NULL DEFAULT ''",
                         "ALTER TABLE workflows ADD COLUMN review_tokens INTEGER NOT NULL DEFAULT 0",

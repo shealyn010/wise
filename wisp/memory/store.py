@@ -24,7 +24,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .gate import Verdict, is_secret
+from .gate import Verdict, clean_keys, is_secret
 from .text import fingerprint, squeeze
 
 DEFAULT_NS = "local:default"
@@ -72,8 +72,11 @@ class MemoryStore:
 
     # -- writes ------------------------------------------------------------------------------------------
     def apply(self, content: str, verdict: Verdict, kind: str = "fact", source_thread: int | None = None,
-              source_msgs: list[int] = (), replaces: list[int] = (), run_id: str | None = None) -> int | None:
-        """Store a proposal the gate has judged. Returns the id, or None when rejected or already known."""
+              source_msgs: list[int] = (), replaces: list[int] = (), run_id: str | None = None,
+              keys=()) -> int | None:
+        """Store a proposal the gate has judged. Returns the id, or None when rejected or already known.
+        `keys`: the model's search words for it (gate.clean_keys). A memory from outside content gets none: words
+        written under an email's influence could make it surface for every request."""
         content = " ".join((content or "").split())  # one line: a line break would split it in user.md
         if verdict.status == "reject":
             self.event("rejected", run_id=run_id, reason=verdict.reason,
@@ -84,8 +87,9 @@ class MemoryStore:
             return None
         now = self.db.clock.now()
         kind = kind if kind in KINDS else "fact"
+        search_keys = "" if verdict.trust == "outside" else clean_keys(keys, self.forgotten_terms())
         mid = self.db.insert("memories", ns=self.ns, kind=kind, content=content, status=verdict.status,
-                             trust=verdict.trust, source_thread=source_thread,
+                             trust=verdict.trust, source_thread=source_thread, search_keys=search_keys,
                              source_msgs=json.dumps(list(source_msgs)), reason=verdict.reason,
                              created=now, updated=now)
         self.event("added" if verdict.status == "active" else "candidate", mid, run_id, trust=verdict.trust,
@@ -120,6 +124,19 @@ class MemoryStore:
                         (self.db.clock.now(), self.ns, old_id))
         self.db.execute("UPDATE memories SET supersedes=? WHERE ns=? AND id=?", (old_id, self.ns, new_id))
         self.event("superseded", old_id, run_id, by=new_id)
+        return True
+
+    def set_keys(self, memory_id: int, keys, run_id: str | None = None, **detail: Any) -> bool:
+        """Search words for an existing memory (the nightly pass fills them in for memories that have none)."""
+        row = self.get(memory_id)
+        if not row or row["status"] not in ("active", "archived") or row["trust"] == "outside":
+            return False
+        cleaned = clean_keys(keys, self.forgotten_terms())
+        if not cleaned:
+            return False
+        self.db.execute("UPDATE memories SET search_keys=?, updated=? WHERE ns=? AND id=?",
+                        (cleaned, self.db.clock.now(), self.ns, memory_id))
+        self.event("keys_set", memory_id, run_id, count=len(cleaned.split()), **detail)
         return True
 
     def confirm(self, memory_id: int) -> bool:
@@ -157,7 +174,7 @@ class MemoryStore:
         return [r["id"] for r in rows]
 
     def _erase(self, row: dict, prints: str, run_id: str | None, **detail: Any) -> None:
-        self.db.execute("UPDATE memories SET status='deleted', content='', forget_terms=?, updated=? "
+        self.db.execute("UPDATE memories SET status='deleted', content='', search_keys='', forget_terms=?, updated=? "
                         "WHERE ns=? AND id=?", (prints, self.db.clock.now(), self.ns, row["id"]))
         self.event("deleted", row["id"], run_id, was=row["status"], **detail)
 

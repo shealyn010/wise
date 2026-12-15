@@ -10,7 +10,21 @@ Two layers, after openJiuwen's L3 (profile, loaded first) and L2 (structured mem
   request's own memories never change the cached prefix.
 
 deer-flow injects the most *confident* facts up to a budget; ranking by relevance to the request is the fix its
-critics point out. Embeddings would rank paraphrases better: left as an option until the benchmark shows a need.
+critics point out.
+
+Hybrid recall: one ranking can't catch everything, so several rank independently and their lists are fused with
+Reciprocal Rank Fusion (RRF, Cormack et al. 2009: score = sum of w / (60 + rank)). RRF uses only ranks, so channels
+whose scores aren't comparable (BM25 over text vs over a few words) combine without tuning.
+- content: BM25 of the request against the memory's own text (literal matches: names, 花生, 朵朵);
+- keys:    BM25 against the search words the model gave when it wrote the memory (运动 锻炼 exercise for
+           "周末去西湖边跑步"): the model's own understanding, written once at write time, so a paraphrase
+           ("锻炼方式") finds it with no embedding model and no extra call per request. Pairs and words only:
+           single characters across a few keywords are mostly noise;
+- context: the user's previous messages in the conversation, at half weight and at most CONTEXT_TOP rows, so a
+           follow-up ("那她呢") still finds what the conversation is about.
+Each channel keeps only its own matches above FLOOR of its best, so a channel with nothing real adds nothing.
+An embedding channel would plug in the same way (a ranked list); DeepSeek's API has no embedding endpoint, and a
+local model is a dependency this doesn't need yet.
 """
 from __future__ import annotations
 
@@ -22,7 +36,10 @@ from .text import grams
 PROFILE_TOKENS = 400   # always-on part
 RECALL_TOKENS = 500    # per-request part
 TOP_K = 6
-FLOOR = 0.35           # a match must score at least this share of the best match
+FLOOR = 0.35           # a match must score at least this share of its channel's best match
+RRF_K = 60
+CONTEXT_WEIGHT = 0.5
+CONTEXT_TOP = 2
 
 
 def tokens(text: str) -> int:
@@ -53,12 +70,12 @@ def profile(rows: list[dict], budget: int = PROFILE_TOKENS) -> list[dict]:
     return out
 
 
-def rank(rows: list[dict], query: str) -> list[tuple[float, dict]]:
-    """BM25 (k1=1.2, b=0.75) of each row against the query."""
-    q = Counter(grams(query))
+def rank(rows: list[dict], query: str, field: str = "content", singles: bool = True) -> list[tuple[float, dict]]:
+    """BM25 (k1=1.2, b=0.75) of each row's `field` against the query."""
+    q = Counter(grams(query, singles))
     if not q or not rows:
         return []
-    docs = [Counter(grams(r["content"])) for r in rows]
+    docs = [Counter(grams(r.get(field) or "", singles)) for r in rows]
     n = len(docs)
     avg = sum(sum(d.values()) for d in docs) / n or 1
     df = Counter(g for d in docs for g in d)
@@ -78,16 +95,38 @@ def rank(rows: list[dict], query: str) -> list[tuple[float, dict]]:
     return out
 
 
-def relevant(rows: list[dict], query: str, exclude: set[int] = frozenset(), k: int = TOP_K,
-             budget: int = RECALL_TOKENS) -> list[dict]:
-    ranked = [(s, r) for s, r in rank([r for r in rows if r["id"] not in exclude], query)]
+def matches(ranked: list[tuple[float, dict]]) -> list[dict]:
+    """A channel's rows scoring at least FLOOR of its best."""
     if not ranked:
         return []
     best = ranked[0][0]
+    return [r for score, r in ranked if score >= best * FLOOR]
+
+
+def fuse(channels: list[tuple[float, list[dict]]]) -> list[dict]:
+    """Reciprocal Rank Fusion of ranked lists: (weight, rows best first) -> rows best first."""
+    score: dict[int, float] = {}
+    rows: dict[int, dict] = {}
+    for weight, ranked in channels:
+        for i, r in enumerate(ranked):
+            score[r["id"]] = score.get(r["id"], 0.0) + weight / (RRF_K + i + 1)
+            rows[r["id"]] = r
+    return [rows[i] for i in sorted(score, key=lambda i: (-score[i], -i))]
+
+
+def channels(rows: list[dict], query: str, context: str = "") -> list[tuple[float, list[dict]]]:
+    out = [(1.0, matches(rank(rows, query))),
+           (1.0, matches(rank(rows, query, "search_keys", singles=False)))]
+    if context.strip():
+        out.append((CONTEXT_WEIGHT, matches(rank(rows, context))[:CONTEXT_TOP]))
+    return out
+
+
+def relevant(rows: list[dict], query: str, exclude: set[int] = frozenset(), k: int = TOP_K,
+             budget: int = RECALL_TOKENS, context: str = "") -> list[dict]:
+    pool = [r for r in rows if r["id"] not in exclude]
     out, used = [], 0
-    for s, r in ranked[:k]:
-        if s < best * FLOOR:
-            break
+    for r in fuse(channels(pool, query, context))[:k]:
         t = tokens(line(r))
         if used + t > budget:
             break

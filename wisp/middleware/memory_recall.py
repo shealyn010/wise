@@ -20,7 +20,7 @@ class MemoryRecall(Middleware):
         store = self.agent.memories
         rows = store.active()
         shown = {r["id"] for r in recall.profile(rows)}
-        found = recall.relevant(rows, request or "", exclude=shown)
+        found = recall.relevant(rows, request or "", exclude=shown, context=self._context(ctx, request or ""))
         if not found:
             return None
         if not ctx.tainted:
@@ -29,3 +29,13 @@ class MemoryRecall(Middleware):
             self.agent._mark_untrusted(ctx)
         store.touch([r["id"] for r in found], ctx.run_id, query=(request or "")[:120])
         return recall.note(found)
+
+    def _context(self, ctx, request: str) -> str:
+        """The user's previous messages in this conversation (recall's context channel): a follow-up like
+        "那她呢" has little to match on its own. Only the user's own messages."""
+        if ctx.thread_id is None:
+            return ""
+        rows = self.agent.db.all("SELECT content FROM messages WHERE thread_id=? AND role='user' AND kind='text' "
+                                 "ORDER BY id DESC LIMIT 4", (ctx.thread_id,))
+        earlier = [r["content"] for r in rows if r["content"] and r["content"] not in request][:2]
+        return "\n".join(c[:300] for c in earlier)

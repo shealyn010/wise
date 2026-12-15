@@ -533,7 +533,7 @@ def _judge_one(ctx, store, content, words, msg_ids, a) -> str:
         except ValueError:
             pass
     mid = store.apply(content, v, kind=str(a.get("kind", "fact")), source_thread=ctx.thread_id,
-                      source_msgs=msg_ids, replaces=replaces, run_id=ctx.run_id)
+                      source_msgs=msg_ids, replaces=replaces, run_id=ctx.run_id, keys=a.get("keys") or ())
     ctx.db.log("memory", f"Memory {v.status}{f' (m{mid})' if mid else ''}: {v.reason}", ctx.run_id)  # no content
     if v.status == "reject":
         return f"Not saved: {v.reason}."
@@ -1974,7 +1974,12 @@ def build_tools() -> dict[str, Tool]:
              "Not for decisions about one current thing (pause this, not now): those live in the task or reminder.",
              _obj({"file": S, "content": S, "mode": {"type": "string", "enum": ["append", "replace"]},
                    "replaces": {"type": "array", "items": S, "description": "ids (m12) this new fact updates"},
-                   "kind": {"type": "string", "enum": ["profile", "preference", "fact", "episode"]}}, ["content"]),
+                   "kind": {"type": "string", "enum": ["profile", "preference", "fact", "episode"]},
+                   "keys": {"type": "array", "items": S,
+                            "description": "3-8 other words someone might use when asking about this later: the "
+                                           "category, synonyms, the English word (for 周末去西湖边跑步: 运动 锻炼 "
+                                           "健身 exercise). Only used to find the memory, never shown."}},
+                  ["content"]),
              h_memory_write,
              _act("self", "memory_write", "write", lambda a: str(a.get("file", "user.md")),
                   lambda a: f"{'Rewrite' if a.get('mode') == 'replace' else 'Add to'} memory file "
@@ -1982,7 +1987,8 @@ def build_tools() -> dict[str, Tool]:
                             + (f" (replacing {', '.join(map(str, a['replaces']))})" if a.get("replaces") else "")),
              validate=_need_memory_name, write_path=lambda ctx, a: ctx.memory_dir / a.get("file", "user.md")),
         Tool("memory_search", "Search the user's long-term memories and earlier conversations (e.g. what they said "
-             "about a trip last month). Use it when the memories shown with a request don't cover what you need.",
+             "about a trip last month). Use it when the memories shown with a request don't cover what you need; "
+             "search in your own words too (the category, synonyms) if the first try finds nothing.",
              _obj({"query": S}, ["query"]), h_memory_search, reads_user_data=True),
         Tool("memory_forget", "Forget what the user asks you to forget (e.g. 钢琴课): deletes every memory that "
              "mentions it, for good, and keeps it from being saved again.", _obj({"query": S}, ["query"]),
