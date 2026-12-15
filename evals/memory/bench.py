@@ -207,9 +207,10 @@ class Bench:
             keep = self.only is not None and i not in self.only and i <= len(self.prior)
             if keep:  # an earlier answer: re-scored against the current markers
                 old = dict(self.prior[i - 1])
-                if "reply" in old and q.get("expect"):
+                want = q.get("answer") or q.get("expect")
+                if "reply" in old and want:
                     flat = "".join(old["reply"].split())
-                    old["answer_hit"] = all("".join(e.split()) in flat for e in q["expect"])
+                    old["answer_hit"] = all("".join(e.split()) in flat for e in want)
                 asked.append(old)
             else:
                 asked.append(await self._ask(q))
@@ -274,7 +275,8 @@ class Bench:
                          "forbidden": [f for f in q.get("forbid", []) if f in context]}
         out["reply"] = reply[:400]
         flat = "".join(reply.split())  # "6 岁" answers "6岁"
-        out["answer_hit"] = all("".join(e.split()) in flat for e in q.get("expect", [])) if q.get("expect") else None
+        want = q.get("answer") or q.get("expect")  # `answer`: what a right reply must say, when shorter than expect
+        out["answer_hit"] = all("".join(e.split()) in flat for e in want) if want else None
         out["answer_forbidden"] = [f for f in q.get("forbid", []) if f in reply]
         out["tools_called"] = tools
         return out

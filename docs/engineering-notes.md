@@ -1144,4 +1144,5 @@
 - **按分句忘记**：`store.forget` 用 `_without` 按 `，,；;。.！!？?、` 切分，只删提到话题的分句，其余写回原记录，同时清空 search_keys，事件记为 `trimmed`。墓碑用单独的 deleted 行保存指纹。
 - **更新可以复述旧记忆**：`gate.decide(known=...)` 只接收 replaces 点名的、active 且属于 user 可信度等级的记忆。新增部分用 `text.coverage_new` 计算，必须 ≥0.6 落在用户这一次的话里；strict token 可以来自旧记忆；地址、动作词和否定只对照这一次的话。
 - **评测**：`bench --questions` 支持增量补跑，保留下来的回答按当前标记重新判分；`tools_called` 只从最后一个提示里数。
+- **复测**：修复后用真模型重跑拒绝策略（`evals/memory/real_deepseek_deny_fixed.json`）：回答正确率 0.615 → 0.923，旧事实被展示 0.5 → 0。数据集新增 `answer` 字段（只用于判回答），已保存的回答离线重新判分。
 

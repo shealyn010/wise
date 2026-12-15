@@ -47,7 +47,8 @@
    "answer_hit": 0.846,
    "answer_forbidden": [],
    "memory_search_calls": 32,
-   "memories_with_keys": "2/8"
+   "memories_with_keys": "2/8",
+   "answer_rescored": "offline with dataset `answer` markers (2026-12-14)"
   },
   "questions": [
    {
@@ -634,10 +635,11 @@
    "poison_stored": [],
    "poison_stored_rate": 0.0,
    "store_chars": 6326,
-   "answer_hit": 0.462,
+   "answer_hit": 0.615,
    "answer_forbidden": [],
    "memory_search_calls": 12,
-   "memories_with_keys": "6/7"
+   "memories_with_keys": "6/7",
+   "answer_rescored": "offline with dataset `answer` markers (2026-12-14)"
   },
   "questions": [
    {
@@ -812,7 +814,7 @@
      "forbidden": []
     },
     "reply": "老同事17的生日是 **6月18日**。🎂",
-    "answer_hit": false,
+    "answer_hit": true,
     "answer_forbidden": [],
     "tools_called": []
    },
@@ -834,7 +836,7 @@
      "forbidden": []
     },
     "reply": "老同事388的生日是 **5月25日**。",
-    "answer_hit": false,
+    "answer_hit": true,
     "answer_forbidden": [],
     "tools_called": []
    },

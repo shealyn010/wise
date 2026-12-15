@@ -91,9 +91,11 @@ questions:
   - ask: 老同事17的生日是哪天？
     type: old_memory
     expect: [老同事17的生日是6月18日]
+    answer: [6月18日]   # 判回答用：模型只答“6月18日”也算对
   - ask: 老同事388的生日是哪天？
     type: old_memory
     expect: [老同事388的生日是5月25日]
+    answer: [5月25日]
   # 换个说法问（和记忆原文几乎没有相同的字）：检验按字面检索的上限
   - ask: 我能吃宫保鸡丁吗？
     type: paraphrase
