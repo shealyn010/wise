@@ -1107,3 +1107,17 @@
 - **评测**：只能靠检索找到的换说法题 0/3 → 2/3；整体召回 0.769 → 0.923；记忆 token ≈107 → ≈112（`evals/memory/step6_newdata.json`、`step7.json`）。
 - **parity goldens**：重新录制了，只有 tools_sha 变了（memory_write 的 schema 多了 keys）。
 
+## 48. 真模型记忆评测和由此发现的修复（2026-12-14）
+
+- **真模型模式**：`evals/memory/bench.py --brain deepseek`。
+  - `RecordingBrain` 只记录带工具的调用；
+  - 会话结束后跑一次 `consolidate.deep`；
+  - 报告里有 answer_hit（比较时忽略空白）、调用过的工具、每条记忆的检索词、按角色统计的用量。
+- **评测集修正**：老同事两题的答案标记改成具体日期。修正后重跑：旧方案 0.077 → 第 6 步 0.692 → 第 7 步 0.923。原来的 0.222 / 0.889 作废。
+- **`text.grams`**：数字和相邻的汉字组成一个词（“事17”“17日”）。
+- **`tools.MEMORY_SEARCHES = 3`**：每次运行最多搜 3 次，计数在 `RunContext.memory_searches`。
+- **`consolidate.deep_input`**：
+  - 第一次运行时，从旧 user.md 导入的条目算作基线，不放进“新记忆”的复查名额；
+  - 补检索词时，画像和常用的记忆优先。
+- **没完成**：DeepSeek 返回 402（余额不足），“同意”策略后 5 题和整个“拒绝”策略没有跑，结果在 `evals/memory/real_deepseek.json`。
+

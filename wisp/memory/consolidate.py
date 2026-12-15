@@ -88,8 +88,8 @@ def deep_due(store, now: float, hour: int) -> bool:
     last = float(store.meta("deep_at") or 0)
     if now - last < MIN_GAP or not (NIGHT[0] <= hour < NIGHT[1] or now - last >= OVERDUE):
         return False
-    cursor = int(store.meta("deep_cursor") or 0)  # only when there is something to review: no empty model calls
-    return any(r["trust"] != "outside" and (r["id"] > cursor or not r.get("search_keys")) for r in store.active())
+    _, fresh, keyless = deep_input(store)  # only when there is something to review: no empty model calls
+    return bool(fresh or keyless)
 
 
 def _related(a: str, b: str) -> bool:
@@ -99,7 +99,9 @@ def _related(a: str, b: str) -> bool:
 def deep_input(store) -> tuple[list[dict], set[int], set[int]]:
     """(rows to show, ids of new rows, ids that need keys). Outside content is never shown."""
     rows = [r for r in store.active() if r["trust"] != "outside"]
-    cursor = int(store.meta("deep_cursor") or 0)
+    # First pass: what was imported from the old user.md is the baseline, not news; review what came after it
+    # (otherwise a big import would keep the newest memories waiting for weeks, FRESH a night).
+    cursor = int(store.meta("deep_cursor") or max([r["id"] for r in rows if r["trust"] == "legacy"], default=0))
     fresh = [r for r in rows if r["id"] > cursor][:FRESH]
     shown: dict[int, dict] = {r["id"]: r for r in fresh}
     for new in fresh:
@@ -111,7 +113,8 @@ def deep_input(store) -> tuple[list[dict], set[int], set[int]]:
         far = [r for r in older if r not in near and r["kind"] == "profile"]
         for r in (near + far)[-RELATED:]:
             shown.setdefault(r["id"], r)
-    keyless = [r for r in rows if not r.get("search_keys")][:KEYLESS]
+    keyless = sorted((r for r in rows if not r.get("search_keys")),  # who the user is and what gets used first
+                     key=lambda r: (r["kind"] != "profile", -(r.get("use_count") or 0), -r["id"]))[:KEYLESS]
     for r in keyless:
         shown.setdefault(r["id"], r)
     return sorted(shown.values(), key=lambda r: r["id"]), {r["id"] for r in fresh}, {r["id"] for r in keyless}

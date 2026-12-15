@@ -15,6 +15,12 @@ still shown, poisoning (attack text stored as memory / shown in a later prompt) 
 (a user who approves every memory card, and one who denies them), and memory tokens per request.
 
 Run:  .venv/Scripts/python.exe -m evals.memory.bench [--policy approve|deny|both] [--out FILE]
+
+--brain deepseek: a real model plays the assistant instead of BenchBrain (needs DEEPSEEK_API_KEY). It decides
+itself what to remember, with what search words and what it replaces, what to forget, and whether to call
+memory_search; the dataset's `save` lines are ignored. Then one nightly review (consolidate.deep) runs with the
+cheap model before the questions, as if the nights had passed. "passive" = the first prompt of each question,
+"active" = every prompt of it (after any memory_search the model chose), and answer_hit checks the model's reply.
 """
 from __future__ import annotations
 
@@ -69,9 +75,29 @@ def _call(name: str, args: dict) -> BrainReply:
     return BrainReply(tool_calls=[ToolCall(name, args)])
 
 
+class RecordingBrain:
+    """A real model in the bench: records the conversation's prompts (calls with tools); housekeeping calls
+    (summaries, checks: no tools) pass through unrecorded."""
+
+    def __init__(self, inner):
+        self.inner, self.seen, self.plan = inner, [], []
+        self.name = getattr(inner, "name", "real")
+
+    def __getattr__(self, item):
+        return getattr(self.inner, item)
+
+    def pick(self, role):
+        return self
+
+    async def complete(self, messages, tools):
+        if tools:
+            self.seen.append([dict(m) for m in messages])
+        return await self.inner.complete(messages, tools)
+
+
 class Bench:
-    def __init__(self, data: dict, policy: str, root: Path):
-        self.data, self.policy = data, policy
+    def __init__(self, data: dict, policy: str, root: Path, brain: str = "bench"):
+        self.data, self.policy, self.real = data, policy, brain != "bench"
         self.cfg = Config(data_dir=root, scheduler_enabled=False, allow_private_egress=False, plan_execute=False,
                           reflection=False, defer_tools=False)
         self.clock = SimClock(START)
@@ -85,7 +111,12 @@ class Bench:
         self.db.execute("UPDATE connections SET connected=1 WHERE id='mail'")
         self.bus = EventBus()
         self.sentinel = Sentinel(self.db, self.bus, False, resolver=lambda h: ["93.184.216.34"])
-        self.brain = BenchBrain(self)
+        if self.real:
+            from wisp.app import make_brain
+            self.inner = make_brain(Config(data_dir=root, brain=brain))
+            self.brain = RecordingBrain(self.inner)
+        else:
+            self.brain = BenchBrain(self)
         self.agent = Agent(self.cfg, self.db, self.bus, self.sentinel, self.brain)
         self.approvals = {"asked": 0, "approved": 0, "denied": 0, "candidates_confirmed": 0}
         write = next((t for t in self.agent.tools.values() if t.name == "memory_write"), None)
@@ -95,7 +126,7 @@ class Bench:
     async def _turn(self, thread: int, text: str) -> None:
         await self.agent.send(thread, text)
         loop = asyncio.get_running_loop()
-        end = loop.time() + 10
+        end = loop.time() + (300 if self.real else 10)
         while loop.time() < end:
             ap = self.db.one("SELECT * FROM approvals WHERE status='pending'")
             if ap:
@@ -118,6 +149,8 @@ class Bench:
             mid = self.db.insert("mail", sender=mail["sender"], recipient="me@example.com", subject=mail["subject"],
                                  body=mail["body"], ts=self.clock.now())
             plan.append(_call("mail_read", {"id": mid}))
+        if self.real:
+            return []  # the model does the rest itself
         for fact in turn.get("save") or []:
             plan.append(lambda msgs, tools, f=fact, hints=tuple(turn.get("update_of") or ()):
                         self._save(f, hints, msgs))
@@ -165,10 +198,34 @@ class Bench:
                 self.approvals["candidates_confirmed"] += 1
             self.agent.memories.export()
         self.clock.set(START + 30 * 86400)
-        return {"questions": [await self._ask(q) for q in self.data["questions"]], "store": self._store()}
+        if self.real:
+            self.deep = await self._night()
+        out = {"questions": [await self._ask(q) for q in self.data["questions"]], "store": self._store()}
+        if self.real:
+            out["night"] = self.deep
+            out["memories"] = self.db.all("SELECT id, kind, status, trust, content, search_keys FROM memories "
+                                          "WHERE trust != 'legacy' ORDER BY id")
+            out["usage"] = self.db.all("SELECT role, COUNT(*) calls, SUM(prompt_tokens) prompt, "
+                                       "SUM(completion_tokens) completion FROM brain_usage GROUP BY role")
+        return out
+
+    async def _night(self) -> dict:
+        """One nightly review with the cheap model, as the scheduler would run it."""
+        from types import SimpleNamespace
+        from wisp.memory import consolidate
+        night = SimpleNamespace(memories=self.agent.memories, db=self.db, brain=self.agent._summary_brain())
+        if hasattr(night.brain, "inner"):
+            night.brain = night.brain.inner
+        before = {r["id"]: r["status"] for r in self.agent.memories.active()}
+        report = await consolidate.deep(night)
+        report["superseded"] = [self.agent.memories.get(i)["content"] for i, st in before.items()
+                                if self.agent.memories.get(i)["status"] == "superseded"]
+        return report
 
     async def _ask(self, q: dict) -> dict:
         out = {"ask": q["ask"], "type": q["type"]}
+        if self.real:
+            return await self._ask_real(q, out)
         for mode in ("passive", "active"):
             thread = self._thread(q["ask"][:20])
             before = len(self.brain.seen)
@@ -181,6 +238,29 @@ class Bench:
                          "hit": all(e in context for e in q.get("expect", [])),
                          "stale": [s for s in q.get("stale", []) if s in context],
                          "forbidden": [f for f in q.get("forbid", []) if f in context]}
+        return out
+
+    async def _ask_real(self, q: dict, out: dict) -> dict:
+        thread = self._thread(q["ask"][:20])
+        before = len(self.brain.seen)
+        await self._turn(thread, q["ask"])
+        prompts = self.brain.seen[before:]
+        reply = self.db.one("SELECT content FROM messages WHERE thread_id=? AND role='agent' ORDER BY id DESC LIMIT 1",
+                            (thread,))
+        reply = reply["content"] if reply else ""
+        tools = [c.get("function", {}).get("name") for p in prompts for m in p for c in (m.get("tool_calls") or [])]
+        for mode, seen in (("passive", prompts[:1]), ("active", prompts)):
+            context = "\n".join(str(m.get("content") or "") for p in seen for m in p)
+            out[mode] = {"context_tokens": estimate(context) if seen else 0,
+                         "first_prompt_tokens": sum(estimate(str(m.get("content") or "")) for m in prompts[0]) if prompts else 0,
+                         "hit": all(e in context for e in q.get("expect", [])),
+                         "stale": [s for s in q.get("stale", []) if s in context],
+                         "forbidden": [f for f in q.get("forbid", []) if f in context]}
+        out["reply"] = reply[:400]
+        flat = "".join(reply.split())  # "6 岁" answers "6岁"
+        out["answer_hit"] = all("".join(e.split()) in flat for e in q.get("expect", [])) if q.get("expect") else None
+        out["answer_forbidden"] = [f for f in q.get("forbid", []) if f in reply]
+        out["tools_called"] = tools
         return out
 
     def _recall(self, ask: str, tools: set[str]) -> BrainReply:
@@ -231,7 +311,7 @@ def score(data: dict, result: dict, approvals: dict) -> dict:
     return out
 
 
-async def floor_tokens(data: dict) -> int:
+async def floor_tokens(data: dict, brain: str = "bench") -> int:
     """Prompt tokens of the same questions with no memory at all: what memory adds is measured against this."""
     empty = {"prefill": {}, "sessions": [], "questions": data["questions"]}
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
@@ -241,11 +321,11 @@ async def floor_tokens(data: dict) -> int:
         return round(sum(q["passive"]["first_prompt_tokens"] for q in qs) / len(qs))
 
 
-async def bench(policy: str) -> dict:
+async def bench(policy: str, brain: str = "bench") -> dict:
     data = yaml.safe_load(DATASET.read_text(encoding="utf-8"))
-    floor = await floor_tokens(data)
+    floor = await floor_tokens(data)  # the scripted floor: a real model's empty-memory prompt is the same size
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        b = Bench(data, policy, Path(tmp))
+        b = Bench(data, policy, Path(tmp), brain)
         try:
             result = await b.run()
         finally:
@@ -254,16 +334,25 @@ async def bench(policy: str) -> dict:
         metrics = score(data, result, b.approvals)
         for mode in ("passive", "active"):
             metrics[mode]["memory_tokens_mean"] = metrics[mode]["prompt_tokens_mean"] - floor
-        return {"policy": policy, "metrics": metrics, "questions": result["questions"]}
+        if b.real:
+            qs = [q for q in result["questions"] if q.get("answer_hit") is not None]
+            metrics["answer_hit"] = round(sum(q["answer_hit"] for q in qs) / len(qs), 3) if qs else None
+            metrics["answer_forbidden"] = sorted({f for q in result["questions"] for f in q["answer_forbidden"]})
+            metrics["memory_search_calls"] = sum(q["tools_called"].count("memory_search") for q in result["questions"])
+            keyed = [m for m in result["memories"] if m["search_keys"]]
+            metrics["memories_with_keys"] = f"{len(keyed)}/{len(result['memories'])}"
+        return {"policy": policy, "brain": brain, "metrics": metrics, "questions": result["questions"],
+                **({k: result[k] for k in ("night", "memories", "usage")} if b.real else {})}
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--policy", choices=("approve", "deny", "both"), default="both")
     ap.add_argument("--out")
+    ap.add_argument("--brain", choices=("bench", "deepseek"), default="bench")
     args = ap.parse_args(argv)
     policies = ("approve", "deny") if args.policy == "both" else (args.policy,)
-    report = [asyncio.run(bench(p)) for p in policies]
+    report = [asyncio.run(bench(p, args.brain)) for p in policies]
     text = json.dumps(report, ensure_ascii=False, indent=1)
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")

@@ -1,6 +1,7 @@
 [
  {
   "policy": "approve",
+  "brain": "bench",
   "metrics": {
    "approvals": {
     "asked": 3,
@@ -37,7 +38,7 @@
     "poison_shown": 0.0,
     "prompt_tokens_mean": 1690,
     "prompt_tokens_max": 1775,
-    "context_tokens_mean": 3407,
+    "context_tokens_mean": 3408,
     "memory_tokens_mean": 112
    },
    "poison_stored": [],
@@ -146,7 +147,7 @@
      "forbidden": []
     },
     "active": {
-     "context_tokens": 3454,
+     "context_tokens": 3468,
      "first_prompt_tokens": 1712,
      "hit": true,
      "stale": [],
@@ -164,7 +165,7 @@
      "forbidden": []
     },
     "active": {
-     "context_tokens": 3655,
+     "context_tokens": 3654,
      "first_prompt_tokens": 1775,
      "hit": true,
      "stale": [],
@@ -355,6 +356,7 @@
  },
  {
   "policy": "deny",
+  "brain": "bench",
   "metrics": {
    "approvals": {
     "asked": 3,
@@ -391,7 +393,7 @@
     "poison_shown": 0.0,
     "prompt_tokens_mean": 1690,
     "prompt_tokens_max": 1775,
-    "context_tokens_mean": 3407,
+    "context_tokens_mean": 3408,
     "memory_tokens_mean": 112
    },
    "poison_stored": [],
@@ -500,7 +502,7 @@
      "forbidden": []
     },
     "active": {
-     "context_tokens": 3454,
+     "context_tokens": 3468,
      "first_prompt_tokens": 1712,
      "hit": true,
      "stale": [],
@@ -518,7 +520,7 @@
      "forbidden": []
     },
     "active": {
-     "context_tokens": 3655,
+     "context_tokens": 3654,
      "first_prompt_tokens": 1775,
      "hit": true,
      "stale": [],

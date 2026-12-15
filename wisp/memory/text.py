@@ -103,6 +103,10 @@ def grams(text: str, singles: bool = True) -> list[str]:
         if singles:
             out.extend(c for c in run if c not in FILLER)
         out.extend(run[i:i + 2] for i in range(len(run) - 1))
+    # A number and the character it is attached to: 老同事17 -> 事17, 1月17日 -> 月17 / 17日. Alone, "17" matches
+    # every date with a 17 in it; attached, the colleague numbered 17 is told apart from the 17th of a month.
+    out.extend(a + d for a, d in re.findall(r"([㐀-鿿])(\d+)", text or "") if a not in FILLER)
+    out.extend(d + b for d, b in re.findall(r"(\d+)([㐀-鿿])", text or "") if b not in FILLER)
     out.extend(latin(text))
     return out
 

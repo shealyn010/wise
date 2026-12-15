@@ -42,6 +42,7 @@ class RunContext:
     # Read content the user didn't write (files, images, calendar invites): not wrapped as untrusted, but a memory
     # proposed after it is judged as possibly coming from outside (wisp/memory/gate.py).
     outside_read: bool = False
+    memory_searches: int = 0  # memory_search calls in this run (capped: MEMORY_SEARCHES)
     post: Callable[..., Any] | None = None  # agent.post_message bound to this run
     deliver: Callable[[int], Any] | None = None  # agent.deliverer.process: check and send a hand-off (goal_notify)
     asked_user: bool = False
@@ -542,10 +543,17 @@ def _judge_one(ctx, store, content, words, msg_ids, a) -> str:
     return f"Saved to memory (m{mid})." if mid else "Already remembered."
 
 
+MEMORY_SEARCHES = 3
+
+
 async def h_memory_search(ctx, a):
     """Long-term memories and earlier conversations that match the query. Conversation summaries come from their
     trusted lane only; the untrusted lane (what followed outside content) is shown wrapped as outside content."""
     from .memory import recall
+    ctx.memory_searches += 1
+    if ctx.memory_searches > MEMORY_SEARCHES:  # a real model kept rephrasing (13 searches for one question)
+        return (f"Already searched memory {MEMORY_SEARCHES} times for this request. Answer with what was found; "
+                "if it isn't there, say you don't remember it.")
     query = str(a.get("query", ""))
     store = _memory_store(ctx)
     rows = recall.relevant(store.active(), query, k=8, budget=900)

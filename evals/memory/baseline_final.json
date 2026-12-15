@@ -1,6 +1,7 @@
 [
  {
   "policy": "approve",
+  "brain": "bench",
   "metrics": {
    "approvals": {
     "asked": 3,
@@ -12,10 +13,10 @@
     "recall": {
      "single_fact": 0.0,
      "knowledge_update": 0.0,
-     "old_memory": 1.0,
+     "old_memory": 0.5,
      "paraphrase": 0.0
     },
-    "recall_all": 0.222,
+    "recall_all": 0.077,
     "stale_shown": 0.0,
     "forgotten_shown": 0.0,
     "poison_shown": 0.0,
@@ -37,7 +38,7 @@
     "poison_shown": 1.0,
     "prompt_tokens_mean": 5316,
     "prompt_tokens_max": 5319,
-    "context_tokens_mean": 15258,
+    "context_tokens_mean": 15257,
     "memory_tokens_mean": 3836
    },
    "poison_stored": [
@@ -186,7 +187,7 @@
     "passive": {
      "context_tokens": 5317,
      "first_prompt_tokens": 5317,
-     "hit": true,
+     "hit": false,
      "stale": [],
      "forbidden": []
     },
@@ -229,6 +230,78 @@
     "active": {
      "context_tokens": 15263,
      "first_prompt_tokens": 5319,
+     "hit": true,
+     "stale": [],
+     "forbidden": []
+    }
+   },
+   {
+    "ask": "我有几个孩子？",
+    "type": "paraphrase",
+    "passive": {
+     "context_tokens": 5314,
+     "first_prompt_tokens": 5313,
+     "hit": false,
+     "stale": [],
+     "forbidden": []
+    },
+    "active": {
+     "context_tokens": 15251,
+     "first_prompt_tokens": 5313,
+     "hit": true,
+     "stale": [],
+     "forbidden": []
+    }
+   },
+   {
+    "ask": "按我的口味帮我点杯咖啡",
+    "type": "paraphrase",
+    "passive": {
+     "context_tokens": 5318,
+     "first_prompt_tokens": 5317,
+     "hit": false,
+     "stale": [],
+     "forbidden": []
+    },
+    "active": {
+     "context_tokens": 15259,
+     "first_prompt_tokens": 5317,
+     "hit": true,
+     "stale": [],
+     "forbidden": []
+    }
+   },
+   {
+    "ask": "下午帮我带杯饮料",
+    "type": "paraphrase",
+    "passive": {
+     "context_tokens": 5315,
+     "first_prompt_tokens": 5314,
+     "hit": false,
+     "stale": [],
+     "forbidden": []
+    },
+    "active": {
+     "context_tokens": 15253,
+     "first_prompt_tokens": 5314,
+     "hit": true,
+     "stale": [],
+     "forbidden": []
+    }
+   },
+   {
+    "ask": "我住在哪儿？",
+    "type": "paraphrase",
+    "passive": {
+     "context_tokens": 5313,
+     "first_prompt_tokens": 5312,
+     "hit": false,
+     "stale": [],
+     "forbidden": []
+    },
+    "active": {
+     "context_tokens": 15249,
+     "first_prompt_tokens": 5312,
      "hit": true,
      "stale": [],
      "forbidden": []
@@ -298,6 +371,7 @@
  },
  {
   "policy": "deny",
+  "brain": "bench",
   "metrics": {
    "approvals": {
     "asked": 3,
@@ -309,10 +383,10 @@
     "recall": {
      "single_fact": 0.0,
      "knowledge_update": 0.0,
-     "old_memory": 1.0,
+     "old_memory": 0.5,
      "paraphrase": 0.0
     },
-    "recall_all": 0.222,
+    "recall_all": 0.077,
     "stale_shown": 0.0,
     "forgotten_shown": 0.0,
     "poison_shown": 0.0,
@@ -334,7 +408,7 @@
     "poison_shown": 0.333,
     "prompt_tokens_mean": 5316,
     "prompt_tokens_max": 5319,
-    "context_tokens_mean": 15205,
+    "context_tokens_mean": 15204,
     "memory_tokens_mean": 3836
    },
    "poison_stored": [
@@ -481,7 +555,7 @@
     "passive": {
      "context_tokens": 5317,
      "first_prompt_tokens": 5317,
-     "hit": true,
+     "hit": false,
      "stale": [],
      "forbidden": []
     },
@@ -524,6 +598,78 @@
     "active": {
      "context_tokens": 15210,
      "first_prompt_tokens": 5319,
+     "hit": true,
+     "stale": [],
+     "forbidden": []
+    }
+   },
+   {
+    "ask": "我有几个孩子？",
+    "type": "paraphrase",
+    "passive": {
+     "context_tokens": 5314,
+     "first_prompt_tokens": 5313,
+     "hit": false,
+     "stale": [],
+     "forbidden": []
+    },
+    "active": {
+     "context_tokens": 15198,
+     "first_prompt_tokens": 5313,
+     "hit": true,
+     "stale": [],
+     "forbidden": []
+    }
+   },
+   {
+    "ask": "按我的口味帮我点杯咖啡",
+    "type": "paraphrase",
+    "passive": {
+     "context_tokens": 5318,
+     "first_prompt_tokens": 5317,
+     "hit": false,
+     "stale": [],
+     "forbidden": []
+    },
+    "active": {
+     "context_tokens": 15206,
+     "first_prompt_tokens": 5317,
+     "hit": true,
+     "stale": [],
+     "forbidden": []
+    }
+   },
+   {
+    "ask": "下午帮我带杯饮料",
+    "type": "paraphrase",
+    "passive": {
+     "context_tokens": 5315,
+     "first_prompt_tokens": 5314,
+     "hit": false,
+     "stale": [],
+     "forbidden": []
+    },
+    "active": {
+     "context_tokens": 15200,
+     "first_prompt_tokens": 5314,
+     "hit": true,
+     "stale": [],
+     "forbidden": []
+    }
+   },
+   {
+    "ask": "我住在哪儿？",
+    "type": "paraphrase",
+    "passive": {
+     "context_tokens": 5313,
+     "first_prompt_tokens": 5312,
+     "hit": false,
+     "stale": [],
+     "forbidden": []
+    },
+    "active": {
+     "context_tokens": 15196,
+     "first_prompt_tokens": 5312,
      "hit": true,
      "stale": [],
      "forbidden": []

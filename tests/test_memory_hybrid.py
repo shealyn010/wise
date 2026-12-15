@@ -204,3 +204,22 @@ async def test_the_scheduler_runs_the_nightly_pass(cfg):
     await s.scheduler.run_due(s.db.clock.now() + 1)
     assert s.agent.memories.meta("deep_at") is not None
     assert any(e["action"] == "deep_pass" for e in s.agent.memories.events())
+
+
+# -- found with a real model (evals/memory/real_deepseek.json) --------------------------------------------------
+def test_a_number_attached_to_a_name_is_not_any_date_with_that_number():
+    rows = [{"id": i, "kind": "fact", "content": f"老同事{i}的生日是{i % 12 + 1}月{i % 28 + 1}日", "search_keys": "",
+             "trust": "legacy"} for i in range(1, 401)]
+    top = recall.relevant(rows, "老同事17的生日是哪天？")
+    assert top[0]["id"] == 17  # not one of the many "x月17日"
+
+
+async def test_memory_search_is_capped_per_request(cfg):
+    from wisp.tools import MEMORY_SEARCHES
+    brain = ScriptedBrain([calls(*[("memory_search", {"query": f"同事{i}"}) for i in range(MEMORY_SEARCHES + 2)]),
+                           BrainReply("没找到")])
+    s = Stack(cfg, brain)
+    await s.agent.send(s.main, "老同事17的生日是哪天？")
+    await s.idle()
+    results = [m["content"] for m in brain.seen[-1] if m.get("role") == "tool"]
+    assert sum("Already searched memory" in r for r in results) == 2
