@@ -29,7 +29,7 @@ async def test_discovers_tools_as_ask_and_keeps_the_users_choices(demo):
     stack, s = demo
     hub = stack.db.mcp
     tools = {t["name"]: t for t in hub.tools(s["id"])}
-    assert set(tools) == {"tickets_list", "tickets_get", "tickets_close", "tickets_reopen", "whoami"}
+    assert set(tools) == {"tickets_list", "tickets_get", "tickets_close", "tickets_reopen", "whoami", "ticket_files"}
     assert all(t["mode"] == "ask" for t in tools.values())  # the server's read-only hint is not trusted...
     assert tools["tickets_list"]["hint_read"] == 1 and tools["tickets_close"]["hint_read"] == 0  # ...only shown
     hub.set_mode(s["id"], "tickets_list", "read")
