@@ -40,7 +40,7 @@
     }
    ],
    "tools": "@01eae5c879f2",
-   "tools_sha": "63b0b973aff59a70",
+   "tools_sha": "8a1f33ee254528b6",
    "reply": {
     "content": "",
     "reasoning": "",
@@ -146,7 +146,7 @@
     }
    ],
    "tools": "@f2f95afbf95e",
-   "tools_sha": "bdbe22721bfe4487",
+   "tools_sha": "44e2c346e3a969a3",
    "reply": {
     "content": "",
     "reasoning": "",
@@ -268,7 +268,7 @@
     }
    ],
    "tools": "@f2f95afbf95e",
-   "tools_sha": "bdbe22721bfe4487",
+   "tools_sha": "44e2c346e3a969a3",
    "reply": {
     "content": "",
     "reasoning": "",
@@ -410,7 +410,7 @@
     }
    ],
    "tools": "@ac6bb6d441cc",
-   "tools_sha": "a0bbeba9cbef3beb",
+   "tools_sha": "7f8ffaaaacab7568",
    "reply": {
     "content": "No servers.",
     "reasoning": "",

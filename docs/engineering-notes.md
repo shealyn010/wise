@@ -1137,3 +1137,11 @@
   - 两个 4 KiB 附件放在 JSON 文件列表里（text 块或只有 structured_content）：2773 → 52 token（11089 → 207 字符），剩余 base64 为 0；
   - 演示服务器新增的 `ticket_files`（JSON 两个附件 + 图片 + 嵌入二进制 + 文件链接，真实 stdio）：2791 → 105 token，而且 report.pdf 的链接从 `[resource_link omitted]` 变成带名字和 uri。
 - **测试**：新增 tests/test_mcp_results.py（7 项，用 SDK 2.3.0 的真实类型构造结果）；tests/test_mcp.py 的工具清单多了 ticket_files。
+
+## 50. 真模型补跑后的三处记忆修复（2026-12-14）
+
+- **不能整篇重写 user.md**：`tools._need_memory_name` 在审批前就拒绝 user.md 的 `mode=replace`；`_memory_write_user` 里原来的整表替换逻辑也删掉了。其他记忆文件（notes.md 等）照常可以整篇重写。
+- **按分句忘记**：`store.forget` 用 `_without` 按 `，,；;。.！!？?、` 切分，只删提到话题的分句，其余写回原记录，同时清空 search_keys，事件记为 `trimmed`。墓碑用单独的 deleted 行保存指纹。
+- **更新可以复述旧记忆**：`gate.decide(known=...)` 只接收 replaces 点名的、active 且属于 user 可信度等级的记忆。新增部分用 `text.coverage_new` 计算，必须 ≥0.6 落在用户这一次的话里；strict token 可以来自旧记忆；地址、动作词和否定只对照这一次的话。
+- **评测**：`bench --questions` 支持增量补跑，保留下来的回答按当前标记重新判分；`tools_called` 只从最后一个提示里数。
+

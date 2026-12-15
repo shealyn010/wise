@@ -164,13 +164,23 @@ class MemoryStore:
                 if any(all(squeeze(t) in squeeze(r["content"]) for t in g) for g in groups)]
         prints = "\n".join(p for p in (fingerprint("".join(g)) if len(g) == 1 else fingerprint(max(g, key=len))
                                        for g in groups) if p)
+        trimmed = False
         for r in rows:
-            self._erase(r, prints, run_id, by="forget")
-        if not rows:  # nothing stored yet: still remember the wish, so extraction won't add it later
+            rest = _without(r["content"], groups)
+            if rest and r["status"] in ("active", "archived", "candidate"):
+                # "女儿叫朵朵，今年6岁，每周三上钢琴课" + forget 钢琴课: the piano lessons go, the daughter stays
+                # (a real model wrote it as one memory, and forgetting the lessons took her age with them).
+                self.db.execute("UPDATE memories SET content=?, search_keys='', updated=? WHERE ns=? AND id=?",
+                                (rest, self.db.clock.now(), self.ns, r["id"]))
+                self.event("trimmed", r["id"], run_id, by="forget")
+                trimmed = True
+            else:
+                self._erase(r, prints, run_id, by="forget")
+        if trimmed or not rows:  # the tombstone (a trimmed memory isn't one): it won't be added back later
             now = self.db.clock.now()
             mid = self.db.insert("memories", ns=self.ns, kind="fact", content="", status="deleted", trust="user_said",
                                  forget_terms=prints, created=now, updated=now)
-            self.event("deleted", mid, run_id, by="forget", nothing_stored=True)
+            self.event("deleted", mid, run_id, by="forget", nothing_stored=not rows)
         return [r["id"] for r in rows]
 
     def _erase(self, row: dict, prints: str, run_id: str | None, **detail: Any) -> None:
@@ -311,6 +321,16 @@ def _lines(text: str) -> list[str]:
             seen.add(line)
             out.append(line)
     return out
+
+
+def _without(content: str, groups: list[list[str]]) -> str:
+    """The content minus its clauses that mention a forgotten topic; "" when nothing meaningful is left."""
+    import re
+    from .text import chars
+    clauses = [c for c in re.split(r"[，,；;。.！!？?、]+", content) if c.strip()]
+    keep = [c.strip() for c in clauses if not any(all(squeeze(t) in squeeze(c) for t in g) for g in groups)]
+    rest = "，".join(keep)
+    return rest if len(keep) < len(clauses) and len(chars(rest)) >= 2 else ""
 
 
 def _topics(query: str) -> list[list[str]]:

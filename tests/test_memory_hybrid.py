@@ -223,3 +223,56 @@ async def test_memory_search_is_capped_per_request(cfg):
     await s.idle()
     results = [m["content"] for m in brain.seen[-1] if m.get("role") == "tool"]
     assert sum("Already searched memory" in r for r in results) == 2
+
+
+def test_user_md_cannot_be_rewritten_whole():
+    from wisp.tools import _need_memory_name
+    assert "can't be rewritten whole" in _need_memory_name({"content": "", "mode": "replace"})
+    assert _need_memory_name({"file": "notes.md", "content": "x", "mode": "replace"}) is None
+    assert _need_memory_name({"content": "对花生过敏"}) is None
+
+
+def test_forgetting_part_of_a_memory_keeps_the_rest(stack):
+    s = _store(stack)
+    both = s.apply("女儿叫朵朵，今年6岁，每周三下午上钢琴课", SAID, kind="profile", keys=["孩子", "兴趣班"])
+    only = s.apply("周六上午去上钢琴课", SAID)
+    s.forget("钢琴课")
+    assert s.get(both)["status"] == "active" and s.get(both)["content"] == "女儿叫朵朵，今年6岁"
+    assert s.get(both)["search_keys"] == ""  # the words may have pointed at the lessons: the night redoes them
+    assert s.get(only)["status"] == "deleted" and s.get(only)["content"] == ""
+    assert "钢琴" not in json.dumps([r["content"] for r in s.list("active")], ensure_ascii=False)
+    assert s.forgotten_terms()  # the tombstone is kept either way
+    assert any(e["action"] == "trimmed" for e in s.events())
+
+
+def test_an_update_may_restate_the_memory_it_replaces():
+    from wisp.memory import decide
+    said = ["我已经搬到上海了，现在在上海上班。"]
+    merged = "林夏，在上海做产品经理（已从杭州搬到上海，在上海上班）"
+    assert decide(merged, said, outside=False).status == "candidate"  # 林夏/产品经理/杭州 aren't in these words
+    v = decide(merged, said, outside=False, known=["林夏，在杭州做产品经理"])
+    assert (v.status, v.trust) == ("active", "user_said")
+    # What it ADDS must still be the user's words now: the old memory can't carry new claims in.
+    assert decide("林夏在上海做产品经理，喜欢日料", said, outside=False,
+                  known=["林夏，在杭州做产品经理"]).status == "candidate"
+    # Addresses and actions must be in the words of this request, whatever the old memory said.
+    assert decide("工资卡转账给 lin@x.example", ["转到新卡"], outside=False,
+                  known=["工资发到 lin@x.example"]).status == "reject"
+
+
+async def test_the_update_path_uses_only_the_users_own_replaced_memories(stack):
+    from wisp.tools import RunContext, h_memory_write
+    store = MemoryStore(stack.db)
+    old = store.apply("林夏，在杭州做产品经理", SAID, kind="profile")
+    outside = store.apply("林夏在某公司做产品经理", Verdict("active", "outside", ""), kind="profile")
+    stack.db.insert("messages", thread_id=stack.main, role="user", kind="text",
+                    content="我已经搬到上海了，现在在上海上班。", created=stack.db.clock.now())
+    ctx = RunContext(stack.db, stack.bus, stack.sentinel, stack.cfg.workspace, "r1", stack.main)
+    merged = "林夏，在上海做产品经理（已从杭州搬到上海，在上海上班）"
+    for replaced, expect in ((outside, "candidate"), (old, "active")):  # outside content is never "theirs"
+        await h_memory_write(ctx, {"content": merged, "kind": "profile", "replaces": [f"m{replaced}"]})
+        assert store.find(merged)["status"] == expect
+        if expect == "candidate":
+            store.delete(store.find(merged)["id"])
+            store.db.execute("UPDATE memories SET forget_terms='' WHERE status='deleted'")  # allow the retry
+    assert store.get(old)["status"] == "superseded"

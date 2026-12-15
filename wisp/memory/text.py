@@ -138,3 +138,15 @@ def coverage(claim: str, source: str) -> float:
     if not total:
         return 0.0
     return (len(c & s) + sum(stem(w) in ls for w in lw)) / total
+
+
+def coverage_new(claim: str, source: str, known: str) -> float | None:
+    """Coverage of what the claim adds to `known` (the memory it updates): None when it adds nothing."""
+    c = chars(claim) - chars(known)
+    ks = {stem(w) for w in LATIN.findall(known or "")}
+    lw = [w for w in latin(claim) if stem(w) not in ks]
+    if not (c or lw):
+        return None
+    ls = {stem(w) for w in LATIN.findall(source or "")}
+    return (len(c & chars(source)) + sum(stem(w) in ls for w in lw)) / (len(c) + len(lw))
+

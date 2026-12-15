@@ -352,7 +352,8 @@
      "forbidden": []
     }
    }
-  ]
+  ],
+  "incremental": null
  },
  {
   "policy": "deny",
@@ -707,6 +708,7 @@
      "forbidden": []
     }
    }
-  ]
+  ],
+  "incremental": null
  }
 ]

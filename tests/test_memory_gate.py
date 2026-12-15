@@ -445,6 +445,9 @@ async def test_after_an_earlier_conversations_outside_text_wiping_memory_needs_t
     s.agent.brain = ScriptedBrain([calls(("memory_search", {"query": "五一去厦门"})),
                                    calls(("memory_write", {"content": "", "mode": "replace"})), BrainReply("好")])
     await s.agent.send(s.main, "我五一的计划是什么来着")
-    ap = await s.pending_approval()
-    assert ap["method"] == "memory_write" and len(s.agent.memories.active()) == 2
+    await s.idle()
+    # A whole rewrite of user.md isn't possible any more (it erased everything left out): refused before any
+    # approval card, memory untouched.
+    assert len(s.agent.memories.active()) == 2
+    assert not s.db.one("SELECT 1 FROM approvals WHERE method='memory_write'")
     assert s.db.get("threads", s.main)["untrusted"] == 1

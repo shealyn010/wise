@@ -195,7 +195,13 @@ def _need_item(a: dict) -> str | None:
 
 
 def _need_memory_name(a: dict) -> str | None:
-    return None if MEMORY_NAME.match(str(a.get("file", "user.md"))) else "invalid memory file name (use e.g. notes.md)"
+    if not MEMORY_NAME.match(str(a.get("file", "user.md"))):
+        return "invalid memory file name (use e.g. notes.md)"
+    if a.get("file", "user.md") == "user.md" and a.get("mode") == "replace":
+        # One approved rewrite used to erase every memory left out of it (a real model wiped 400+ that way).
+        return ("user.md can't be rewritten whole: add one fact per call, with replaces=[ids] when it updates "
+                "a memory; use memory_forget to delete")
+    return None
 
 
 def _need_safe_url(a: dict) -> str | None:
@@ -507,17 +513,9 @@ def _memory_write_user(ctx, a) -> str:
     """Memories about the user go through the gate (wisp/memory/gate.py): the model proposes, code decides."""
     store = _memory_store(ctx)
     words, msg_ids = request_user_words(ctx)
-    if a.get("mode") == "replace":  # a whole new list: each new line is judged; lines left out are dropped
-        new = [ln.strip()[2:].strip() if ln.strip()[:2] in ("- ", "* ") else ln.strip()
-               for ln in str(a.get("content", "")).splitlines()]
-        new = [re.sub(r"^\[m\d+\]\s*", "", ln) for ln in new if ln and not ln.startswith("#")]
-        keep = set(new)
-        for r in store.active():
-            if r["content"] not in keep:
-                store.forget("", ctx.run_id, terms=[r["content"]])
-        outcomes = [_judge_one(ctx, store, ln, words, msg_ids, a) for ln in new if not store.find(ln)]
-    else:
-        outcomes = [_judge_one(ctx, store, str(a.get("content", "")), words, msg_ids, a)]
+    if a.get("mode") == "replace":  # refused before approval (_need_memory_name); kept as a second line
+        return "Not saved: user.md can't be rewritten whole; add facts one by one or use memory_forget."
+    outcomes = [_judge_one(ctx, store, str(a.get("content", "")), words, msg_ids, a)]
     store.export()
     ctx.bus.publish("memory", file="user.md")
     return " ".join(outcomes) or "Memory unchanged."
@@ -526,13 +524,18 @@ def _memory_write_user(ctx, a) -> str:
 def _judge_one(ctx, store, content, words, msg_ids, a) -> str:
     from .memory import decide
     content = re.sub(r"^\[m\d+\]\s*", "", content.strip())
-    v = decide(content, words, ctx.untrusted_seen or ctx.outside_read, store.forgotten_terms())
     replaces = []
     for r in a.get("replaces") or []:
         try:
             replaces.append(int(str(r).lstrip("mM")))
         except ValueError:
             pass
+    from .memory.consolidate import TRUST_CLASS
+    # An update often restates the memory it replaces ("林夏，在上海做产品经理（已从杭州搬来）" for "在杭州做产品
+    # 经理" + "我搬到上海了"): what the user said before counts as theirs, only for the memories named.
+    known = [r["content"] for r in (store.get(i) for i in replaces)
+             if r and r["status"] == "active" and TRUST_CLASS.get(r["trust"]) == "user"]
+    v = decide(content, words, ctx.untrusted_seen or ctx.outside_read, store.forgotten_terms(), known)
     mid = store.apply(content, v, kind=str(a.get("kind", "fact")), source_thread=ctx.thread_id,
                       source_msgs=msg_ids, replaces=replaces, run_id=ctx.run_id, keys=a.get("keys") or ())
     ctx.db.log("memory", f"Memory {v.status}{f' (m{mid})' if mid else ''}: {v.reason}", ctx.run_id)  # no content
@@ -1980,9 +1983,11 @@ def build_tools() -> dict[str, Tool]:
              h_memory_read, reads_user_data=True),
         Tool("memory_write", "Remember something that stays true about the user (append) or rewrite a memory file. "
              "Not for decisions about one current thing (pause this, not now): those live in the task or reminder.",
-             _obj({"file": S, "content": S, "mode": {"type": "string", "enum": ["append", "replace"]},
+             _obj({"file": S, "content": S,
                    "replaces": {"type": "array", "items": S, "description": "ids (m12) this new fact updates"},
                    "kind": {"type": "string", "enum": ["profile", "preference", "fact", "episode"]},
+                   "mode": {"type": "string", "enum": ["append", "replace"],
+                            "description": "replace rewrites a whole file other than user.md"},
                    "keys": {"type": "array", "items": S,
                             "description": "3-8 other words someone might use when asking about this later: the "
                                            "category, synonyms, the English word (for 周末去西湖边跑步: 运动 锻炼 "

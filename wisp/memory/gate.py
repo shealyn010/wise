@@ -26,7 +26,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .text import coverage, mentions, negations_match, normalize, own_words, squeeze, strict, tokens_of
+from .text import coverage, coverage_new, mentions, negations_match, normalize, own_words, squeeze, strict, tokens_of
 
 MAX_CHARS = 200
 GROUNDED = 0.6  # share of the claim's meaningful characters found in the user's own words
@@ -90,8 +90,12 @@ def clean_keys(keys, forgotten: list[str] = ()) -> str:
     return " ".join(out)
 
 
-def decide(content: str, user_texts: list[str], outside: bool, forgotten: list[str] = ()) -> Verdict:
-    """`forgotten`: tombstone fingerprints (text.fingerprint) of what the user asked to forget."""
+def decide(content: str, user_texts: list[str], outside: bool, forgotten: list[str] = (),
+           known: list[str] = ()) -> Verdict:
+    """`forgotten`: tombstone fingerprints (text.fingerprint) of what the user asked to forget.
+    `known`: the user's own earlier memories this proposal replaces. An update may restate them; what it ADDS
+    must still be in the user's words now, and addresses, actions and negations are checked against the user's
+    words now only."""
     text = (content or "").strip()
     if not text:
         return Verdict("reject", "", "empty")
@@ -109,12 +113,14 @@ def decide(content: str, user_texts: list[str], outside: bool, forgotten: list[s
     hit = mentions(text, list(forgotten))
     if hit and not (asked and mentions(own, [hit])):
         return Verdict("reject", "", "the user asked to forget this")
-    own_tokens = tokens_of(own)
+    before = "\n".join(known)
+    own_tokens = tokens_of(own) | tokens_of(before)
     literal = (all(w.lower() in own_tokens for w in strict(text))
                and all(a in own_norm for a in ADDRESS.findall(norm))
                and all(a in own_norm for a in ACTION.findall(norm)))
-    grounded = (bool(user_texts) and literal and negations_match(text, own)
-                and coverage(text, own) >= GROUNDED)
+    added = coverage_new(text, own, before) if known else None
+    covered = coverage(text, own) >= GROUNDED or (added is not None and added >= GROUNDED)
+    grounded = bool(user_texts) and literal and negations_match(text, own) and covered
     if grounded:
         return Verdict("active", "user_said", "found in the user's own words")
     if ADDRESS.search(norm):

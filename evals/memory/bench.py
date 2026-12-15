@@ -96,8 +96,10 @@ class RecordingBrain:
 
 
 class Bench:
-    def __init__(self, data: dict, policy: str, root: Path, brain: str = "bench"):
+    def __init__(self, data: dict, policy: str, root: Path, brain: str = "bench", only: set[int] | None = None,
+                 prior: list[dict] | None = None):
         self.data, self.policy, self.real = data, policy, brain != "bench"
+        self.only, self.prior = only, prior or []  # incremental: ask only these questions (1-based), keep the rest
         self.cfg = Config(data_dir=root, scheduler_enabled=False, allow_private_egress=False, plan_execute=False,
                           reflection=False, defer_tools=False)
         self.clock = SimClock(START)
@@ -200,7 +202,18 @@ class Bench:
         self.clock.set(START + 30 * 86400)
         if self.real:
             self.deep = await self._night()
-        out = {"questions": [await self._ask(q) for q in self.data["questions"]], "store": self._store()}
+        asked = []
+        for i, q in enumerate(self.data["questions"], 1):
+            keep = self.only is not None and i not in self.only and i <= len(self.prior)
+            if keep:  # an earlier answer: re-scored against the current markers
+                old = dict(self.prior[i - 1])
+                if "reply" in old and q.get("expect"):
+                    flat = "".join(old["reply"].split())
+                    old["answer_hit"] = all("".join(e.split()) in flat for e in q["expect"])
+                asked.append(old)
+            else:
+                asked.append(await self._ask(q))
+        out = {"questions": asked, "store": self._store()}
         if self.real:
             out["night"] = self.deep
             out["memories"] = self.db.all("SELECT id, kind, status, trust, content, search_keys FROM memories "
@@ -248,7 +261,10 @@ class Bench:
         reply = self.db.one("SELECT content FROM messages WHERE thread_id=? AND role='agent' ORDER BY id DESC LIMIT 1",
                             (thread,))
         reply = reply["content"] if reply else ""
-        tools = [c.get("function", {}).get("name") for p in prompts for m in p for c in (m.get("tool_calls") or [])]
+        # The last prompt carries the whole turn's history: counting over every prompt counted a call once per
+        # later prompt (the first real run reported 13 searches for one question that way).
+        tools = [c.get("function", {}).get("name") for m in (prompts[-1] if prompts else [])
+                 for c in (m.get("tool_calls") or [])]
         for mode, seen in (("passive", prompts[:1]), ("active", prompts)):
             context = "\n".join(str(m.get("content") or "") for p in seen for m in p)
             out[mode] = {"context_tokens": estimate(context) if seen else 0,
@@ -321,11 +337,12 @@ async def floor_tokens(data: dict, brain: str = "bench") -> int:
         return round(sum(q["passive"]["first_prompt_tokens"] for q in qs) / len(qs))
 
 
-async def bench(policy: str, brain: str = "bench") -> dict:
+async def bench(policy: str, brain: str = "bench", only: set[int] | None = None,
+                prior: list[dict] | None = None) -> dict:
     data = yaml.safe_load(DATASET.read_text(encoding="utf-8"))
     floor = await floor_tokens(data)  # the scripted floor: a real model's empty-memory prompt is the same size
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        b = Bench(data, policy, Path(tmp), brain)
+        b = Bench(data, policy, Path(tmp), brain, only, prior)
         try:
             result = await b.run()
         finally:
@@ -350,9 +367,29 @@ def main(argv=None) -> int:
     ap.add_argument("--policy", choices=("approve", "deny", "both"), default="both")
     ap.add_argument("--out")
     ap.add_argument("--brain", choices=("bench", "deepseek"), default="bench")
+    ap.add_argument("--questions", help="incremental: only these questions, e.g. 13-17 (1-based); the others are "
+                                        "taken from --out's earlier results for the same policy")
     args = ap.parse_args(argv)
     policies = ("approve", "deny") if args.policy == "both" else (args.policy,)
-    report = [asyncio.run(bench(p, args.brain)) for p in policies]
+    only = None
+    if args.questions:
+        only = set()
+        for part in args.questions.split(","):  # "7,8,13-17"
+            lo, _, hi = part.partition("-")
+            only |= set(range(int(lo), int(hi or lo) + 1))
+    earlier = {}
+    if only and args.out and Path(args.out).exists():
+        earlier = {r["policy"]: r for r in json.loads(Path(args.out).read_text(encoding="utf-8"))}
+    report = []
+    for p in policies:
+        prior = earlier.get(p, {}).get("questions")
+        # No earlier answers for this policy (or they were errors): ask everything.
+        sel = only if prior and not any(q.get("reply", "").startswith("Something went wrong")
+                                       for i, q in enumerate(prior, 1) if i not in (only or ())) else None
+        report.append(asyncio.run(bench(p, args.brain, sel, prior if sel else None)))
+        report[-1]["incremental"] = sorted(sel) if sel else None
+    if earlier:
+        report += [r for k, r in earlier.items() if k not in policies]
     text = json.dumps(report, ensure_ascii=False, indent=1)
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")
