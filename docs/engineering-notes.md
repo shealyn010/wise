@@ -1107,3 +1107,19 @@
 - **评测**：只能靠检索找到的换说法题 0/3 → 2/3；整体召回 0.769 → 0.923；记忆 token ≈107 → ≈112（`evals/memory/step6_newdata.json`、`step7.json`）。
 - **parity goldens**：重新录制了，只有 tools_sha 变了（memory_write 的 schema 多了 keys）。
 
+
+## 48. MCP 结果里的文件：保留引用，不放 base64（2026-12-14）
+
+- **起因**：Onyx PR #19664 修的同一类问题（附件的 base64 进了模型上下文）。自查 Wise：
+  - 带类型的 image / audio / resource 块从来不序列化，所以没有被同一个 bug 命中；
+  - 但 text 块或 structured_content 里夹带的 base64（比如文件列表里的 `data` 字段）会原样进上下文，每次调用最多 2 万字的噪声；
+  - 非文本块统一变成 `[<type> omitted]`，文件是什么（名字、uri、类型、大小）也一起丢了。
+- **wisp/mcp_hub.py**：结果转文字挪到 `render_result`，`clip_json(…, MAX_RESULT)` 仍是最后一步。
+  - text 块：能解析成 JSON 的，按结构处理（`strip_base64_json`）后重新序列化，没有改动就保留原文格式；其余文字用正则替换（`strip_base64`）。
+  - 替换规则：base64 字符连续 ≥200 个，或按 MIME / PEM 每行 60+ 字符折行，并且像数据（大小写和数字都有，`/ + _ -` 不超过 10%；≥1000 个字符一律算）→ `[base64, ~4 KB omitted]`。`data` / `blob` / `base64` / `b64` / `bytes` 键下的值从 64 个字符起，能解码就替换。十六进制哈希、路径、UUID、URL、长标识符不动（有测试守着）。
+  - image / audio → `[image image/png, ~4 KB omitted]`；resource_link → `[file report.pdf (application/pdf, 12 KB) uri=…]` 加最多 200 字说明；嵌入的文本资源带上正文（同样去 base64，单个最多 8000 字）；嵌入的二进制资源只给 uri、类型、大小。
+  - 结果仍按外部内容处理（`<untrusted>` 包装等不变）。
+- **测量**（`estimate`：ASCII 字符 /4）：
+  - 两个 4 KiB 附件放在 JSON 文件列表里（text 块或只有 structured_content）：2773 → 52 token（11089 → 207 字符），剩余 base64 为 0；
+  - 演示服务器新增的 `ticket_files`（JSON 两个附件 + 图片 + 嵌入二进制 + 文件链接，真实 stdio）：2791 → 105 token，而且 report.pdf 的链接从 `[resource_link omitted]` 变成带名字和 uri。
+- **测试**：新增 tests/test_mcp_results.py（7 项，用 SDK 2.3.0 的真实类型构造结果）；tests/test_mcp.py 的工具清单多了 ticket_files。

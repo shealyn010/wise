@@ -14,6 +14,8 @@ left in the same task); calls are queued to it. An idle connection closes after 
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import json
 import os
 import re
@@ -21,7 +23,7 @@ import time
 from contextlib import suppress
 from typing import Any
 
-from .clip import clip_json
+from .clip import clip, clip_json
 
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 MODES = ("ask", "read", "off")
@@ -49,6 +51,135 @@ class MCPUnknown(MCPError):
 
 def _percentile(sorted_ms: list[int], p: float) -> int:
     return sorted_ms[min(len(sorted_ms) - 1, int(p * len(sorted_ms)))] if sorted_ms else 0
+
+
+# -- results as text for the model -------------------------------------------------------------
+# Files often come back base64-encoded: as image/audio/resource blocks, or inside a text or structured result (a list
+# of attachments with a "data" field). The model can't read base64 and it costs ~1 token per 1.3 bytes, so it never
+# goes into the result: binary is replaced by a short marker that keeps what the file is (name, uri, type, size).
+B64_CHARS = r"A-Za-z0-9+/_\-"
+# One run, possibly wrapped over lines of 60+ characters with a shorter last line (MIME, PEM). Counted from B64_MIN.
+B64_RUN = re.compile(rf"(?<![{B64_CHARS}])(?:(?:[{B64_CHARS}]{{60,}}\r?\n)+[{B64_CHARS}]+|[{B64_CHARS}]{{60,}})={{0,2}}")
+B64_MIN = 200
+B64_KEYS = {"data", "blob", "base64", "b64", "bytes"}  # a value under one of these keys is checked from B64_KEY_MIN
+B64_KEY_MIN = 64
+RESOURCE_TEXT = 8_000  # an embedded text resource's share of the result
+
+
+def _size(n: int) -> str:
+    if n < 1024:
+        return f"{n} B"
+    if n < 1024 * 1024:
+        return f"{round(n / 1024)} KB"
+    return f"{n / 1024 / 1024:.1f} MB"
+
+
+def _b64_bytes(run: str) -> int:
+    run = re.sub(r"\s", "", run)
+    return len(run.rstrip("=")) * 3 // 4
+
+
+def _b64_marker(run: str) -> str:
+    return f"[base64, ~{_size(_b64_bytes(run))} omitted]"
+
+
+def _looks_b64(run: str) -> bool:
+    """A long run of base64 characters that is data, not a word, an id or a path: from 1000 characters always; below
+    that it must mix upper case, lower case and digits, with few / + _ - (a path has one every few characters)."""
+    run = re.sub(r"\s", "", run).rstrip("=")
+    if len(run) >= 1000:
+        return True
+    return (any(c.isupper() for c in run) and any(c.islower() for c in run) and any(c.isdigit() for c in run)
+            and sum(c in "+/_-" for c in run) <= len(run) * 0.1)
+
+
+def strip_base64(text: str) -> str:
+    """Text with every long base64 run replaced by a marker. The marker has no quote or backslash, so JSON stays JSON."""
+    def sub(m: re.Match) -> str:
+        run, tail = m.group(0), ""
+        lines = run.splitlines(keepends=True)
+        if len(lines) > 1:  # the short last line is part of the run only for one wrap width (2+ lines) or padding
+            widths = {len(x.rstrip("\r\n")) for x in lines[:-1]}
+            last = lines[-1]
+            if not (last.endswith("=") or (len(lines) > 2 and len(widths) == 1 and len(last) <= min(widths))):
+                body = "".join(lines[:-1])
+                run, tail = body.rstrip("\r\n"), body[len(body.rstrip("\r\n")):] + last
+        if len(re.sub(r"\s", "", run)) >= B64_MIN and _looks_b64(run):
+            return _b64_marker(run) + tail
+        return m.group(0)
+    return B64_RUN.sub(sub, text)
+
+
+def _decodes_b64(value: str) -> bool:
+    v = re.sub(r"\s", "", value)
+    if not re.fullmatch(rf"[{B64_CHARS}]+={{0,2}}", v) or re.fullmatch(r"[0-9a-fA-F]+", v):  # hex is an id or hash
+        return False
+    try:
+        base64.b64decode(v.replace("-", "+").replace("_", "/") + "=" * (-len(v) % 4), validate=True)
+    except (ValueError, binascii.Error):
+        return False
+    return True
+
+
+def strip_base64_json(data: Any, key: str = "") -> Any:
+    """A parsed JSON value with base64 removed: a value under a data/blob key that decodes as base64 becomes a marker,
+    every other string loses its long base64 runs. The structure is kept, so it still serializes as JSON."""
+    if isinstance(data, dict):
+        return {k: strip_base64_json(v, str(k)) for k, v in data.items()}
+    if isinstance(data, list):
+        return [strip_base64_json(v, key) for v in data]
+    if isinstance(data, str):
+        if key.lower() in B64_KEYS and len(data) >= B64_KEY_MIN and _decodes_b64(data) and _looks_b64(data):
+            return _b64_marker(data)
+        return strip_base64(data)
+    return data
+
+
+def _clean_text(text: str) -> str:
+    """A text block without base64: JSON is cleaned as a structure (and reserialized only if something changed)."""
+    if text.lstrip()[:1] in ("{", "["):
+        try:
+            data = json.loads(text)
+        except ValueError:
+            pass
+        else:
+            cleaned = strip_base64_json(data)
+            return text if cleaned == data else json.dumps(cleaned, ensure_ascii=False)
+    return strip_base64(text)
+
+
+def _block(block: Any) -> str:
+    """One content block as text. Binary is never included: what the file is (name, uri, type, size) always is."""
+    kind = getattr(block, "type", "") or "content"
+    if kind == "text":
+        return _clean_text(block.text or "")
+    if kind in ("image", "audio"):
+        mime = getattr(block, "mime_type", "") or ""
+        return f"[{kind}{' ' + mime if mime else ''}, ~{_size(_b64_bytes(getattr(block, 'data', '') or ''))} omitted]"
+    if kind == "resource_link":
+        details = ", ".join(x for x in (block.mime_type or "", _size(block.size) if block.size is not None else "") if x)
+        line = f"[file {block.name}{f' ({details})' if details else ''} uri={block.uri}]"
+        about = " ".join((block.description or block.title or "").split())
+        return line + (f" {about[:200]}{'…' if len(about) > 200 else ''}" if about else "")
+    if kind == "resource":
+        r = block.resource
+        mime = getattr(r, "mime_type", "") or ""
+        if getattr(r, "text", None) is not None:
+            head = f"[resource uri={r.uri}{f' ({mime})' if mime else ''}]"
+            return head + "\n" + clip(_clean_text(r.text), RESOURCE_TEXT, "Read the resource for the rest.")
+        blob = getattr(r, "blob", "") or ""
+        details = ", ".join(x for x in (mime, f"~{_size(_b64_bytes(blob))}") if x)
+        return f"[resource uri={r.uri} ({details}), binary content omitted]"
+    return f"[{kind} omitted]"
+
+
+def render_result(result: Any) -> str:
+    """A CallToolResult as text for the model: blocks in order (see _block); structured content as JSON only when
+    there are no blocks (a server should send the same as text too). No base64 gets through."""
+    parts = [_block(b) for b in result.content or []]
+    if result.structured_content and not parts:
+        parts.append(json.dumps(strip_base64_json(result.structured_content), ensure_ascii=False))
+    return "\n".join(parts) or "(empty result)"
 
 
 def check_config(name: str, command: str, args: Any, env: Any, cwd: Any) -> tuple[str, str, list, dict, str]:
@@ -252,7 +383,7 @@ class MCPHub:
         return self.tools(sid)
 
     async def call(self, server: str, tool: str, arguments: dict) -> tuple[str, bool]:
-        """(text, is_error). Text content is joined; structured content is added as JSON; other blocks are named."""
+        """(text, is_error): the result as text for the model (render_result), clipped to MAX_RESULT."""
         s = self.server(server)
         if not s:
             raise MCPError(f"no server named {server}")
@@ -265,13 +396,7 @@ class MCPHub:
             raise
         finally:
             self._record(s["id"], tool, (time.monotonic() - started) * 1000, outcome)
-        parts = []
-        for block in result.content or []:
-            kind = getattr(block, "type", "")
-            parts.append(block.text if kind == "text" else f"[{kind or 'content'} omitted]")
-        if result.structured_content and not parts:
-            parts.append(json.dumps(result.structured_content, ensure_ascii=False))
-        text = "\n".join(parts) or "(empty result)"
+        text = render_result(result)
         text = clip_json(text, MAX_RESULT, "Ask the tool for the next page or fewer fields.")
         return text, bool(result.is_error)
 
