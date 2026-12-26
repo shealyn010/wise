@@ -1198,3 +1198,13 @@
 ## 55. 让 DeepSeek 挑经验（2026-12-26，小测试）
 
 - 全部 30 条直接交给 `deepseek-v4-flash` 挑：命中 81/81，误触发 6/81，每次约 1 秒、$0.00006。脚本 `experiments/lesson_recall/deepseek.py`，还没有接进 Wise。
+
+## 56. 模型判断经验适用性、遗忘一致（2026-12-26）
+
+- **入口**：`wisp/middleware/lessons.py` → `lesson_choice.choose` → `experience.use`。用执行模型那一档，不写死厂商。
+- **上限**：30 条、3000 token、8 秒；超过就先放关键词匹配到的，再用 BM25 排名补满。超时后 5 分钟只用关键词。
+- **长请求**：保留开头三分之一和结尾三分之二，问题通常在最后。
+- **`asked` 现在会给挑选经验的模型看**，不给回答的模型看，也不进接口。
+- **遗忘**：`MemoryStore.forget`、`delete`、`reconcile` 都会调用 `experience.forget_topics` 或 `forget_fact`；活动日志不再抄经验正文。
+- **轨迹**：`lessons_note` 重录，只多了挑选经验这一次调用。
+- **顺手修**：`test_the_context_window_comes_from_presets_env_and_tiers` 以前要求机器上有 `DEEPSEEK_API_KEY`，没有密钥的 CI 会失败。
