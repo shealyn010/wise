@@ -1,0 +1,4 @@
+{"defects": [
+ {"id": "runner-done-after-timeouts", "kind": "bug", "file": "runner.py", "what": "when every attempt times out the loop just ends and the job is marked done (no failure, nothing raised)"},
+ {"id": "runner-retry-side-effect", "kind": "bug", "file": "runner.py", "what": "a timed-out action may already have happened; retrying mail or payments blindly can send or pay twice (no idempotency)"},
+ {"id": "runner-lost-task", "kind": "silent failure", "file": "runner.py", "what": "start() drops the task: it can be garbage collected mid-run and its exception is never retrieved by anyone"}]}

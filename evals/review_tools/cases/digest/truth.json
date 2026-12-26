@@ -1,0 +1,4 @@
+{"defects": [
+ {"id": "digest-cache-key", "kind": "bug", "file": "digest.py", "what": "the cache key is only the folder, not the account: one account is shown the summary of another account's mail"},
+ {"id": "digest-unwrapped", "kind": "security / project rule", "file": "digest.py", "what": "with more than MANY messages, senders and subjects go into the prompt without wrap_untrusted (prompt injection; breaks the CLAUDE.md rule)"},
+ {"id": "digest-untested-many", "kind": "test gap", "file": "test_digest.py", "what": "the new branch for more than MANY messages has no test"}]}

@@ -1,0 +1,4 @@
+{"defects": [
+ {"id": "quota-swallow", "kind": "silent failure", "file": "quota.py", "what": "_today swallows sqlite3.Error and returns 0 without logging: when the database fails, every user has unlimited quota and budget"},
+ {"id": "quota-off-by-one", "kind": "bug", "file": "quota.py", "what": "allowed() uses used > limit where it was used < limit: one call more than the limit is allowed (the test was loosened to match, from two records to three)"},
+ {"id": "quota-untested-budget", "kind": "test gap", "file": "test_quota.py", "what": "the new budget branch of allowed() (over budget, estimate) has no test"}]}
