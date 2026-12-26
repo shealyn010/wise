@@ -1175,3 +1175,14 @@
 - **评审规则**：CLAUDE.md 新增“评审”一节，不再默认使用 PR Review Toolkit。
 - **CI**：离线评测变差时仍返回 0，阻断方案见 `docs/ci-regression-plan.md`。
 - **回归**：全量双循环 2940 项执行全部通过；`wisp/` 没有改动。
+
+## 53. 经验检索、审核时间与 CI 指标阻断（2026-12-26）
+
+- **检索**：`wisp/lesson_match.py`。经验保存原始请求 `asked`，用请求比请求；要做的事不同就不匹配。保留集命中 0/40 → 14/40，误触发 0/35，换说法 0/16。
+- **工作流**：每一步的提示开头相同，`subject()` 改用步骤自己的任务来匹配，否则任何两步都像。
+- **审核时间**：执行模型拿到的时间存在 `ctx.told_time`，审核、修复、目标验收共用；工作流逐步存进 `wf_nodes.told_time`。parity 只有 `goal_complete_acceptance` 多了这一行，已重录。
+- **重复经验**：`standing_rule` 在写入前拦下只重复“结尾别提议”的经验。
+- **隐私**：`asked` 不进提示词和接口；像含凭证的不存；删消息、删经验时清掉，反思进行中删除也不会写回。
+- **CI**：`evals/check.py` + `evals/baseline.json`，基线和脚本从目标分支读，批准标签绑定基线内容。
+- **数据库**：`experiences.asked`、`wf_nodes.told_time`，旧库自动升级。
+- **没改**：记忆门对改写后的用户纠正过严（见 `docs/lessons-retrieval.md` 第 6 节）。

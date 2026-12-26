@@ -12,6 +12,8 @@ uv sync --inexact                                         # 装依赖
 .venv\Scripts\python -m evals.run --brain demo --set smoke
 .venv\Scripts\python -m evals.memory.bench                # 记忆评测，脚本模型，不花钱
 .venv\Scripts\python -m evals.lessons.bench               # 经验学习评测，脚本模型，不花钱
+.venv\Scripts\python -m evals.lessons.retrieval --misses  # 经验检索评测（只看开发集的漏例，不要用保留集调参）
+.venv\Scripts\python -m evals.check                       # 评测指标有没有变差，CI 也跑
 ```
 
 - 不要用 `uv run pytest`：wisp 没有装成包，导入会失败。
@@ -35,6 +37,7 @@ uv sync --inexact                                         # 装依赖
 - 异常不能静默吞掉：要么处理，要么用 `db.log` 记下来。
 - 注释解释原因，用英文；`docs/` 用中文。
 - 数字必须有出处（命令或结果文件）。没有数据就写“无量化数据”。
+- 不自己重写 `evals/baseline.json` 来让检查通过。确实值得的取舍写明原因，由用户批准（`docs/ci-regression-plan.md`）。
 - 不推送，不改远程仓库设置，除非用户明确要求。
 
 ## 评审
