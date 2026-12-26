@@ -156,6 +156,7 @@ class MemoryStore:
         within one topic every part must match ("朵朵的钢琴课" forgets 朵朵's piano lessons, not 朵朵 herself).
         Compared normalized (spaces, width, case and zero-width characters don't matter). The content is erased;
         the tombstone keeps fingerprints of the topics so they can't sneak back in."""
+        from .. import experience  # it imports this package
         groups = [g for g in ([[t] for t in terms] if terms else _topics(query)) if g]
         if not groups:
             return []
@@ -181,6 +182,7 @@ class MemoryStore:
             mid = self.db.insert("memories", ns=self.ns, kind="fact", content="", status="deleted", trust="user_said",
                                  forget_terms=prints, created=now, updated=now)
             self.event("deleted", mid, run_id, by="forget", nothing_stored=not rows)
+        experience.forget_topics(self.db, groups)
         return [r["id"] for r in rows]
 
     def _erase(self, row: dict, prints: str, run_id: str | None, **detail: Any) -> None:
@@ -194,8 +196,16 @@ class MemoryStore:
         if not row or row["status"] not in ("active", "candidate", "archived", "superseded"):
             return False
         self._erase(row, fingerprint(row["content"]), None, by=by)
+        self._forget_lessons([row])
         self.export()
         return True
+
+    def _forget_lessons(self, gone: list[dict]) -> None:
+        """What the user took out of memory must not come back through a lesson (wisp/experience.py)."""
+        from .. import experience
+        known = [r["content"] for r in self.active()]
+        for r in gone:
+            experience.forget_fact(self.db, r["content"], known)
 
     def touch(self, ids: list[int], run_id: str | None = None, **detail: Any) -> None:
         """These memories were put in front of the model."""
@@ -263,10 +273,11 @@ class MemoryStore:
             if squeeze(line) not in current and not self.find(line):
                 self.apply(line, Verdict("active", "user_confirmed", "written by the user in user.md"), run_id=run_id)
                 changes += 1
-        for key, r in current.items():
-            if key not in keep:
-                self._erase(r, fingerprint(r["content"]), run_id, by="user edit of user.md")
-                changes += 1
+        gone = [r for key, r in current.items() if key not in keep]
+        for r in gone:
+            self._erase(r, fingerprint(r["content"]), run_id, by="user edit of user.md")
+        self._forget_lessons(gone)
+        changes += len(gone)
         self.export()
         return changes
 

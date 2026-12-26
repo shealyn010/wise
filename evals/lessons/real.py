@@ -91,7 +91,7 @@ class Ledger:
 
 def role_of(body: dict) -> str:
     first = str(body["messages"][0].get("content") or "")
-    for start, role in (("SELF-REFLECTION", "reflection"), ("RESULT REVIEW", "review"), ("Revise the final", "repair")):
+    for start, role in (("SELF-REFLECTION", "reflection"), ("RESULT REVIEW", "review"), ("Revise the final", "repair"), ("LESSON CHOICE", "choice")):
         if first.startswith(start):
             return role
     return "agent" if body.get("tools") else "other"
@@ -129,7 +129,7 @@ class Gate(httpx.AsyncBaseTransport):
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(await request.aread())
         role = role_of(body)
-        if role != "reflection":
+        if role not in ("reflection", "choice"):
             self.sent += 1
             if self.outage and self.sent > 1:  # the made-up outage: the model goes away after its first step
                 return httpx.Response(503, json={"error": "service unavailable"})

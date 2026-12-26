@@ -474,6 +474,7 @@ def test_the_context_window_comes_from_presets_env_and_tiers(monkeypatch):
     from wisp.config import Config
     for k in ("WISP_LLM_CONTEXT_WINDOW", "WISP_PLANNER_CONTEXT_WINDOW", "WISP_EXECUTOR_CONTEXT_WINDOW"):
         monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "k")  # a tier needs its own; the machine may have none
     assert Config(brain="deepseek", llm_api_key="k").llm_settings()["context_window"] == 128000
     assert Config(brain="openai").llm_settings()["context_window"] == 0
     monkeypatch.setenv("WISP_LLM_CONTEXT_WINDOW", "32768")

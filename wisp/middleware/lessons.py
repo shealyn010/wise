@@ -1,9 +1,10 @@
 """Reflexion-style lessons (wisp/experience.py): relevant ones are shown beside a new request; when a request ends
 with problems, the assistant reflects and writes one; a user's correction does the same. Off by default
-(WISP_REFLECTION=1 turns it on): each reflection is an extra model call."""
+(WISP_REFLECTION=1 turns it on): each reflection is an extra model call, and so is choosing the lessons for a request
+once there are any (wisp/lesson_choice.py)."""
 from __future__ import annotations
 
-from .. import experience, failures
+from .. import experience, failures, lesson_choice, lookback
 from .base import Middleware
 
 
@@ -22,7 +23,10 @@ class Lessons(Middleware):
         if not self.on:
             return None
         tainted, untrusted = ctx.tainted, ctx.untrusted_seen
-        note = experience.use(self.agent.db, ctx, request)
+        db = self.agent.db
+        rows = await lesson_choice.choose(self.agent, experience.subject(db, ctx, request), ctx) \
+            if request != lookback.INSTRUCTION else []  # it brings its own lessons, for the chat it looks at
+        note = experience.use(db, ctx, request, rows)
         # The answer will carry what the lesson says, so the conversation is labelled too, not only this run.
         if ctx.tainted and not tainted:
             self.agent._taint(ctx)

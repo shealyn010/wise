@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 import os
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -88,9 +89,10 @@ class ScriptedBrain:
 
     name = "scripted"
 
-    def __init__(self, replies, reviews=()):
+    def __init__(self, replies, reviews=(), choices=()):
         self.replies = list(replies)
         self.reviews = list(reviews)
+        self.choices, self.choice_seen = list(choices), []  # which lessons apply; by default no usable answer
         self.review_seen, self.review_tools = [], []
         self.seen: list[list[dict]] = []
 
@@ -100,6 +102,12 @@ class ScriptedBrain:
         if messages[0].get('content', '').startswith(REVIEW_PROMPT):
             self.review_seen.append([dict(m) for m in messages]); self.review_tools.append(tools)
             return self.reviews.pop(0) if self.reviews else BrainReply('ACCEPT')
+        if messages[0].get('content', '').startswith("LESSON CHOICE."):
+            self.choice_seen.append([dict(m) for m in messages])
+            r = self.choices.pop(0) if self.choices else ""
+            r = r(messages) if callable(r) else r
+            r = await r if inspect.isawaitable(r) else r
+            return BrainReply(r) if isinstance(r, str) else r
         self.seen.append([dict(m) for m in messages])
         if not self.replies:
             return BrainReply("done")

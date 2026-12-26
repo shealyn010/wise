@@ -304,6 +304,7 @@ async def s_plan_execute_after_tools(env):
 async def s_lessons_note(env):
     """A lesson matching the request goes beside it as a system note (index 3)."""
     s = env.make(Script([calls(("todo_list", {})), BrainReply("Two items.")]), reflection=True)
+    s.agent.brain.choices = ['{"use": ["1"]}']
     now = s.db.clock.now()
     s.db.insert("experiences", created=now, updated=now, text="Check the to-do list before answering.",
                 trigger="todo list items", source="test", outcome="")
