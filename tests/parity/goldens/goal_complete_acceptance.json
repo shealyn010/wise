@@ -323,7 +323,7 @@
     },
     {
      "role": "user",
-     "content": "Goal #1: Book venue\nSteps:\n[2] ✓ Book it\nRecent progress log:\n- progress: plan\n- step_done: Step done: Book it"
+     "content": "Now: Sunday 2030-03-17 17:46. Time zone: UTC, UTC+0 (the user's own; use it for every date and time you mention).\nGoal #1: Book venue\nSteps:\n[2] ✓ Book it\nRecent progress log:\n- progress: plan\n- step_done: Step done: Book it"
     }
    ],
    "tools": "",

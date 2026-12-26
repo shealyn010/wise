@@ -3,6 +3,7 @@ lesson's score, and how lessons replace each other. Each test drives the agent a
 stored rows, so the same file runs on the code before the fix (where these fail)."""
 import dataclasses
 import json
+from pathlib import Path
 
 import httpx
 import pytest
@@ -666,3 +667,52 @@ async def test_background_hook_work_that_fails_is_logged(cfg):
     s.agent._later(broken())
     await s.agent.wait_hooks()
     assert "table is gone" in s.db.one("SELECT summary FROM activity WHERE kind='error'")["summary"]
+
+
+# -- lessons that only repeat a standing rule ("don't end with an offer") ----------------------------------------
+CALIBRATED = {x["id"]: x["text"] for x in json.loads((Path(__file__).parent.parent / "evals/lessons/retrieval_dev.json")
+                                                     .read_text(encoding="utf-8"))["lessons"]}
+ONLY_OFFERS = ["r1", "r8", "r10", "r15", "r16", "r19", "r25"]
+
+
+@pytest.mark.parametrize("lid", ONLY_OFFERS)
+def test_a_real_lesson_that_only_repeats_the_offer_rule_is_recognised(lid):
+    assert X.standing_rule(CALIBRATED[lid])
+
+
+@pytest.mark.parametrize("lid", ["r2", "r4", "r6", "r9", "r12", "r14", "r17", "r18", "r20", "r21", "r22", "r24", "r26",
+                                 "r27", "r28"])
+def test_a_real_lesson_that_says_anything_else_is_kept(lid):
+    """Also when it mentions offers on the side: it is kept whole, never cut (r18 ends in "除非请求中已明确要求",
+    which would attach itself to the wrong half)."""
+    assert not X.standing_rule(CALIBRATED[lid])
+
+
+@pytest.mark.parametrize("text", ["推荐餐厅时主动提供两个备选方案", "不要主动提供未核实的价格", "结尾要写清下一步由谁来做",
+                                  "Offer two alternatives when a flight is full", "回答问题时先给结论",
+                                  "汇总时排除暂定的会议，也不要在结尾主动提议帮忙", ""])
+def test_other_lessons_are_not_mistaken_for_the_offer_rule(text):
+    assert not X.standing_rule(text)
+
+
+def test_the_offer_rule_in_english():
+    assert X.standing_rule("Answer only what was asked; do not end with an unsolicited offer to help.")
+
+
+@pytest.mark.parametrize("outcome, stored", [("the result review sent the draft back: REJECT", False),
+                                             ("user correction", True)])
+async def test_the_offer_rule_is_not_learned_again_unless_the_user_says_so(cfg, outcome, stored):
+    s = stack(cfg, ScriptedBrain([BrainReply(json.dumps({"lesson": CALIBRATED["r16"], "trigger": "直接回答 结尾"}))]))
+    lid = await X.reflect(s.agent, ASK, "- offers", "run:1", outcome, False)
+    assert bool(lid) is stored and len(learned(s)) == int(stored)
+    assert stored or "already a standing rule" in s.db.one("SELECT summary FROM activity WHERE kind='experience' "
+                                                           "ORDER BY id DESC LIMIT 1")["summary"]
+
+
+@pytest.mark.parametrize("text", [
+    "安排会议时不要提议周末时间", "订机票时不要提议红眼航班", "不要提供未经核实的帮助热线号码", "不要漏掉需要协助的事项",
+    "查资料时先看日期，不要追问用户已经回答过的问题", "Never quote an expired offer",
+    "When comparing job offers, never ignore the offer's expiry date",
+    "If the user gave a budget, never offer hotels above it"])
+def test_a_negation_near_the_word_offer_is_not_the_offer_rule(text):
+    assert not X.standing_rule(text)

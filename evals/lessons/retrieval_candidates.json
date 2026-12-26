@@ -1,0 +1,387 @@
+{
+ "before: trigger coverage, 0.3": {
+  "dev": {
+   "recall": 0.0,
+   "precision": 0.0,
+   "hit_rate": 0.0,
+   "false_trigger": 0.0,
+   "lessons": 0.0299,
+   "tokens": 2.4478,
+   "ms_p50": 0.69,
+   "ms_p95": 0.93,
+   "counts": {
+    "need": 27,
+    "hit": 0,
+    "need_none": 40,
+    "false": 0,
+    "shown": 0,
+    "shown_right": 0
+   },
+   "right_by_kind": {
+    "real": "7/10",
+    "paraphrase": "0/9",
+    "short": "0/8",
+    "similar": "0/7",
+    "other_intent": "17/17",
+    "unrelated": "13/13",
+    "empty": "3/3"
+   }
+  },
+  "heldout": {
+   "recall": 0.0,
+   "precision": 0.0,
+   "hit_rate": 0.0,
+   "false_trigger": 0.0,
+   "lessons": 0.0,
+   "tokens": 0.0,
+   "ms_p50": 0.32,
+   "ms_p95": 0.51,
+   "counts": {
+    "need": 40,
+    "hit": 0,
+    "need_none": 35,
+    "false": 0,
+    "shown": 0,
+    "shown_right": 0
+   },
+   "right_by_kind": {
+    "similar": "0/16",
+    "paraphrase": "0/16",
+    "short": "0/8",
+    "other_intent": "16/16",
+    "unrelated": "16/16",
+    "empty": "3/3"
+   }
+  }
+ },
+ "only a lower threshold, 0.15": {
+  "dev": {
+   "recall": 0.0741,
+   "precision": 1.0,
+   "hit_rate": 0.0741,
+   "false_trigger": 0.0,
+   "lessons": 0.1493,
+   "tokens": 12.0448,
+   "ms_p50": 0.73,
+   "ms_p95": 1.2,
+   "counts": {
+    "need": 27,
+    "hit": 2,
+    "need_none": 40,
+    "false": 0,
+    "shown": 4,
+    "shown_right": 4
+   },
+   "right_by_kind": {
+    "real": "7/10",
+    "paraphrase": "0/9",
+    "short": "1/8",
+    "similar": "1/7",
+    "other_intent": "17/17",
+    "unrelated": "13/13",
+    "empty": "3/3"
+   }
+  },
+  "heldout": {
+   "recall": 0.05,
+   "precision": 1.0,
+   "hit_rate": 0.05,
+   "false_trigger": 0.0,
+   "lessons": 0.0267,
+   "tokens": 2.4133,
+   "ms_p50": 0.49,
+   "ms_p95": 0.56,
+   "counts": {
+    "need": 40,
+    "hit": 2,
+    "need_none": 35,
+    "false": 0,
+    "shown": 2,
+    "shown_right": 2
+   },
+   "right_by_kind": {
+    "similar": "2/16",
+    "paraphrase": "0/16",
+    "short": "0/8",
+    "other_intent": "16/16",
+    "unrelated": "16/16",
+    "empty": "3/3"
+   }
+  }
+ },
+ "only a lower threshold, 0.07": {
+  "dev": {
+   "recall": 0.1235,
+   "precision": 0.4211,
+   "hit_rate": 0.1852,
+   "false_trigger": 0.15,
+   "lessons": 0.4776,
+   "tokens": 37.2687,
+   "ms_p50": 1.06,
+   "ms_p95": 1.31,
+   "counts": {
+    "need": 27,
+    "hit": 5,
+    "need_none": 40,
+    "false": 6,
+    "shown": 19,
+    "shown_right": 8
+   },
+   "right_by_kind": {
+    "real": "7/10",
+    "paraphrase": "2/9",
+    "short": "1/8",
+    "similar": "1/7",
+    "other_intent": "12/17",
+    "unrelated": "13/13",
+    "empty": "3/3"
+   }
+  },
+  "heldout": {
+   "recall": 0.2625,
+   "precision": 0.5909,
+   "hit_rate": 0.325,
+   "false_trigger": 0.1429,
+   "lessons": 0.2933,
+   "tokens": 23.0933,
+   "ms_p50": 0.5,
+   "ms_p95": 0.68,
+   "counts": {
+    "need": 40,
+    "hit": 13,
+    "need_none": 35,
+    "false": 5,
+    "shown": 22,
+    "shown_right": 13
+   },
+   "right_by_kind": {
+    "similar": "8/16",
+    "paraphrase": "2/16",
+    "short": "3/8",
+    "other_intent": "12/16",
+    "unrelated": "15/16",
+    "empty": "3/3"
+   }
+  }
+ },
+ "overlap coefficient, 0.3": {
+  "dev": {
+   "recall": 0.0741,
+   "precision": 1.0,
+   "hit_rate": 0.0741,
+   "false_trigger": 0.0,
+   "lessons": 0.1194,
+   "tokens": 9.8209,
+   "ms_p50": 1.03,
+   "ms_p95": 1.18,
+   "counts": {
+    "need": 27,
+    "hit": 2,
+    "need_none": 40,
+    "false": 0,
+    "shown": 4,
+    "shown_right": 4
+   },
+   "right_by_kind": {
+    "real": "7/10",
+    "paraphrase": "0/9",
+    "short": "2/8",
+    "similar": "0/7",
+    "other_intent": "17/17",
+    "unrelated": "13/13",
+    "empty": "3/3"
+   }
+  },
+  "heldout": {
+   "recall": 0.0875,
+   "precision": 1.0,
+   "hit_rate": 0.1,
+   "false_trigger": 0.0,
+   "lessons": 0.0533,
+   "tokens": 4.4133,
+   "ms_p50": 0.44,
+   "ms_p95": 0.51,
+   "counts": {
+    "need": 40,
+    "hit": 4,
+    "need_none": 35,
+    "false": 0,
+    "shown": 4,
+    "shown_right": 4
+   },
+   "right_by_kind": {
+    "similar": "1/16",
+    "paraphrase": "0/16",
+    "short": "3/8",
+    "other_intent": "16/16",
+    "unrelated": "16/16",
+    "empty": "3/3"
+   }
+  }
+ },
+ "split trigger, best phrase, 0.5": {
+  "dev": {
+   "recall": 0.0741,
+   "precision": 0.8,
+   "hit_rate": 0.0741,
+   "false_trigger": 0.025,
+   "lessons": 0.209,
+   "tokens": 16.0,
+   "ms_p50": 0.98,
+   "ms_p95": 1.27,
+   "counts": {
+    "need": 27,
+    "hit": 2,
+    "need_none": 40,
+    "false": 1,
+    "shown": 5,
+    "shown_right": 4
+   },
+   "right_by_kind": {
+    "real": "7/10",
+    "paraphrase": "0/9",
+    "short": "1/8",
+    "similar": "1/7",
+    "other_intent": "16/17",
+    "unrelated": "13/13",
+    "empty": "3/3"
+   }
+  },
+  "heldout": {
+   "recall": 0.0375,
+   "precision": 0.6667,
+   "hit_rate": 0.05,
+   "false_trigger": 0.0286,
+   "lessons": 0.04,
+   "tokens": 3.0267,
+   "ms_p50": 0.56,
+   "ms_p95": 0.67,
+   "counts": {
+    "need": 40,
+    "hit": 2,
+    "need_none": 35,
+    "false": 1,
+    "shown": 3,
+    "shown_right": 2
+   },
+   "right_by_kind": {
+    "similar": "1/16",
+    "paraphrase": "1/16",
+    "short": "0/8",
+    "other_intent": "15/16",
+    "unrelated": "16/16",
+    "empty": "3/3"
+   }
+  }
+ },
+ "BM25 on trigger and text + RRF (memory's)": {
+  "dev": {
+   "recall": 0.5926,
+   "precision": 0.1486,
+   "hit_rate": 0.6667,
+   "false_trigger": 0.8,
+   "lessons": 2.3731,
+   "tokens": 162.4925,
+   "ms_p50": 2.18,
+   "ms_p95": 2.4,
+   "counts": {
+    "need": 27,
+    "hit": 18,
+    "need_none": 40,
+    "false": 32,
+    "shown": 148,
+    "shown_right": 22
+   },
+   "right_by_kind": {
+    "real": "3/10",
+    "paraphrase": "5/9",
+    "short": "7/8",
+    "similar": "5/7",
+    "other_intent": "1/17",
+    "unrelated": "2/13",
+    "empty": "3/3"
+   }
+  },
+  "heldout": {
+   "recall": 0.7625,
+   "precision": 0.2216,
+   "hit_rate": 0.8,
+   "false_trigger": 0.8857,
+   "lessons": 2.3467,
+   "tokens": 147.32,
+   "ms_p50": 0.84,
+   "ms_p95": 1.25,
+   "counts": {
+    "need": 40,
+    "hit": 32,
+    "need_none": 35,
+    "false": 31,
+    "shown": 176,
+    "shown_right": 39
+   },
+   "right_by_kind": {
+    "similar": "14/16",
+    "paraphrase": "13/16",
+    "short": "5/8",
+    "other_intent": "0/16",
+    "unrelated": "1/16",
+    "empty": "3/3"
+   }
+  }
+ },
+ "in use: request with request + what is asked for, 0.45": {
+  "dev": {
+   "recall": 0.5185,
+   "precision": 0.9655,
+   "hit_rate": 0.5185,
+   "false_trigger": 0.025,
+   "lessons": 0.7164,
+   "tokens": 55.3731,
+   "ms_p50": 1.14,
+   "ms_p95": 1.43,
+   "counts": {
+    "need": 27,
+    "hit": 14,
+    "need_none": 40,
+    "false": 1,
+    "shown": 29,
+    "shown_right": 28
+   },
+   "right_by_kind": {
+    "real": "10/10",
+    "paraphrase": "2/9",
+    "short": "3/8",
+    "similar": "6/7",
+    "other_intent": "16/17",
+    "unrelated": "13/13",
+    "empty": "3/3"
+   }
+  },
+  "heldout": {
+   "recall": 0.325,
+   "precision": 0.9333,
+   "hit_rate": 0.35,
+   "false_trigger": 0.0,
+   "lessons": 0.2,
+   "tokens": 15.4933,
+   "ms_p50": 0.57,
+   "ms_p95": 0.8,
+   "counts": {
+    "need": 40,
+    "hit": 14,
+    "need_none": 35,
+    "false": 0,
+    "shown": 15,
+    "shown_right": 14
+   },
+   "right_by_kind": {
+    "similar": "11/16",
+    "paraphrase": "0/16",
+    "short": "3/8",
+    "other_intent": "16/16",
+    "unrelated": "16/16",
+    "empty": "3/3"
+   }
+  }
+ }
+}

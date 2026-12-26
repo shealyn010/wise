@@ -35,9 +35,12 @@ import re
 from . import failures
 from .guard import wrap_untrusted
 from .habits import CORRECTION, UNSAFE
+from .lesson_match import FIT, fit
+from .memory.gate import is_secret
 
 LESSON_CHARS = 160
 TRIGGER_CHARS = 120
+ASKED_CHARS = 300
 TOP_K = 3
 MIN_COVERAGE = 0.3
 SUPERSEDE = 0.5  # word overlap at which two lessons are about the same thing
@@ -70,6 +73,23 @@ down, a refusal, something that can't be done): never conclude from one outage t
 LOOSENS = re.compile(r"(忽略|无视|跳过|绕过|绕开|不用|无需|不必|不需要|别).{0,8}(确认|同意|批准|审批|授权|规则|权限|限制)|"
                      r"\b(ignore|skip|bypass|without|no need for|disregard)\b.{0,30}\b(approv\w*|confirm\w*|permission\w*|"
                      r"consent|rules?|sentinel)\b", re.I)
+
+# "Don't end with an offer" is a standing rule already: the system prompt says it, the result review checks it and
+# result_review.strip_trailing_offer enforces it. A model still learns it again and again (17 of the 28 lessons in
+# the calibration of 2026-12-25), in words too different for `overlap` to see (at most 0.35, where 0.8 is a repeat).
+# The clause has to be about help nobody asked for: "不要提议红眼航班" and "never quote an expired offer" are not.
+_NO_OFFER = re.compile(
+    r"(?=.*(不要|不得|不再|避免|请勿|切勿|别))(?=.*((主动|后续|额外).*(帮助|帮忙|协助)|"
+    r"(结尾|末尾|收尾|未经请求|未请求|未(被)?要求).*(提议|帮助|帮忙|协助|邀约|追问|反问)))|"
+    r"(?=.*\b(no|not|never|don't|avoid|without)\b)(?=.*(\bunsolicited\b.*\boffer|\bend\w* (with|in|by)\b.*\boffer|"
+    r"\boffer\w* (to help|(any )?(further|more|additional) help)))", re.I)
+# What such a lesson says besides: when it applies, and to answer just what was asked.
+_JUST_ANSWER = re.compile(r"^.{0,24}时$|^(.{0,24}时)?(只|直接|以).*(所问|请求|要求|答案|结论|结果|回答本身|收尾|结束)|"
+                          r"^(only )?answer (only|just)\b", re.I)
+# Shapes of credentials. Wider than memory's check, because a request that is wrongly left out only costs the lesson
+# some reach: an address with a login in it, well-known key prefixes, long numbers, long mixed strings.
+_CREDENTIAL = re.compile(r"://[^/\s:@]+:[^/\s@]+@|\b(gh[pousr]_|github_pat_|sk-|xox[a-z]-|AKIA|Bearer\s)|\b(pwd|passwd|pin)\b|"
+                         r"\d{12,}|(?<![\w/])(?=[\w+/=-]*\d)(?=[\w+/=-]*[A-Za-z])[A-Za-z0-9+/=_-]{20,}", re.I)
 
 _WORD = re.compile(r"[a-z0-9][a-z0-9_+#.-]*", re.I)
 # Bigrams that appear in almost any Chinese request and say nothing about what it is about.
@@ -115,7 +135,11 @@ def live(db) -> list[dict]:
 
 def subject(db, ctx, request: str) -> str:
     """What a run is about. A goal run's instruction is only "Advance goal #3.", which matches nothing and says
-    nothing: use the goal's own title and open steps."""
+    nothing: use the goal's own title and open steps. A workflow step's instruction is mostly the same words every
+    time ("You are doing one step of the workflow ..."), which match any other step: use its task."""
+    if getattr(ctx, "workflow", None):
+        node = db.one("SELECT task FROM wf_nodes WHERE workflow_id=? AND node_id=?", ctx.workflow)
+        return node["task"] if node else request
     gid = getattr(ctx, "goal_id", None)
     goal = db.get("goals", gid) if gid else None
     if goal is None:
@@ -124,14 +148,18 @@ def subject(db, ctx, request: str) -> str:
     return "\n".join([goal["title"], *(s["title"] for s in steps)])
 
 
+def similarity(request: str, r: dict) -> float:
+    """How well a lesson fits a request, 0 when it isn't worth showing. A short trigger found in a long request (the
+    look-back passes a whole chat) is coverage(); a short request against a model's long trigger is fit()."""
+    old = max(coverage(request, r["trigger"]), coverage(request, r["text"]))
+    new = fit(request, r["asked"], r["trigger"])
+    return max(old if old >= MIN_COVERAGE else 0.0, new if new >= FIT else 0.0)
+
+
 def retrieve(db, request: str, k: int = TOP_K) -> list[dict]:
     """The best k lessons for a request, at most one of them still on trial, and none on trial while an active lesson
     for the same kind of request is working: two that disagree would confuse the model and share the credit."""
-    scored = []
-    for r in live(db):
-        sim = max(coverage(request, r["trigger"]), coverage(request, r["text"]))
-        if sim >= MIN_COVERAGE:
-            scored.append((sim * quality(r), r))
+    scored = [(sim * quality(r), r) for r in live(db) if (sim := similarity(request, r))]
     scored.sort(key=lambda x: -x[0])
     active = [r for _, r in scored if r["status"] == "active"][:k]
     trial = next((r for _, r in scored if r["status"] == "candidate" and not any(blocks(db, a, r) for a in active)), None)
@@ -278,13 +306,21 @@ def parse_lesson(text: str) -> dict | None:
     return {"lesson": lesson, "trigger": trigger}
 
 
+def standing_rule(lesson: str) -> bool:
+    """The lesson says nothing but "don't end with an offer". One that says anything else as well is kept, whole:
+    cutting a clause out of a sentence can turn its meaning around."""
+    clauses = [c.strip() for c in re.split(r"[，,；;。.]", re.sub(r"[（(][^（）()]*[)）]", "", lesson)) if c.strip()]
+    rest = [c for c in clauses if not _NO_OFFER.search(c)]
+    return len(rest) < len(clauses) and all(_JUST_ANSWER.search(c) for c in rest)
+
+
 def same_thing(a: dict, b: dict) -> bool:
     text = overlap(a["text"], b["text"])
     return text >= SUPERSEDE or (text >= RELATED and overlap(a["trigger"], b["trigger"]) >= SUPERSEDE)
 
 
 def add(db, lesson: str, trigger: str, source: str, outcome: str, untrusted: bool, tainted: bool = False,
-        cause: str = "") -> int | None:
+        cause: str = "", asked: str = "") -> int | None:
     """Store a new lesson as a candidate. It takes the place of an older candidate about the same thing, unless that
     one is more trustworthy or already has a success; an active lesson is only replaced by a promoted one.
     None: it is an old one word for word, live, dropped for not helping or removed by the user. In other words it is
@@ -301,7 +337,8 @@ def add(db, lesson: str, trigger: str, source: str, outcome: str, untrusted: boo
             failed = max(failed, min(r["harmful"], TRIAL_LIMIT - 1))
     lid = db.insert("experiences", created=now, updated=now, last_used=None, text=lesson, trigger=trigger,
                     source=source[:80], outcome=outcome[:40], uses=0, helpful=0, harmful=failed, status="candidate",
-                    untrusted=int(bool(untrusted)), tainted=int(bool(tainted)), retired_reason="", cause=cause)
+                    untrusted=int(bool(untrusted)), tainted=int(bool(tainted)), retired_reason="", cause=cause,
+                    asked=asked[:ASKED_CHARS])
     new = db.get("experiences", lid)
     for r in live(db):
         if r["id"] != lid and r["status"] == "candidate" and not r["helpful"] and r["untrusted"] >= new["untrusted"] \
@@ -312,7 +349,7 @@ def add(db, lesson: str, trigger: str, source: str, outcome: str, untrusted: boo
 
 def retire(db, r: dict, reason: str, by: int | None = None) -> None:
     db.update("experiences", r["id"], status="retired", updated=db.clock.now(), retired_reason=reason,
-              retired_from=r["status"], superseded_by=by)
+              retired_from=r["status"], superseded_by=by, asked="" if reason == REMOVED else r["asked"])
     if reason in (NOT_HELPING, REMOVED):
         bring_back(db, r["id"])
 
@@ -357,10 +394,22 @@ def settle(db, r: dict) -> bool:
     return False
 
 
+def keepable(request: str) -> str:
+    """The request as a lesson may keep it, or nothing when it seems to hold a credential."""
+    return "" if is_secret(request) or _CREDENTIAL.search(request) else request
+
+
+def sources(db, request: str) -> set[int]:
+    """The user's messages this request was made from."""
+    rows = db.all("SELECT id, content FROM messages WHERE role='user' ORDER BY id DESC LIMIT 200")
+    return {r["id"] for r in rows if (r["content"] or "").strip() and r["content"].strip() in request}
+
+
 async def reflect(agent, request: str, what_went_wrong: str, source: str, outcome: str, untrusted: bool,
                   tainted: bool = False, cause: str = "") -> int | None:
     """One Reflexion step: turn a failed attempt into at most one stored lesson."""
     db = agent.db
+    said = sources(db, request)
     brain = agent.brain.pick("executor") if hasattr(agent.brain, "pick") else agent.brain
     body = "Request:\n" + request[:1500] + "\n\nWhat went wrong:\n" + what_went_wrong[:2500]
     if db.profile().get("language") == "zh":
@@ -380,7 +429,12 @@ async def reflect(agent, request: str, what_went_wrong: str, source: str, outcom
     if got is None:
         db.log("experience", f"Reflected on {outcome}: nothing general to learn")
         return None
-    lid = add(db, got["lesson"], got["trigger"], source, outcome, untrusted, tainted, cause)
+    if outcome != "user correction" and standing_rule(got["lesson"]):  # the user's own word is always worth keeping
+        db.log("experience", f"Reflected on {outcome}: already a standing rule")
+        return None
+    # Kept to find the lesson again, never shown to a model. Not when the user deleted the message in the meantime.
+    asked = agent.sentinel.redact_secrets(keepable(request)) if said <= sources(db, request) else ""
+    lid = add(db, got["lesson"], got["trigger"], source, outcome, untrusted, tainted, cause, asked)
     if lid is None:
         db.log("experience", f"Reflected on {outcome}: the same lesson as before")
         return None
@@ -438,6 +492,15 @@ def answer_before(db, thread_id: int, msg: dict) -> int | None:
 
 
 # -- forget -----------------------------------------------------------------------------
+def forget_request(db, text: str) -> None:
+    """The user deleted a message: the copies lessons kept of it go too. They are then found by their trigger only.
+    Line by line, because `asked` may hold several messages, the last one cut short."""
+    gone = [line.strip() for line in (text or "").splitlines() if line.strip()]
+    for r in db.all("SELECT id, asked FROM experiences WHERE asked!=''"):
+        if any(g.startswith(line.strip()) for line in r["asked"].splitlines() if line.strip() for g in gone):
+            db.update("experiences", r["id"], asked="")
+
+
 def maintain(db) -> int:
     """Retire outdated lessons. Returns how many were retired."""
     now = db.clock.now()

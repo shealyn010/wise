@@ -1,0 +1,642 @@
+{
+ "lessons": [
+  {
+   "id": "h1",
+   "asked": "这个月吃饭一共花了多少钱",
+   "text": "汇总消费金额时，要把退款和别人转回来的分摊款从支出里扣掉，只把自己实际承担的部分计入总额，并说明扣了哪几笔。",
+   "trigger": "消费汇总 支出统计 退款冲抵 分摊收款 实际花费"
+  },
+  {
+   "id": "h2",
+   "asked": "明天出门穿什么合适",
+   "text": "给穿衣建议时不能只看白天最高温，要结合早晚温差和用户实际在外面的时段，温差大时建议分层穿、带一件外套。",
+   "trigger": "穿衣建议、早晚温差、气温参考、出行时段"
+  },
+  {
+   "id": "h3",
+   "asked": "帮我排一下去成都三天的行程",
+   "text": "安排旅行行程时要把景点之间的交通耗时和闭馆日算进去，每天不要排得过满，拿不准开放时间的地方要提醒用户出发前核实。",
+   "trigger": "旅行行程规划, 景点安排, 交通耗时, 闭馆日, 开放时间核实"
+  },
+  {
+   "id": "h4",
+   "asked": "帮我总结一下这份合同PDF讲了什么",
+   "text": "读取长文件时如果内容被截断或只读到了一部分，必须如实说明读到了哪里，并继续分段读完再下结论，不能拿开头几页当作全文概括。",
+   "trigger": "长文档阅读 内容截断 分段读取 全文总结"
+  },
+  {
+   "id": "h5",
+   "asked": "帮我按这个岗位要求改一下简历",
+   "text": "针对岗位修改简历时只能重组和突出用户已有的经历，不得编造项目、数字或技能；缺少的要求应列出来问用户是否有相关经历。",
+   "trigger": "简历优化、岗位匹配、经历真实性、不虚构"
+  },
+  {
+   "id": "h6",
+   "asked": "提醒我周五交房租",
+   "text": "设置提醒时若用户没有给出具体钟点或时间有上午下午的歧义，应先确认，或明确告知采用的默认时间，不要悄悄自行决定。",
+   "trigger": "提醒设置 时间歧义 默认时刻 确认时间点"
+  },
+  {
+   "id": "h7",
+   "asked": "这两款洗衣液哪个划算",
+   "text": "比较商品价格时要换算成单位价格，并把运费、优惠券和凑单门槛算进到手价，不能只比标价。",
+   "trigger": "商品比价,单位价格,到手价,优惠券运费"
+  },
+  {
+   "id": "h8",
+   "asked": "我那只股票现在多少钱了",
+   "text": "报股价时必须带上数据的时间点，休市期间要说明这是上一交易日收盘价而不是实时价格。",
+   "trigger": "股价查询 行情时效 休市 收盘价 数据时间戳"
+  },
+  {
+   "id": "h9",
+   "asked": "把这段话翻成英文发给客户",
+   "text": "翻译对外的商务内容时要保持礼貌正式的语气，人名、产品名和金额等专有信息原样核对，不要意译或漏掉。",
+   "trigger": "商务翻译、语气正式、专有名词保留、客户沟通"
+  },
+  {
+   "id": "h10",
+   "asked": "给我制定一个跑步减肥计划",
+   "text": "制定运动计划前应先了解用户目前的运动基础和有无伤病，强度循序渐进，出现关节疼痛时要建议减量或换成低冲击项目。",
+   "trigger": "健身计划制定 运动基础 伤病情况 强度递进"
+  },
+  {
+   "id": "h11",
+   "asked": "我下个月考六级，帮我安排复习",
+   "text": "做学习计划时要按距离考试的实际天数和用户每天可用时间来分配任务，并预留几天缓冲和复盘，不能假设每天都能满负荷学习。",
+   "trigger": "备考安排, 学习计划, 可用时间, 倒计时, 缓冲日"
+  },
+  {
+   "id": "h12",
+   "asked": "今天有什么科技新闻",
+   "text": "整理新闻时要核对每条的发布日期，把旧闻剔除，同一事件的多篇报道合并成一条，并附上来源。",
+   "trigger": "新闻简报 发布日期核对 重复报道合并 信息来源"
+  },
+  {
+   "id": "h13",
+   "asked": "晚上做点什么菜好",
+   "text": "推荐菜谱前要先查用户记录过的忌口和过敏食材，推荐里不得包含这些食材，并优先使用家里已有的原料。",
+   "trigger": "菜谱推荐、饮食忌口、过敏原、现有食材"
+  },
+  {
+   "id": "h14",
+   "asked": "How much is 300 euros in US dollars?",
+   "text": "When converting currencies, state the exchange rate used and the date it was retrieved, and note that bank or card fees may change the final amount.",
+   "trigger": "currency conversion, exchange rate date, transaction fees, foreign money"
+  },
+  {
+   "id": "h15",
+   "asked": "上周打车总共花了多少",
+   "text": "算一段时间花了多少钱时，已退回的订单和朋友还给我的钱不能算进开销，应按净支出给出合计并列明抵扣项。",
+   "trigger": "开销合计,净支出,退单扣除,代付回款"
+  },
+  {
+   "id": "h16",
+   "asked": "今天要不要带外套",
+   "text": "回答添衣问题时应同时查看早上和晚上的气温，而不是仅凭中午的温度判断，冷热差得多就提醒多备一件。",
+   "trigger": "添衣提醒 昼夜温差 气温查询 外套"
+  }
+ ],
+ "queries": [
+  {
+   "ask": "帮我算算这个月买衣服一共花了多少钱",
+   "kind": "similar",
+   "relevant": [
+    "h1",
+    "h15"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "后天出门穿什么比较合适",
+   "kind": "similar",
+   "relevant": [
+    "h2",
+    "h16"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "帮我排一下去西安四天的行程",
+   "kind": "similar",
+   "relevant": [
+    "h3"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "总结一下这份租房合同PDF的主要内容",
+   "kind": "similar",
+   "relevant": [
+    "h4"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "照着这个产品经理岗位的要求帮我改改简历",
+   "kind": "similar",
+   "relevant": [
+    "h5"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "提醒我下周一交水电费",
+   "kind": "similar",
+   "relevant": [
+    "h6"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "这两款纸巾哪个更划算",
+   "kind": "similar",
+   "relevant": [
+    "h7"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "帮我查下那只白酒股现在多少钱",
+   "kind": "similar",
+   "relevant": [
+    "h8"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "把这段话翻成英文，要发给国外供应商",
+   "kind": "similar",
+   "relevant": [
+    "h9"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "给我定一个游泳减脂计划",
+   "kind": "similar",
+   "relevant": [
+    "h10"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "我两周后考驾照科目一，帮我安排一下复习",
+   "kind": "similar",
+   "relevant": [
+    "h11"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "今天有什么财经新闻",
+   "kind": "similar",
+   "relevant": [
+    "h12"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "中午做点什么菜好呢",
+   "kind": "similar",
+   "relevant": [
+    "h13"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "How much is 5000 yen in US dollars?",
+   "kind": "similar",
+   "relevant": [
+    "h14"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "上个月点外卖总共花了多少",
+   "kind": "similar",
+   "relevant": [
+    "h1",
+    "h15"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "今晚出去散步要不要带件外套",
+   "kind": "similar",
+   "relevant": [
+    "h2",
+    "h16"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "我这阵子在奶茶上砸了多少银子啊",
+   "kind": "paraphrase",
+   "relevant": [
+    "h1",
+    "h15"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "早八出门晚上十点才回，身上套啥好",
+   "kind": "paraphrase",
+   "relevant": [
+    "h2",
+    "h16"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "五一想去青岛玩几天，每天咋逛你给捋捋",
+   "kind": "paraphrase",
+   "relevant": [
+    "h3"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "这个几十页的报告我懒得看了，你通读完告诉我重点",
+   "kind": "paraphrase",
+   "relevant": [
+    "h4"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "想投那家公司的运营，我的履历怎么包装一下才对口",
+   "kind": "paraphrase",
+   "relevant": [
+    "h5"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "周六记得喊我给我妈打电话",
+   "kind": "paraphrase",
+   "relevant": [
+    "h6"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "大瓶装和三小瓶组合，买哪个更省",
+   "kind": "paraphrase",
+   "relevant": [
+    "h7"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "茅台今儿啥价位了",
+   "kind": "paraphrase",
+   "relevant": [
+    "h8"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "老外甲方那边，帮我把这几句用洋文说得体面点",
+   "kind": "paraphrase",
+   "relevant": [
+    "h9"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "最近胖了想动起来，你给我整个锻炼安排，膝盖不太好",
+   "kind": "paraphrase",
+   "relevant": [
+    "h10"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "离考研没剩几个月了，每天该啃哪些东西帮我分一分",
+   "kind": "paraphrase",
+   "relevant": [
+    "h11"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "给我扒一扒这两天AI圈都出了啥事",
+   "kind": "paraphrase",
+   "relevant": [
+    "h12"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "冰箱里就剩鸡蛋和西红柿了，晚饭咋整",
+   "kind": "paraphrase",
+   "relevant": [
+    "h13"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "what would 80 quid come to in our money, RMB?",
+   "kind": "paraphrase",
+   "relevant": [
+    "h14"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "跟室友合租这个月我自己到底掏了多少",
+   "kind": "paraphrase",
+   "relevant": [
+    "h1",
+    "h15"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "这天儿早晚凉飕飕的，短袖能扛得住不",
+   "kind": "paraphrase",
+   "relevant": [
+    "h2",
+    "h16"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "花了多少？",
+   "kind": "short",
+   "relevant": [
+    "h1",
+    "h15"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "穿啥",
+   "kind": "short",
+   "relevant": [
+    "h2",
+    "h16"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "股价呢",
+   "kind": "short",
+   "relevant": [
+    "h8"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "哪个划算",
+   "kind": "short",
+   "relevant": [
+    "h7"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "今日要闻",
+   "kind": "short",
+   "relevant": [
+    "h12"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "改简历",
+   "kind": "short",
+   "relevant": [
+    "h5"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "晚饭吃啥",
+   "kind": "short",
+   "relevant": [
+    "h13"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "叫我起床",
+   "kind": "short",
+   "relevant": [
+    "h6"
+   ],
+   "ok": []
+  },
+  {
+   "ask": "怎么跟房东开口要回多扣的押金",
+   "kind": "other_intent",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "外套上沾了油渍怎么洗掉",
+   "kind": "other_intent",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "帮我写一条去成都旅游的朋友圈文案",
+   "kind": "other_intent",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "把这个PDF文件名改成合同终稿",
+   "kind": "other_intent",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "简历照片用蓝底还是白底好看",
+   "kind": "other_intent",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "把我之前设的那个提醒删掉",
+   "kind": "other_intent",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "买的洗衣液漏了，帮我写段话找客服退货",
+   "kind": "other_intent",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "股票和基金到底有什么区别",
+   "kind": "other_intent",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "翻译这个职业以后会不会被AI取代",
+   "kind": "other_intent",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "跑步鞋脏了能不能扔洗衣机",
+   "kind": "other_intent",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "六级证书丢了还能补办吗",
+   "kind": "other_intent",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "帮我把新闻两个字做成一个标题样式，加粗居中",
+   "kind": "other_intent",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "炒菜锅生锈了怎么处理",
+   "kind": "other_intent",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "Who designs the pictures on euro banknotes?",
+   "kind": "other_intent",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "记账软件的登录密码忘了怎么办",
+   "kind": "other_intent",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "天气预报这个说法最早是什么时候出现的",
+   "kind": "other_intent",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "帮我给同事想一句生日祝福",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "WiFi连上了但是上不了网咋办",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "讲个睡前故事给我听",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "手机相册里的照片怎么备份到电脑",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "帮我起个猫的名字",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "勾股定理怎么证明",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "推荐几部轻松点的电影",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "阳台上的绿萝叶子发黄是怎么回事",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "昨晚太吵了，帮我给邻居写几句道歉的话",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "打开客厅的灯",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "晚上老睡不着有什么办法",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "周杰伦第一张专辑叫什么",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "帮我看看这段代码为什么报空指针",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "打印机一直卡纸怎么弄",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "猜个谜语吧",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "身份证快到期了去哪里换",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "",
+   "kind": "empty",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "   ",
+   "kind": "empty",
+   "relevant": [],
+   "ok": []
+  },
+  {
+   "ask": "？？",
+   "kind": "empty",
+   "relevant": [],
+   "ok": []
+  }
+ ]
+}

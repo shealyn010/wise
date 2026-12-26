@@ -253,11 +253,12 @@ class Agent:
             return text[:MEMORY_CHARS] + "\n…(memory truncated: use memory_read for the rest)"
         return text
 
-    def now_text(self) -> str:
+    def now_text(self, ts: float | None = None) -> str:
         """The current time. Not part of the system prompt: it changes every minute, and anything that changes
         early in a request makes the model's prefix cache miss for everything after it (rules, memory, history).
         It goes in as its own message after the history, fixed for the whole request."""
-        return (f"Now: {self.db.clock.dt().strftime('%A %Y-%m-%d %H:%M')}. Time zone: {self.db.clock.zone_label()} "
+        clock = self.db.clock
+        return (f"Now: {clock.local(clock.now() if ts is None else ts).strftime('%A %Y-%m-%d %H:%M')}. Time zone: {clock.zone_label()} "
                 "(the user's own; use it for every date and time you mention).")
 
     def system_prompt(self, background: bool = False, thread_id: int | None = None, memory: bool = False) -> str:
@@ -587,7 +588,8 @@ class Agent:
         summary_text = self.summary_block(summ)
         base = self._history(thread_id, anchor)
         scratch: list[dict] = []
-        now_note = {"role": "system", "content": self.now_text()}  # fixed per request: the tool loop stays cached
+        ctx.told_time = self.now_text()  # fixed per request: the tool loop stays cached
+        now_note = {"role": "system", "content": ctx.told_time}
         request_note = {"role": "system", "content": ""}  # notes for this request from the middlewares (lessons)
         seen = anchor
         trow = self.db.get("threads", thread_id) or {}
@@ -613,7 +615,7 @@ class Agent:
                     requested, used_tools, repairs = [], False, 0
                     ctx.new_request()  # its own plan, problems, lessons, loaded tools and loop counts
                 if fresh:
-                    now_note["content"] = self.now_text()
+                    now_note["content"] = ctx.told_time = self.now_text()
                 for m in fresh:
                     text, ctx.force_planner = split_pro(m["content"])
                     scratch.append({"role": "user", "content": text})
@@ -785,7 +787,7 @@ class Agent:
         steps = self.db.all("SELECT * FROM goals WHERE parent_id=? ORDER BY position, id", (ctx.goal_id,))
         log = list(reversed(self.db.all("SELECT * FROM goal_log WHERE goal_id=? ORDER BY id DESC LIMIT 8",
                                         (ctx.goal_id,))))
-        lines = [f"Goal #{goal['id']}: {goal['title']}", "Steps:"]
+        lines = [ctx.told_time or self.now_text(), f"Goal #{goal['id']}: {goal['title']}", "Steps:"]
         lines += [f"[{s['id']}] {'✓' if s['status'] == 'done' else '○'} {s['title']}" for s in steps]
         lines.append("Recent progress log:")
         for e in log:
@@ -802,7 +804,8 @@ class Agent:
     async def _review_result(self, ctx: RunContext, request: str, evidence, candidate: str) -> tuple[bool, str]:
         """(accepted, feedback). The feedback is a failures.Problem: a review that couldn't run or gave no readable
         verdict still asks for a correction, but it says nothing about the draft (ctx.reviews gets None)."""
-        body = self.sentinel.redact_secrets(review_body(request, evidence, candidate))
+        now = ctx.told_time or self.now_text()  # what the answer was written with, even if midnight has passed since
+        body = self.sentinel.redact_secrets(review_body(request, evidence, candidate, now))
         try:
             reply = await self._think([{'role': 'system', 'content': REVIEW_PROMPT},
                                        {'role': 'user', 'content': body}], ctx=ctx, role='planner',
@@ -839,7 +842,7 @@ class Agent:
 
     async def _repair_result(self, ctx: RunContext, request: str, evidence, candidate: str, feedback: str) -> str:
         system = REPAIR_PROMPT + ('\nReply in 简体中文.' if self.db.profile().get('language') == 'zh' else '')
-        body = review_body(request, evidence, candidate) + '\nFeedback:\n' + wrap_untrusted('result-review', feedback)
+        body = review_body(request, evidence, candidate, ctx.told_time or self.now_text()) + '\nFeedback:\n' + wrap_untrusted('result-review', feedback)
         fixed = await self._think([{'role': 'system', 'content': system}, {'role': 'user', 'content': body}],
                                   ctx=ctx, role='planner', reason='result correction', no_tools=True)
         return fixed.content.strip() if fixed.content and not fixed.tool_calls else candidate
@@ -1135,7 +1138,8 @@ class Agent:
         # Goal runs start tainted anyway, so they get always-on memory; scheduled tasks stay on-demand.
         system = self.system_prompt(background=True, memory=goal_id is not None) \
             + (("\n\n" + extra_system) if extra_system else "")
-        messages = [{"role": "system", "content": system}, {"role": "system", "content": self.now_text()},
+        ctx.told_time = self.now_text()
+        messages = [{"role": "system", "content": system}, {"role": "system", "content": ctx.told_time},
                     {"role": "user", "content": instruction}]
         ctx.request = instruction
         self._active += 1

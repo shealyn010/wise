@@ -97,6 +97,7 @@ class RunContext:
     effect_counts: dict[str, int] = field(default_factory=dict)
     workflow_accounted_tokens: int = 0
     request: str = ''
+    told_time: str = ''  # the "Now: ..." line this request's model was given: its answer is reviewed against the same
     call_tool: Callable[[str, dict], Awaitable[str]] | None = None  # guarded nested requests, bound by Agent
 
     def new_request(self) -> None:

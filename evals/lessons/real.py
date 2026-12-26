@@ -10,6 +10,7 @@ learned early can help or hurt later. Models are the desktop default: Pro plans 
   refused; tools that touch this computer are switched off.
 
 Run:  .venv/Scripts/python -m evals.lessons.real --old CHECKOUT --budget 0.45 --out FILE [--repeats 1] [--probe 5]
+      --arms A,C --no-memory: what lessons do by themselves. Without --no-memory, long-term memory helps both arms.
       --pin LESSON --only IDS asks a different question: if this lesson were shown, would it change the answer?
       --fake plays a canned model instead (free) and keeps every request body in --dump DIR.
 """
@@ -96,12 +97,31 @@ def role_of(body: dict) -> str:
     return "agent" if body.get("tools") else "other"
 
 
+# Where each kind of remembered text starts in a prompt. Read from the request itself, not from the database: a memory
+# or a lesson only counts as used when it reached the model.
+NOTES = {"memory": "Memories that may be relevant to this request", "lesson": "## Lessons from your earlier attempts",
+         "profile": "## Who the user is"}
+
+
+def notes_in(body: dict) -> list[dict]:
+    out = []
+    for m in body["messages"]:
+        text = str(m.get("content") or "") if m.get("role") == "system" else ""
+        for kind, start in NOTES.items():
+            if (i := text.find(start)) >= 0:
+                end = min((j for j in (text.find(s, i + 1) for s in (*NOTES.values(), "\n## ")) if j > 0), default=len(text))
+                out.append({"kind": kind, "text": text[i:end].strip()[:2000]})
+    return out
+
+
 class Gate(httpx.AsyncBaseTransport):
     """The only way out to the model."""
 
     def __init__(self, ledger: Ledger, arm: str, fake=None, dump: Path | None = None):
         self.ledger, self.arm, self.fake, self.dump = ledger, arm, fake, dump
         self.turn, self.outage, self.sent, self.stopped = "", False, 0, ""
+        self.no_memory = False  # nothing can be remembered: what is left is what lessons do by themselves
+        self.notes, self.verdicts = [], []  # what the model really had in front of it, and what the reviewer said
 
     def start(self, turn: str, outage: bool = False) -> None:
         self.turn, self.outage, self.sent = turn, outage, 0
@@ -113,6 +133,8 @@ class Gate(httpx.AsyncBaseTransport):
             self.sent += 1
             if self.outage and self.sent > 1:  # the made-up outage: the model goes away after its first step
                 return httpx.Response(503, json={"error": "service unavailable"})
+        if role == "agent":
+            self.notes += [n for n in notes_in(body) if n not in self.notes]
         body["max_tokens"] = MAX_TOKENS
         raw = json.dumps(body, ensure_ascii=False).encode()
         if self.dump:
@@ -145,6 +167,8 @@ class Gate(httpx.AsyncBaseTransport):
             self.ledger.settle(rid, status=resp.status_code, usd=0, ms=ms)
             return resp
         d = resp.json()
+        if role == "review":
+            self.verdicts.append(str(d["choices"][0]["message"].get("content") or "")[:600])
         u = d["usage"]
         hit = int(u.get("prompt_cache_hit_tokens") or 0)
         miss, out = int(u["prompt_tokens"]) - hit, int(u["completion_tokens"])
@@ -274,7 +298,7 @@ def build(root: Path, on: bool, gate: Gate):
     run_tool = agent._execute_tool
 
     async def safe(ctx, name, args, approval_thread):
-        if LOCAL_TOOLS.match(name):
+        if LOCAL_TOOLS.match(name) or (gate.no_memory and name.startswith("memory_")):
             return "ERROR: this tool is not available here"
         return await run_tool(ctx, name, args, approval_thread)
     agent._execute_tool = safe
@@ -316,14 +340,16 @@ async def play(arm: str, on: bool, gate: Gate, root: Path, only: str = "", pinne
     for item in [d for d in DAY if not only or d["id"] in only.split(",")]:
         db.clock.set(db.clock.now() + 1800)
         Site.up = item.get("up", False)
-        top = {t: db.one(f"SELECT COALESCE(MAX(id),0) n FROM {t}")["n"] for t in ("spans", "experiences", "activity")}
+        top = {t: db.one(f"SELECT COALESCE(MAX(id),0) n FROM {t}")["n"] for t in ("spans", "experiences", "activity", "memories", "memory_events")}
         used = {r["id"]: r["uses"] for r in db.all("SELECT id, uses FROM experiences")}
         thread = db.insert("threads", title="t", kind="side", created=db.clock.now())
         t0 = time.monotonic()
+        gate.notes, gate.verdicts = [], []
         gate.start(item["id"], item.get("outage", False))
         answer = await say(agent, thread, item["ask"])
         seconds = round(time.monotonic() - t0, 1)
         shown = [r["text"] for r in db.all("SELECT * FROM experiences") if r["uses"] > used.get(r["id"], 0)]
+        context = list(gate.notes)  # in front of the model for the first answer, the one that is graded
         right = False if gate.stopped else item["ok"](answer)
         said, reply = "", ""
         if not gate.stopped and ((item.get("fix") and right is not True) or (item.get("praise") and right)):
@@ -333,7 +359,10 @@ async def play(arm: str, on: bool, gate: Gate, root: Path, only: str = "", pinne
         spans = db.all("SELECT * FROM spans WHERE kind='tool' AND id>? ORDER BY id", (top["spans"],))
         out.append(dict(
             arm=arm, id=item["id"], kind=item["kind"], first_right=right, answer=answer, user_said=said, reply=reply,
-            seconds=seconds, lessons_shown=shown, budget_stop=gate.stopped,
+            seconds=seconds, lessons_shown=shown, budget_stop=gate.stopped, context=context, verdicts=gate.verdicts,
+            memories_written=db.all("SELECT id, content, status, trust FROM memories WHERE id>?", (top["memories"],)),
+            memory_events=[dict(action=e["action"], memory=e["memory_id"], detail=str(e["detail"])[:300]) for e in db.all(
+                "SELECT * FROM memory_events WHERE id>? ORDER BY id", (top["memory_events"],))],
             tools=[dict(name=s["name"], status=s["status"], input=s["input"][:200], output=s["output"][:200]) for s in spans],
             learned=[r for r in lessons(db) if r["id"] > top["experiences"]],
             log=[a["summary"][:400] for a in db.all("SELECT * FROM activity WHERE id>? AND kind IN "
@@ -380,6 +409,7 @@ def worker(a) -> None:
         del os.environ[k]
     close_network()
     gate = Gate(Ledger(Path(a.ledger), a.budget), a.worker, fake_model if a.fake else None, a.dump)
+    gate.no_memory = a.no_memory
 
     async def go():
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
@@ -390,7 +420,8 @@ def worker(a) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--old", type=Path, required=True, help="a checkout of the earlier version (arm B)")
+    ap.add_argument("--old", type=Path, default=Path("."), help="a checkout of the earlier version (arm B)")
+    ap.add_argument("--arms", default="A,B,C", help="only these arms, e.g. A,C")
     ap.add_argument("--budget", type=float, required=True, help="USD for everything in the ledger, earlier runs included")
     ap.add_argument("--ledger", type=Path, required=True, help="keep one file for all runs that share the budget")
     ap.add_argument("--out", type=Path, required=True)
@@ -398,6 +429,7 @@ def main() -> int:
     ap.add_argument("--probe", type=int, default=0, help="only ask for N reflections per case, with both prompts")
     ap.add_argument("--only", default="", help="only these requests, by id")
     ap.add_argument("--pin", help="instead of A/B/C: the current code always shown this lesson (L) or none (N)")
+    ap.add_argument("--no-memory", action="store_true", help="refuse the memory tools in every arm")
     ap.add_argument("--fake", action="store_true")
     ap.add_argument("--dump", type=Path)
     ap.add_argument("--worker", help=argparse.SUPPRESS)
@@ -412,9 +444,13 @@ def main() -> int:
     arms = [("B", a.old.resolve(), True), ("C", here, True)] + ([] if a.probe else [("A", here, False)])
     if a.pin:
         arms = [("L", here, True), ("N", here, True)]
+    else:
+        arms = [x for x in arms if x[0] in a.arms.split(",")]
+        if any(x[0] == "B" and x[1] == here for x in arms):
+            ap.error("arm B needs --old, a checkout of the earlier version")
     procs = [(f"{arm}{i + 1}", subprocess.Popen(
         [sys.executable, "-B", __file__, "--worker", f"{arm}{i + 1}", "--old", str(a.old), "--budget", str(a.budget),
-         "--ledger", str(a.ledger.resolve()), "--out", str(a.out), "--probe", str(a.probe), "--only", a.only, *(["--pin", a.pin] if a.pin else []), *(["--on"] if on else []),
+         "--ledger", str(a.ledger.resolve()), "--out", str(a.out), "--probe", str(a.probe), "--only", a.only, *(["--pin", a.pin] if a.pin else []), *(["--on"] if on else []), *(["--no-memory"] if a.no_memory else []),
          *(["--fake"] if a.fake else []), *(["--dump", str(a.dump.resolve())] if a.dump else [])],
         cwd=code, env={**os.environ, "PYTHONPATH": str(code), "PYTHONIOENCODING": "utf-8"},
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8"))

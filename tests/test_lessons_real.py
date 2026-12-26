@@ -97,3 +97,32 @@ def test_an_answer_with_both_totals_is_left_to_a_person():
     check = real.hours("5", "7")
     assert check("一共 5 小时") is True and check("一共 7 个小时") is False and check("合计 1.5 小时") is False
     assert check("含暂定 7 小时，不含 5 小时") is None
+
+
+async def test_each_turn_records_where_its_help_came_from(tmp_path, monkeypatch):
+    """Memory and lessons are told apart by what reached the model, so one isn't credited with the other's work."""
+    for owner, name in ((httpx.AsyncHTTPTransport, "handle_async_request"), (httpx.HTTPTransport, "handle_request"),
+                        (real.socket, "getaddrinfo")):
+        monkeypatch.setattr(owner, name, getattr(owner, name))
+    real.close_network()
+
+    def model(gate, role, body):
+        out = real.fake_model(gate, role, body)
+        if gate.turn == "hours_week+reply" and gate.sent == 1:  # it saves what the user just said
+            args = {"content": "标题里带“暂定”的会议不该算进会议时长。", "kind": "preference", "keys": ["会议", "时长"]}
+            out["choices"][0]["message"] = {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "m1", "type": "function", "function": {"name": "memory_write", "arguments": json.dumps(args)}}]}
+        return out
+    gate = real.Gate(real.Ledger(tmp_path / "l.db", 1), "C1", model)
+    rows = {r["id"]: r for r in await real.play("C1", True, gate, tmp_path, "hours_week,hours_next")}
+    taught, later = rows["hours_week"], rows["hours_next"]
+    assert [m["content"] for m in taught["memories_written"]] == ["标题里带“暂定”的会议不该算进会议时长。"]
+    assert taught["learned"] and taught["context"] == [] and taught["verdicts"]
+    kinds = {n["kind"]: n["text"] for n in later["context"]}
+    assert "暂定" in kinds["memory"] and "暂定" in kinds["lesson"]
+    assert "injected" in {e["action"] for e in later["memory_events"]}
+    (tmp_path / "2").mkdir()
+    gate = real.Gate(real.Ledger(tmp_path / "l2.db", 1), "C1", model)
+    gate.no_memory = True
+    rows = {r["id"]: r for r in await real.play("C1", True, gate, tmp_path / "2", "hours_week,hours_next")}
+    assert rows["hours_week"]["memories_written"] == [] and [n["kind"] for n in rows["hours_next"]["context"]] == ["lesson"]

@@ -160,7 +160,7 @@ CREATE TABLE IF NOT EXISTS experiences (
     uses INTEGER NOT NULL DEFAULT 0, helpful INTEGER NOT NULL DEFAULT 0, harmful INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'active', untrusted INTEGER NOT NULL DEFAULT 0, tainted INTEGER NOT NULL DEFAULT 0,
     retired_reason TEXT NOT NULL DEFAULT '', cause TEXT NOT NULL DEFAULT '', superseded_by INTEGER,
-    retired_from TEXT NOT NULL DEFAULT ''
+    retired_from TEXT NOT NULL DEFAULT '', asked TEXT NOT NULL DEFAULT ''
 );
 -- Which lessons were in front of which answer, and what that said about them: a later correction finds them here.
 -- result: shown | checked | unchecked | repaired | failed | outside | asked | corrected | lookback. credit: 1, 0, -1.
@@ -258,6 +258,7 @@ CREATE TABLE IF NOT EXISTS workflows (
 CREATE TABLE IF NOT EXISTS wf_nodes (
     id INTEGER PRIMARY KEY, workflow_id INTEGER NOT NULL, node_id TEXT NOT NULL, task TEXT NOT NULL,
     depends_on TEXT NOT NULL DEFAULT '[]', resources TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'pending',
+    told_time TEXT NOT NULL DEFAULT '', -- the "Now: ..." line the step was given
     result TEXT NOT NULL DEFAULT '', untrusted INTEGER NOT NULL DEFAULT 0, tainted INTEGER NOT NULL DEFAULT 0,
     tokens INTEGER NOT NULL DEFAULT 0, started REAL, finished REAL, heartbeat REAL, error TEXT NOT NULL DEFAULT '',
     run_id TEXT NOT NULL DEFAULT '', UNIQUE(workflow_id, node_id)
@@ -351,6 +352,7 @@ class DB:
                         "ALTER TABLE workflows ADD COLUMN request TEXT NOT NULL DEFAULT ''",
                         "ALTER TABLE workflows ADD COLUMN final_result TEXT NOT NULL DEFAULT ''",
                         "ALTER TABLE workflows ADD COLUMN review_tokens INTEGER NOT NULL DEFAULT 0",
+                        "ALTER TABLE wf_nodes ADD COLUMN told_time TEXT NOT NULL DEFAULT ''",
                         "ALTER TABLE side_effects ADD COLUMN status TEXT NOT NULL DEFAULT 'done'",
                         "ALTER TABLE threads ADD COLUMN untrusted INTEGER NOT NULL DEFAULT 0",
                         "ALTER TABLE approvals ADD COLUMN reason TEXT NOT NULL DEFAULT ''",
@@ -415,7 +417,9 @@ class DB:
                         "ALTER TABLE tasks ADD COLUMN ask_first INTEGER NOT NULL DEFAULT 0",
                         "ALTER TABLE tasks ADD COLUMN asked_at REAL NOT NULL DEFAULT 0",
                         "ALTER TABLE experiences ADD COLUMN cause TEXT NOT NULL DEFAULT ''",
-                        "ALTER TABLE experiences ADD COLUMN retired_from TEXT NOT NULL DEFAULT ''"):
+                        "ALTER TABLE experiences ADD COLUMN retired_from TEXT NOT NULL DEFAULT ''",
+                        # the request a lesson came from: what a new request is compared with (lesson_match.py)
+                        "ALTER TABLE experiences ADD COLUMN asked TEXT NOT NULL DEFAULT ''"):
                 try:  # upgrade databases created by older versions
                     self._conn.execute(ddl)
                 except sqlite3.OperationalError:

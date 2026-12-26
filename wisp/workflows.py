@@ -439,7 +439,7 @@ class WorkflowEngine:
         row = self.node(wid, nid)
         if row and row["status"] in NODE_FINAL:
             return  # already closed by cancel()
-        self._set_node(wid, nid, status=status, result=clip(result, 20000, "The step's answer was longer than a step result may be."), error=error[:500],
+        self._set_node(wid, nid, status=status, told_time=ctx.told_time if ctx else "", result=clip(result, 20000, "The step's answer was longer than a step result may be."), error=error[:500],
                        finished=self.db.clock.now(),
                        untrusted=int(bool(row["untrusted"] or (ctx and ctx.untrusted_seen))),
                        tainted=int(bool(row["tainted"] or (ctx and ctx.tainted))))
@@ -499,6 +499,10 @@ class WorkflowEngine:
             ctx.stop_check = lambda: self._heartbeat(wid, '_review')
             self.live.setdefault(wid, {})['_review'] = ctx
             candidate = '\n\n'.join(n['result'] for n in self.leaves(wid))
+            # The time each step was given; they may have run on different days, and the review on yet another.
+            told = {n['node_id']: n['told_time'] or self.agent.now_text(n['started']) for n in nodes}
+            ctx.told_time = next(iter(told.values())) if len(set(told.values())) == 1 else \
+                '\n'.join(f'Step {nid}: {t}' for nid, t in told.items())
             try:
                 final = await self.agent.checked_synthesis(ctx, wf['request'] or wf['title'], nodes, candidate)
             finally:

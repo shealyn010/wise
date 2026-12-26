@@ -513,8 +513,10 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
 
     @app.delete("/api/messages/{mid}")
     def delete_message(mid: int):
-        need(db.get("messages", mid), "message")
+        msg = need(db.get("messages", mid), "message")
         db.execute("DELETE FROM messages WHERE id=?", (mid,))
+        if msg["role"] == "user":
+            experience.forget_request(db, sentinel.redact_secrets(msg["content"]))  # as the copy was made
         db.execute("UPDATE experience_uses SET message_id=NULL WHERE message_id=?", (mid,))  # SQLite reuses the id
         bus.publish("message_deleted", id=mid)
         return {"ok": True}
@@ -1350,11 +1352,15 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         db.update("messages", m["id"], meta={**(m.get("meta") or {}), "feedback": value})
         return {"ok": True}
 
+    def lesson(r: dict) -> dict:
+        """Without `asked`: the copy of the user's words that finds the lesson again is not for showing."""
+        return {k: v for k, v in r.items() if k != "asked"}
+
     @app.get("/api/experiences")
     def list_experiences():
         """The assistant's own lessons (Reflexion-style), newest first; retired ones carry the reason."""
-        return db.all("SELECT * FROM experiences ORDER BY status='active' DESC, "
-                      "status='candidate' DESC, id DESC LIMIT 200")
+        return [lesson(r) for r in db.all("SELECT * FROM experiences ORDER BY status='active' DESC, "
+                                          "status='candidate' DESC, id DESC LIMIT 200")]
 
     @app.delete("/api/experiences/{eid}")
     def retire_experience(eid: int):
@@ -1363,7 +1369,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
             raise HTTPException(404, "no such lesson")
         if row["status"] in experience.LIVE:
             experience.retire(db, row, experience.REMOVED)
-        return db.get("experiences", eid)
+        return lesson(db.get("experiences", eid))
 
     @app.post("/api/experiences/{eid}/restore")
     def restore_experience(eid: int):
@@ -1373,7 +1379,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
             raise HTTPException(404, "no such lesson")
         if row["status"] == "retired":
             experience.restore(db, row, by_user=True)
-        return db.get("experiences", eid)
+        return lesson(db.get("experiences", eid))
 
     @app.get("/api/habits")
     def list_habits():
