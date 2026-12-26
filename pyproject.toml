@@ -23,7 +23,9 @@ dependencies = [
 dev = [
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
+    "pytest-xdist>=3.9.0",
     "pyyaml>=6.0",  # tests/test_evals_smoke.py runs the eval harness
+    "ruff>=0.17.8",
 ]
 evals = [
     "pyyaml>=6.0",
@@ -35,3 +37,9 @@ pythonpath = ["."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 filterwarnings = ["ignore:Using `httpx` with `starlette.testclient`"]
+
+[tool.ruff]
+extend-exclude = ["data", "desktop", "web"]
+
+[tool.ruff.lint]
+select = ["E9", "F63", "F7", "F82"]  # real errors only (syntax, undefined names, broken comparisons); no style rules

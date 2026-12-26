@@ -84,13 +84,23 @@ def test_round_trip_is_byte_identical(name, dicts):
     assert to_dicts(msgs, idmap) == dicts
 
 
-@pytest.mark.parametrize("name, dicts", golden_lists(), ids=[c[0] for c in golden_lists()])
+def _object_arguments(dicts) -> bool:
+    return all(isinstance(json.loads(tc["function"]["arguments"]), dict)
+               for m in dicts for tc in m.get("tool_calls") or [])
+
+
+PLAIN = [c for c in golden_lists() if _object_arguments(c[1])]
+
+
+def test_only_the_non_object_arguments_history_is_left_out_of_the_plain_cases():
+    """Arguments that aren't a JSON object are kept by the dict only (test_round_trip_is_byte_identical has them)."""
+    left_out = {c[0] for c in golden_lists()} - {c[0] for c in PLAIN}
+    assert left_out and all(n.startswith("non_dict_arguments") for n in left_out)
+
+
+@pytest.mark.parametrize("name, dicts", PLAIN, ids=[c[0] for c in PLAIN])
 def test_plain_conversion_is_exact_for_what_wise_writes(name, dicts):
-    """Without the dicts riding along, the table alone reproduces every history the goldens hold (except arguments
-    that aren't a JSON object, which only the dict keeps)."""
-    if any(not isinstance(json.loads(tc["function"]["arguments"]), dict)
-           for m in dicts for tc in m.get("tool_calls") or []):
-        pytest.skip("non-object arguments: kept by the dict only")
+    """Without the dicts riding along, the table alone reproduces every other history the goldens hold."""
     idmap = IdMap()
     msgs = to_lc(dicts, idmap)
     for m in msgs:

@@ -1,0 +1,63 @@
+# Pull requests: lint + the whole suite on the native loop, through the acceptance gate.
+# master: the whole suite on both background loops, and the offline memory and lesson benchmarks.
+# Real models are never called here: they cost money and fail at random. Run those by hand (docs/lessons-eval.md).
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: windows-latest # Wise drives the Windows desktop; its tests expect Windows
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the gate compares acceptance.json with the base commit
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4 # the web tests run small scripts with node; without it they would be skipped
+        with:
+          node-version: 22
+      - run: uv sync --frozen
+      - run: uv run --no-sync python -m ruff check .
+      - name: Acceptance gate
+        shell: pwsh
+        env:
+          PYTEST_ADDOPTS: -n auto
+          BASE: ${{ github.event.pull_request.base.sha }}
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: |
+          $more = if ($env:BASE) { @('--base', $env:BASE) } else { @() }
+          uv run --no-sync python -B tools/dev_acceptance/gate.py @more
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: acceptance-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/dev-acceptance-*/report.json
+            ${{ runner.temp }}/dev-acceptance-*/tests.xml
+          retention-days: 5
+  full:
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: uv sync --frozen
+      - run: uv run --no-sync python -m pytest -q -n auto --loop=both
+      - run: uv run --no-sync python -m evals.memory.bench
+      - run: uv run --no-sync python -m evals.lessons.bench
