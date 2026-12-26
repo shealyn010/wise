@@ -1146,3 +1146,20 @@
 - **评测**：`bench --questions` 支持增量补跑，保留下来的回答按当前标记重新判分；`tools_called` 只从最后一个提示里数。
 - **复测**：修复后用真模型重跑拒绝策略（`evals/memory/real_deepseek_deny_fixed.json`）：回答正确率 0.615 → 0.923，旧事实被展示 0.5 → 0。数据集新增 `answer` 字段（只用于判回答），已保存的回答离线重新判分。
 
+## 51. 经验学习改造、验收脚本与评审方式对比（2026-12-25）
+
+- **起因**：审计发现经验机制分不清“自己做错”和“环境出错”，15 个缺陷见 `docs/audit-2026-12-25.md`。
+- **失败归因（`wisp/failures.py`）**：`Problem` 是带 `cause` 的 `str`，旧的读写和轨迹比对不受影响。只有 answer / correction / planning / arguments 会学习。运行中途断掉（断网、取消、内部错误）时，之前的小失误也不算。
+- **评分**：
+  - 加分：评审一次通过；
+  - 扣分：同类失败再次发生，或用户纠正；
+  - 退回后修好算中性，但连续 3 次都被退回就淘汰；
+  - 用户纠正会撤回之前的加分，因此转正的经验会退回试用。
+- **生命周期**：candidate → active → retired。逐字相同的经验不重复写；换个说法的会继承失败次数；替代品失败或被用户删除时，旧经验恢复。
+- **评审结论解析**：`ACCEPT.`、`**ACCEPT**` 算通过；读不懂的结论仍会要求修改，但不算到经验头上。
+- **升级旧库**：新增 `experience_uses` 表和 `cause` / `superseded_by` / `retired_from` 三列，旧的替换关系从文字原因里回填。
+- **接口**：新增 `POST /api/experiences/{id}/restore`。
+- **工作流**：`CLAUDE.md`、`acceptance.json`、`tools/dev_acceptance/`、`.github/workflows/ci.yml`（未推送，**没有在 GitHub 上跑过**）；测试改用 pytest-xdist 并行。
+- **已知小问题**：并行跑工作流测试时偶尔有 `Event loop is closed` 线程警告，改动前的代码也有；原因是测试结束时检查点数据库连接还没关，不影响结果。
+- **评测**：`docs/lessons-eval.md`、`docs/review-tools-eval.md`。
+- **回归**：最终代码（`055c6f5`）全量双循环 2928 项执行全部通过、0 跳过（1594 个用例）；离线场景 9/9；验收脚本在正常代码上返回 0，故意改坏评审结论解析后返回 1。
