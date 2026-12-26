@@ -10,13 +10,14 @@ Here:
   answer. An outage, a refusal or a cancelled run teaches nothing (wisp/failures.py decides, without a model). A
   no-tools model call turns what happened into one short, general lesson plus trigger words for when it applies.
 - TRY. A new lesson is a candidate: shown like any other, at most one per request, but it replaces nothing that has
-  proved itself. PROMOTE_AFTER checked successes make it active.
+  proved itself, and waits while a proven lesson for the same kind of request is working. PROMOTE_AFTER checked successes make it active.
 - READ. When a new request comes in, the few lessons whose triggers overlap the request most go next to it as
   advice. Lessons are ranked by overlap times quality.
 - JUDGE. Being shown is not being useful. `helpful` needs an independent check: the result review passed the first
   draft. `harmful` needs the kind of failure the lesson was written against to happen again with the lesson in view,
   or the user saying the answer was wrong, which also takes back credit already given. Everything else (nobody
-  checked, a repaired draft, an outage) counts as shown only. This is still correlation: whether lessons help at all
+  checked, a repaired draft, an outage) counts as shown only, but SENT_BACK first drafts in a row sent back for that
+  kind of failure end a lesson too. This is still correlation: whether lessons help at all
   is measured by running the same tasks with and without them (evals/lessons).
 - FORGET. Retired lessons stay in the table with the reason: replaced by a better one about the same thing, kept not
   helping, not used for STALE_DAYS, or over ACTIVE_MAX. When a replacement fails, what it replaced comes back.
@@ -40,13 +41,16 @@ TOP_K = 3
 MIN_COVERAGE = 0.3
 SUPERSEDE = 0.5  # word overlap at which two lessons are about the same thing
 RELATED = 0.2  # ...or this much, when their triggers overlap by SUPERSEDE: a shared trigger alone isn't enough
+REPEAT = 0.8  # word overlap at which it is simply the same lesson again
 STALE_DAYS = 90
 ACTIVE_MAX = 120
 HARMFUL_LIMIT = 3  # failures before an active lesson can go
 TRIAL_LIMIT = 2  # ...and before a candidate can
 KEEP_QUALITY = 0.5  # below this, a lesson over its limit goes
+SENT_BACK = 3  # reviewed answers in a row whose first draft was sent back, with the lesson in view
 PROMOTE_AFTER = 2  # checked successes that make a candidate active
 LIVE = ("candidate", "active")
+NOT_HELPING = "kept not helping"
 
 REFLECT_PROMPT = """SELF-REFLECTION. You are an assistant reviewing one of your own attempts that went wrong (see
 "What went wrong"). Write ONE lesson for the next similar request: a concrete, general instruction about approach,
@@ -117,7 +121,8 @@ def subject(db, ctx, request: str) -> str:
 
 
 def retrieve(db, request: str, k: int = TOP_K) -> list[dict]:
-    """The best k lessons for a request, at most one of them still on trial (and none that repeats an active one)."""
+    """The best k lessons for a request, at most one of them still on trial, and none on trial while an active lesson
+    for the same kind of request is working: two that disagree would confuse the model and share the credit."""
     scored = []
     for r in live(db):
         sim = max(coverage(request, r["trigger"]), coverage(request, r["text"]))
@@ -125,11 +130,19 @@ def retrieve(db, request: str, k: int = TOP_K) -> list[dict]:
             scored.append((sim * quality(r), r))
     scored.sort(key=lambda x: -x[0])
     active = [r for _, r in scored if r["status"] == "active"][:k]
-    trial = next((r for _, r in scored if r["status"] == "candidate" and not any(same_thing(r, a) for a in active)), None)
+    trial = next((r for _, r in scored if r["status"] == "candidate" and not any(
+        same_thing(r, a) or (overlap(r["trigger"], a["trigger"]) >= SUPERSEDE and working(db, a)) for a in active)), None)
     if trial is None:
         return active
     chosen = active[:k - 1] + [trial]
     return [r for _, r in scored if any(r is c for c in chosen)]
+
+
+def working(db, r: dict) -> bool:
+    """The last answer that was reviewed with this lesson in view passed at the first try."""
+    last = db.one("SELECT result FROM experience_uses WHERE experience_id=? AND result IN "
+                  "('checked','repaired','failed','corrected') ORDER BY id DESC LIMIT 1", (r["id"],))
+    return last is not None and last["result"] == "checked"
 
 
 def block(rows: list[dict]) -> str:
@@ -211,13 +224,12 @@ def judge(db, ctx, result: str, causes=(), message_id: int | None = None) -> Non
         db.execute("UPDATE experience_uses SET result=?, causes=?, credit=?, message_id=? "
                    "WHERE run_id=? AND experience_id=? AND result='shown'",
                    (result, ",".join(sorted(causes)), credit, message_id, ctx.run_id, lid))
-        _credit(db, r, credit)
+        if credit or result == "repaired":
+            _credit(db, r, credit)
 
 
 def _credit(db, r: dict, credit: int, helpful: int = 0) -> None:
     """Add evidence for (1) or against (-1) a lesson, `helpful` taking back earlier credit; then see where it stands."""
-    if not credit and not helpful:
-        return
     db.update("experiences", r["id"], helpful=max(0, r["helpful"] + helpful + (credit > 0)),
               harmful=r["harmful"] + (credit < 0))
     settle(db, db.get("experiences", r["id"]))
@@ -258,10 +270,15 @@ def same_thing(a: dict, b: dict) -> bool:
 
 
 def add(db, lesson: str, trigger: str, source: str, outcome: str, untrusted: bool, tainted: bool = False,
-        cause: str = "") -> int:
+        cause: str = "") -> int | None:
     """Store a new lesson as a candidate. It takes the place of an older candidate about the same thing, unless that
-    one is more trustworthy or already has a success; an active lesson is only replaced by a promoted one."""
+    one is more trustworthy or already has a success; an active lesson is only replaced by a promoted one.
+    None: it is an old one word for word, live or already dropped for not helping. Storing it again would wipe its
+    record, and a wrong lesson that causes the very failure it is learned from would never go away."""
     now = db.clock.now()
+    for r in db.all("SELECT * FROM experiences WHERE status!='retired' OR retired_reason=?", (NOT_HELPING,)):
+        if overlap(r["text"], lesson) >= REPEAT and overlap(r["trigger"], trigger) >= SUPERSEDE:
+            return None
     lid = db.insert("experiences", created=now, updated=now, last_used=None, text=lesson, trigger=trigger,
                     source=source[:80], outcome=outcome[:40], uses=0, helpful=0, harmful=0, status="candidate",
                     untrusted=int(bool(untrusted)), tainted=int(bool(tainted)), retired_reason="", cause=cause)
@@ -283,16 +300,22 @@ def restore(db, r: dict) -> None:
               last_used=db.clock.now(), retired_reason="", retired_from="", superseded_by=None)
 
 
-def failing(r: dict) -> bool:
-    return r["harmful"] >= (HARMFUL_LIMIT if r["status"] == "active" else TRIAL_LIMIT) and quality(r) < KEEP_QUALITY
+def failing(db, r: dict) -> bool:
+    if r["harmful"] >= (HARMFUL_LIMIT if r["status"] == "active" else TRIAL_LIMIT) and quality(r) < KEEP_QUALITY:
+        return True
+    # One draft sent back and then repaired says little about a lesson; the same thing every time says enough.
+    last = db.all("SELECT result FROM experience_uses WHERE experience_id=? AND ts>=? AND (result='checked' OR "
+                  "(result IN ('repaired','failed') AND ','||causes||',' LIKE ?)) ORDER BY id DESC LIMIT ?",
+                  (r["id"], r["updated"], f"%,{kind(r)},%", SENT_BACK))
+    return len(last) == SENT_BACK and all(u["result"] != "checked" for u in last)
 
 
 def settle(db, r: dict) -> bool:
     """Move a lesson on when its record says so. Returns True when it was retired."""
     if r["status"] not in LIVE:
         return False
-    if failing(r):
-        retire(db, r, "kept not helping")
+    if failing(db, r):
+        retire(db, r, NOT_HELPING)
         for old in db.all("SELECT * FROM experiences WHERE status='retired' AND superseded_by=?", (r["id"],)):
             restore(db, old)  # what it replaced gets its place back
         return True
@@ -330,6 +353,9 @@ async def reflect(agent, request: str, what_went_wrong: str, source: str, outcom
         db.log("experience", f"Reflected on {outcome}: nothing general to learn")
         return None
     lid = add(db, got["lesson"], got["trigger"], source, outcome, untrusted, tainted, cause)
+    if lid is None:
+        db.log("experience", f"Reflected on {outcome}: the same lesson as before")
+        return None
     db.log("experience", f"Learned from {outcome}: {got['lesson']}")
     return lid
 

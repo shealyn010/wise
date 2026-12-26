@@ -335,3 +335,49 @@ async def test_a_broken_off_run_is_not_tied_to_an_earlier_answer(cfg):
     s.agent.post_message(s.main, "agent", "text", "更早的回答")
     await ask(s)
     assert s.db.one("SELECT message_id FROM experience_uses WHERE experience_id=?", (lid,))["message_id"] is None
+
+
+# -- found by evals/lessons: a misleading lesson used to outlive everything --------------------------------
+def test_the_same_lesson_learned_again_keeps_its_record(cfg):
+    s = stack(cfg)
+    lid = X.add(s.db, "这个来源不可靠，换别的方法", "目标 列出", "run:a", "x", False, cause="answer")
+    s.db.update("experiences", lid, harmful=1)
+    assert X.add(s.db, "这个来源不可靠，换别的方法", "目标 列出", "run:b", "x", False, cause="answer") is None
+    assert score(s, lid) == (0, 1, "candidate")
+    s.db.update("experiences", lid, harmful=X.TRIAL_LIMIT)
+    X.maintain(s.db)
+    assert score(s, lid)[2] == "retired"  # ...and once it has been dropped for not helping, it isn't learned again
+    assert X.add(s.db, "这个来源不可靠，换别的方法", "目标 列出", "run:c", "x", False, cause="answer") is None
+    assert X.live(s.db) == []
+
+
+async def test_a_lesson_whose_drafts_keep_being_sent_back_is_dropped(cfg):
+    turns = [calls(("goal_list", {})), BrainReply("初稿"), BrainReply("改好的"), BrainReply("{}")]
+    s = stack(cfg, ScriptedBrain(turns * 3, reviews=[BrainReply("REJECT: 少了下一步"), BrainReply("ACCEPT")] * 3))
+    lid = seed(s)
+    for i in range(3):
+        assert score(s, lid) == (0, 0, "active")  # one repaired draft says little; three in a row say enough
+        await ask(s)
+    assert score(s, lid)[2] == "retired"
+
+
+async def test_a_first_draft_that_passes_in_between_keeps_the_lesson(cfg):
+    bad = [calls(("goal_list", {})), BrainReply("初稿"), BrainReply("改好的"), BrainReply("{}")]
+    good = [calls(("goal_list", {})), BrainReply("一次就对")]
+    no, yes = BrainReply("REJECT: 少了下一步"), BrainReply("ACCEPT")
+    s = stack(cfg, ScriptedBrain(bad * 2 + good + bad, reviews=[no, yes, no, yes, yes, no, yes]))
+    lid = seed(s)
+    for i in range(4):
+        await ask(s)
+    assert score(s, lid) == (1, 0, "active")
+
+
+async def test_a_new_lesson_is_tried_only_when_the_proven_one_just_failed(cfg):
+    good = [calls(("goal_list", {})), BrainReply("一次就对")]
+    s = stack(cfg, ScriptedBrain(good * 2, reviews=[BrainReply("ACCEPT")] * 2))
+    lid = seed(s)
+    await ask(s)
+    trial = X.add(s.db, "这个来源不可靠，换别的方法", "目标 列出", "run:x", "x", False, cause="answer")
+    assert [r["id"] for r in X.retrieve(s.db, ASK)] == [lid]
+    s.db.execute("UPDATE experience_uses SET result='failed', causes='answer'")  # the proven one just failed
+    assert {r["id"] for r in X.retrieve(s.db, ASK)} == {lid, trial}
