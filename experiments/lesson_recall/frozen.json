@@ -1,0 +1,215 @@
+{
+ "prompt": "v1",
+ "chosen": {
+  "1 in use now": {
+   "parameter": 0.45,
+   "old_sets": {
+    "recall": 0.403,
+    "precision": 0.9545,
+    "hit_rate": 0.4179,
+    "false_trigger": 0.0133,
+    "lessons": 0.4437,
+    "tokens": 34.3099,
+    "ms_p50": 0.34,
+    "ms_p95": 0.66,
+    "counts": {
+     "need": 67,
+     "hit": 28,
+     "need_none": 75,
+     "false": 1,
+     "shown": 44,
+     "shown_right": 42
+    },
+    "right_by_kind": {
+     "real": "10/10",
+     "paraphrase": "2/25",
+     "short": "6/16",
+     "similar": "17/23",
+     "other_intent": "32/33",
+     "unrelated": "29/29",
+     "empty": "6/6"
+    }
+   }
+  },
+  "2 words + written phrasings": {
+   "parameter": 0.6,
+   "old_sets": {
+    "recall": 0.4179,
+    "precision": 0.8776,
+    "hit_rate": 0.4328,
+    "false_trigger": 0.04,
+    "lessons": 0.4789,
+    "tokens": 37.0986,
+    "ms_p50": 0.68,
+    "ms_p95": 1.31,
+    "counts": {
+     "need": 67,
+     "hit": 29,
+     "need_none": 75,
+     "false": 3,
+     "shown": 49,
+     "shown_right": 43
+    },
+    "right_by_kind": {
+     "real": "10/10",
+     "paraphrase": "2/25",
+     "short": "7/16",
+     "similar": "17/23",
+     "other_intent": "30/33",
+     "unrelated": "29/29",
+     "empty": "6/6"
+    }
+   }
+  },
+  "3a meaning, request only": {
+   "parameter": 0.86,
+   "old_sets": {
+    "recall": 0.5,
+    "precision": 0.9091,
+    "hit_rate": 0.5224,
+    "false_trigger": 0.04,
+    "lessons": 0.5211,
+    "tokens": 40.4718,
+    "ms_p50": 0.24,
+    "ms_p95": 0.52,
+    "counts": {
+     "need": 67,
+     "hit": 35,
+     "need_none": 75,
+     "false": 3,
+     "shown": 55,
+     "shown_right": 50
+    },
+    "right_by_kind": {
+     "real": "10/10",
+     "paraphrase": "2/25",
+     "short": "8/16",
+     "similar": "22/23",
+     "other_intent": "30/33",
+     "unrelated": "29/29",
+     "empty": "6/6"
+    }
+   }
+  },
+  "3b meaning, request + phrasings": {
+   "parameter": 0.87,
+   "old_sets": {
+    "recall": 0.5473,
+    "precision": 0.9138,
+    "hit_rate": 0.5672,
+    "false_trigger": 0.0267,
+    "lessons": 0.5563,
+    "tokens": 43.1761,
+    "ms_p50": 2.11,
+    "ms_p95": 4.41,
+    "counts": {
+     "need": 67,
+     "hit": 38,
+     "need_none": 75,
+     "false": 2,
+     "shown": 58,
+     "shown_right": 53
+    },
+    "right_by_kind": {
+     "real": "10/10",
+     "paraphrase": "5/25",
+     "short": "8/16",
+     "similar": "22/23",
+     "other_intent": "31/33",
+     "unrelated": "29/29",
+     "empty": "6/6"
+    }
+   }
+  },
+  "3c meaning, request + trigger + phrasings": {
+   "parameter": 0.87,
+   "old_sets": {
+    "recall": 0.5473,
+    "precision": 0.9138,
+    "hit_rate": 0.5672,
+    "false_trigger": 0.0267,
+    "lessons": 0.5563,
+    "tokens": 43.1761,
+    "ms_p50": 2.32,
+    "ms_p95": 4.96,
+    "counts": {
+     "need": 67,
+     "hit": 38,
+     "need_none": 75,
+     "false": 2,
+     "shown": 58,
+     "shown_right": 53
+    },
+    "right_by_kind": {
+     "real": "10/10",
+     "paraphrase": "5/25",
+     "short": "8/16",
+     "similar": "22/23",
+     "other_intent": "31/33",
+     "unrelated": "29/29",
+     "empty": "6/6"
+    }
+   }
+  },
+  "4a words or meaning, intent filter": {
+   "parameter": 0.85,
+   "old_sets": {
+    "recall": 0.5522,
+    "precision": 0.9322,
+    "hit_rate": 0.5821,
+    "false_trigger": 0.04,
+    "lessons": 0.5493,
+    "tokens": 41.9085,
+    "ms_p50": 0.57,
+    "ms_p95": 1.1,
+    "counts": {
+     "need": 67,
+     "hit": 39,
+     "need_none": 75,
+     "false": 3,
+     "shown": 59,
+     "shown_right": 55
+    },
+    "right_by_kind": {
+     "real": "10/10",
+     "paraphrase": "2/25",
+     "short": "11/16",
+     "similar": "23/23",
+     "other_intent": "30/33",
+     "unrelated": "29/29",
+     "empty": "6/6"
+    }
+   }
+  },
+  "4b same, with phrasings": {
+   "parameter": 0.86,
+   "old_sets": {
+    "recall": 0.6045,
+    "precision": 0.9508,
+    "hit_rate": 0.6269,
+    "false_trigger": 0.0267,
+    "lessons": 0.5634,
+    "tokens": 43.2183,
+    "ms_p50": 2.16,
+    "ms_p95": 4.82,
+    "counts": {
+     "need": 67,
+     "hit": 42,
+     "need_none": 75,
+     "false": 2,
+     "shown": 61,
+     "shown_right": 58
+    },
+    "right_by_kind": {
+     "real": "10/10",
+     "paraphrase": "5/25",
+     "short": "11/16",
+     "similar": "23/23",
+     "other_intent": "31/33",
+     "unrelated": "29/29",
+     "empty": "6/6"
+    }
+   }
+  }
+ }
+}

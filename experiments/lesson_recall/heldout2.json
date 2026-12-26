@@ -1,0 +1,1499 @@
+{
+ "lessons": [
+  {
+   "id": "k1",
+   "asked": "我那个快递到哪了，明天能到吗",
+   "text": "查包裹进度时先报最后一次扫描的时间和地点，预计送达只能当估计来说；若超过两天没有新记录，要直接指出异常并建议联系承运方。",
+   "trigger": "物流轨迹查询 包裹进度 预计送达 停滞异常 承运方"
+  },
+  {
+   "id": "k2",
+   "asked": "买的鞋子不合适，帮我看看怎么退回去",
+   "text": "指导退货前先按签收日期算出退货截止日，并确认商品是否属于拆封、定制等不可退的情况，把这两点放在步骤前面说。",
+   "trigger": "网购退货、退换期限、签收起算、不可退品类、寄回流程"
+  },
+  {
+   "id": "k3",
+   "asked": "帮我挑个时间去医院做个体检",
+   "text": "帮人选就诊或检查时段时，要先对照已有日程排除冲突，并确认项目是否要求空腹或提前停药，需要空腹的优先排上午。",
+   "trigger": "就诊预约,时段选择,检查前准备,空腹要求,日程冲突"
+  },
+  {
+   "id": "k4",
+   "asked": "明天看医生，帮我理一下要跟大夫说什么",
+   "text": "整理就诊沟通要点时按症状出现的时间顺序写，附上正在用的药和剂量，只列事实和问题，不替医生下诊断。",
+   "trigger": "门诊沟通 症状时间线 用药清单 问诊提纲"
+  },
+  {
+   "id": "k5",
+   "asked": "我手机套餐是不是该换一个了",
+   "text": "推荐通信套餐要以最近几个月的实际流量和通话用量为依据，并把优惠期结束后的真实月费算进去，不能只看首月价格。",
+   "trigger": "资费方案挑选 用量匹配 优惠到期价 通信月费"
+  },
+  {
+   "id": "k6",
+   "asked": "看看我现在都开了哪些自动续费",
+   "text": "盘点订阅时逐项列出下次扣款日和折合全年的费用，免费试用即将转收费的要单独提醒。",
+   "trigger": "订阅盘点 周期扣费 年化支出 试用转正"
+  },
+  {
+   "id": "k7",
+   "asked": "帮我把那个视频会员停掉",
+   "text": "教人取消订阅时先确认当初是从哪个渠道开通的，按该渠道给步骤，并提醒卸载应用并不会停止扣费。",
+   "trigger": "退订操作,开通渠道,停止扣费,卸载误区"
+  },
+  {
+   "id": "k8",
+   "asked": "出差几天，帮我给上门喂猫的朋友写个说明",
+   "text": "给代照看宠物的人写交接说明时，食量要写具体克数和次数，列出禁食物品、异常表现和常去宠物医院的联系方式，避免“适量”这类模糊说法。",
+   "trigger": "宠物托管交接 喂养分量 禁忌食物 紧急联系"
+  },
+  {
+   "id": "k9",
+   "asked": "我的车是不是该保养了",
+   "text": "判断车辆保养是否到期要同时看里程和时间间隔，以先到者为准；缺少当前里程时先问清楚再下结论。",
+   "trigger": "车辆养护周期、里程间隔、时间间隔、先到为准"
+  },
+  {
+   "id": "k10",
+   "asked": "仪表盘亮了个黄灯，咋回事",
+   "text": "遇到车辆故障灯提问，先按颜色和图标判断能否继续开、要不要马上停车，再解释可能原因。",
+   "trigger": "故障指示灯 行车安全判断 停驶优先级 原因排查"
+  },
+  {
+   "id": "k11",
+   "asked": "厨房水槽下面在漏水怎么办",
+   "text": "处理家里漏水漏电类突发问题时，第一步先让人关闭总阀或断电控制险情，之后再排查原因和说维修办法。",
+   "trigger": "居家渗漏应急、先断水断电、险情控制、后续检修"
+  },
+  {
+   "id": "k12",
+   "asked": "老师在群里发了一大段通知，帮我看看",
+   "text": "解读学校通知时，先提炼家长需要做的事、截止时间、要交的钱和要带的物品，背景说明放后面或省略。",
+   "trigger": "家校通知解读,家长待办,截止节点,缴费携带"
+  },
+  {
+   "id": "k13",
+   "asked": "办旅游签证要准备哪些东西",
+   "text": "列签证材料清单前，先核对护照剩余有效期和空白页是否达标，再按申请人身份（在职、学生、退休）给对应材料。",
+   "trigger": "签证材料清单 护照有效期 申请人身份 递交要件"
+  },
+  {
+   "id": "k14",
+   "asked": "下个月要出国，签证现在办来得及吗",
+   "text": "评估签证办理时间时，从出发日倒推，按工作日计算审理周期并扣除节假日和预约排队时间，留出补件余量。",
+   "trigger": "办签时效评估,出发倒推,工作日周期,预约排队,补件缓冲"
+  },
+  {
+   "id": "k15",
+   "asked": "电动车被撞了，保险怎么赔",
+   "text": "指导理赔时先提示报案时限和必须保留的原件单据，再列流程，避免错过时限或丢失凭证。",
+   "trigger": "出险理赔 报案时限 原始凭证 索赔流程"
+  },
+  {
+   "id": "k16",
+   "asked": "帮我看看这两个医疗险哪个好",
+   "text": "比较保险产品不能只看保费和保额，要对照免责条款、等待期、免赔额和续保条件。",
+   "trigger": "投保选择、保障对比、免责范围、等待期、续保条款"
+  },
+  {
+   "id": "k17",
+   "asked": "我妈生日快到了，送点什么好",
+   "text": "出礼物主意前先考虑对方已经有什么、以前送过什么和忌讳，预算未知时给分档建议。",
+   "trigger": "送礼推荐 避免重复 收礼人偏好 预算分档"
+  },
+  {
+   "id": "k18",
+   "asked": "手机相册太满了，帮我清一清重复的",
+   "text": "清理重复照片时不要直接删除，先列出候选让本人确认，每组默认保留分辨率最高、信息最全的那张。",
+   "trigger": "相册去重 删除前确认 保留原图 空间清理"
+  },
+  {
+   "id": "k19",
+   "asked": "这堆合同扫描件帮我改个像样的名字",
+   "text": "批量给文件命名时用“日期_事项_版本号”的格式，日期写成年月日数字便于排序，不要用“最终版”“新版”这类词。",
+   "trigger": "文件命名规范,日期前缀,版本编号,归档排序"
+  },
+  {
+   "id": "k20",
+   "asked": "把这两张员工表按工号合到一起",
+   "text": "按关键列合并表格前先统一格式（前导零、文本与数字、首尾空格），合并后把两边匹配不上的行单独列出。",
+   "trigger": "多表关联匹配 键列清洗 未匹配记录 数据合并"
+  },
+  {
+   "id": "k21",
+   "asked": "帮我把刚才会上的录音整理成纪要",
+   "text": "写会议纪要时每条行动项都要带负责人和完成时间，会上没明确的标“待认领”，不要自行指派。",
+   "trigger": "纪要撰写 行动项 责任人 完成时限 不擅自分配"
+  },
+  {
+   "id": "k22",
+   "asked": "我想把旧相机挂二手卖，帮我写个介绍",
+   "text": "写二手转让信息要如实写瑕疵、购买时间和配件清单，定价参考同款实际成交价而不是别人的挂牌价。",
+   "trigger": "闲置转让文案 成色瑕疵 成交行情 定价依据"
+  },
+  {
+   "id": "k23",
+   "asked": "这两套出租房哪个更划算",
+   "text": "比较租房选择时要算包含物业、网费、中介费和押金占用的月均总成本，并按高峰时段门到门通勤时间比较。",
+   "trigger": "房源取舍 综合居住成本 高峰通勤 押付方式"
+  },
+  {
+   "id": "k24",
+   "asked": "这个月电费怎么突然高这么多",
+   "text": "分析水电燃气账单异常时，先比用量而不是金额，核对计费天数和阶梯单价，再去找耗能设备的原因。",
+   "trigger": "能源账单异常 用量对比 计费周期 阶梯价格"
+  },
+  {
+   "id": "k25",
+   "asked": "When is the Champions League final on? I want to watch it live.",
+   "text": "When giving the start time of a live sports event, convert it to the user's local time zone and say explicitly if it falls on a different calendar day.",
+   "trigger": "live match schedule, kickoff time, local time zone, date rollover"
+  },
+  {
+   "id": "k26",
+   "asked": "Recommend me a mystery film for tonight",
+   "text": "When recommending or introducing films and series, keep the description spoiler-free: give premise, tone, length and where to watch, never twists or endings.",
+   "trigger": "viewing suggestions, spoiler avoidance, plot premise, runtime, streaming availability"
+  },
+  {
+   "id": "k27",
+   "asked": "My blood pressure was 150 over 95 just now, is that bad?",
+   "text": "Do not judge from a single home health reading; ask for repeat measurements under the same resting conditions and look at the average, while flagging values that need urgent care.",
+   "trigger": "home vitals reading, repeat measurement, average trend, urgent threshold"
+  },
+  {
+   "id": "k28",
+   "asked": "周会开完了，出个会议总结发给大家",
+   "text": "整理会后总结时，任务部分要写清谁来做、什么时候交；讨论中没定人的事项就注明尚未分派，别替团队安排。",
+   "trigger": "会后总结 任务归属 交付日期 未分派事项"
+  },
+  {
+   "id": "k29",
+   "asked": "音乐软件老扣我钱，怎么关掉",
+   "text": "想停掉自动扣款的服务，要先弄清是在应用商店、支付平台还是官网订的，到对应入口关闭，只删掉软件扣款照旧。",
+   "trigger": "关闭自动续费、订购入口、应用商店扣款、删软件无效"
+  },
+  {
+   "id": "k30",
+   "asked": "电脑里好多一样的图片，帮我处理一下",
+   "text": "处理重复图片要先把疑似重复项分组给用户过目，经同意后再删，优先留下画质最好的原始文件。",
+   "trigger": "图片查重 人工复核 画质优先 谨慎删除"
+  }
+ ],
+ "queries": [
+  {
+   "ask": "帮我查下我寄出去的那个快递现在到哪了",
+   "kind": "similar",
+   "relevant": [
+    "k1"
+   ],
+   "ok": [],
+   "why": "查包裹进度"
+  },
+  {
+   "ask": "这件衣服买大了，想退回去，怎么弄",
+   "kind": "similar",
+   "relevant": [
+    "k2"
+   ],
+   "ok": [],
+   "why": "网购退货步骤"
+  },
+  {
+   "ask": "帮我选个时间去医院抽血复查",
+   "kind": "similar",
+   "relevant": [
+    "k3"
+   ],
+   "ok": [],
+   "why": "选检查时段，涉及空腹"
+  },
+  {
+   "ask": "下午要看皮肤科，帮我理理要跟医生讲的情况",
+   "kind": "similar",
+   "relevant": [
+    "k4"
+   ],
+   "ok": [],
+   "why": "就诊前整理要点"
+  },
+  {
+   "ask": "我这手机套餐太贵了，帮我换个合适的",
+   "kind": "similar",
+   "relevant": [
+    "k5"
+   ],
+   "ok": [],
+   "why": "挑选套餐"
+  },
+  {
+   "ask": "帮我看看我都开着哪些会员自动续费",
+   "kind": "similar",
+   "relevant": [
+    "k6"
+   ],
+   "ok": [],
+   "why": "订阅盘点"
+  },
+  {
+   "ask": "帮我把网盘的会员停掉",
+   "kind": "similar",
+   "relevant": [
+    "k7",
+    "k29"
+   ],
+   "ok": [],
+   "why": "退订操作"
+  },
+  {
+   "ask": "国庆回老家，帮我给帮忙遛狗喂狗的邻居写个说明",
+   "kind": "similar",
+   "relevant": [
+    "k8"
+   ],
+   "ok": [],
+   "why": "宠物代管交接"
+  },
+  {
+   "ask": "我的车开了挺久了，该不该去做保养了",
+   "kind": "similar",
+   "relevant": [
+    "k9"
+   ],
+   "ok": [],
+   "why": "判断保养到期"
+  },
+  {
+   "ask": "仪表盘突然亮了个红灯，什么情况",
+   "kind": "similar",
+   "relevant": [
+    "k10"
+   ],
+   "ok": [],
+   "why": "故障灯提问"
+  },
+  {
+   "ask": "卫生间洗手池下面一直漏水，怎么办",
+   "kind": "similar",
+   "relevant": [
+    "k11"
+   ],
+   "ok": [],
+   "why": "漏水应急"
+  },
+  {
+   "ask": "班主任在家长群发了个长通知，帮我理一下",
+   "kind": "similar",
+   "relevant": [
+    "k12"
+   ],
+   "ok": [],
+   "why": "解读学校通知"
+  },
+  {
+   "ask": "办探亲签证要准备什么材料",
+   "kind": "similar",
+   "relevant": [
+    "k13"
+   ],
+   "ok": [],
+   "why": "签证材料清单"
+  },
+  {
+   "ask": "月底就出发了，现在申请签证还来得及吗",
+   "kind": "similar",
+   "relevant": [
+    "k14"
+   ],
+   "ok": [],
+   "why": "评估办签时间"
+  },
+  {
+   "ask": "家里水管爆了把楼下泡了，我买过家财险，怎么赔",
+   "kind": "similar",
+   "relevant": [
+    "k15",
+    "k11"
+   ],
+   "ok": [],
+   "why": "理赔指导；漏水险情需先控制"
+  },
+  {
+   "ask": "帮我比较一下这两款重疾险哪个好",
+   "kind": "similar",
+   "relevant": [
+    "k16"
+   ],
+   "ok": [],
+   "why": "保险产品对比"
+  },
+  {
+   "ask": "我爸过生日，送什么礼物合适",
+   "kind": "similar",
+   "relevant": [
+    "k17"
+   ],
+   "ok": [],
+   "why": "礼物建议"
+  },
+  {
+   "ask": "相册里好多重复照片，帮我清掉",
+   "kind": "similar",
+   "relevant": [
+    "k18",
+    "k30"
+   ],
+   "ok": [],
+   "why": "照片去重"
+  },
+  {
+   "ask": "这一堆发票扫描件帮我统一改下名字",
+   "kind": "similar",
+   "relevant": [
+    "k19"
+   ],
+   "ok": [],
+   "why": "批量命名"
+  },
+  {
+   "ask": "帮我把两张客户表按客户编号合并起来",
+   "kind": "similar",
+   "relevant": [
+    "k20"
+   ],
+   "ok": [],
+   "why": "按关键列合并"
+  },
+  {
+   "ask": "把今天项目会的录音整理成会议纪要",
+   "kind": "similar",
+   "relevant": [
+    "k21",
+    "k28"
+   ],
+   "ok": [],
+   "why": "纪要撰写"
+  },
+  {
+   "ask": "我想把旧平板挂二手平台卖掉，帮我写个描述",
+   "kind": "similar",
+   "relevant": [
+    "k22"
+   ],
+   "ok": [],
+   "why": "二手转让文案"
+  },
+  {
+   "ask": "Can you recommend a thriller film for this evening?",
+   "kind": "similar",
+   "relevant": [
+    "k26"
+   ],
+   "ok": [],
+   "why": "film recommendation"
+  },
+  {
+   "ask": "My blood pressure just read 145 over 92, should I worry?",
+   "kind": "similar",
+   "relevant": [
+    "k27"
+   ],
+   "ok": [],
+   "why": "single home reading"
+  },
+  {
+   "ask": "网上下单的东西好几天没动静了，是不是丢了",
+   "kind": "paraphrase",
+   "relevant": [
+    "k1"
+   ],
+   "ok": [],
+   "why": "包裹停滞"
+  },
+  {
+   "ask": "Any idea where my package has got to? It was meant to show up already.",
+   "kind": "paraphrase",
+   "relevant": [
+    "k1"
+   ],
+   "ok": [],
+   "why": "parcel status"
+  },
+  {
+   "ask": "收到的锅跟图片完全两码事，我不想要了",
+   "kind": "paraphrase",
+   "relevant": [
+    "k2"
+   ],
+   "ok": [],
+   "why": "想退货"
+  },
+  {
+   "ask": "那双靴子穿着挤脚，还能不能让卖家把钱还我",
+   "kind": "paraphrase",
+   "relevant": [
+    "k2"
+   ],
+   "ok": [],
+   "why": "退货期限与条件"
+  },
+  {
+   "ask": "该做胃镜了，你看我哪天过去合适",
+   "kind": "paraphrase",
+   "relevant": [
+    "k3"
+   ],
+   "ok": [],
+   "why": "选检查时段"
+  },
+  {
+   "ask": "睡不好快一个月了，周三去瞧大夫，怕到时候说不清楚",
+   "kind": "paraphrase",
+   "relevant": [
+    "k4"
+   ],
+   "ok": [],
+   "why": "就诊沟通要点"
+  },
+  {
+   "ask": "每个月话费一百多，流量还老是不够用",
+   "kind": "paraphrase",
+   "relevant": [
+    "k5"
+   ],
+   "ok": [],
+   "why": "套餐匹配"
+  },
+  {
+   "ask": "钱老是莫名其妙被划走，想知道到底都是哪些服务在收",
+   "kind": "paraphrase",
+   "relevant": [
+    "k6"
+   ],
+   "ok": [],
+   "why": "盘点周期扣费"
+  },
+  {
+   "ask": "那个健身 app 我早就卸了怎么还在收钱",
+   "kind": "paraphrase",
+   "relevant": [
+    "k7",
+    "k29"
+   ],
+   "ok": [],
+   "why": "退订渠道与卸载误区"
+  },
+  {
+   "ask": "I don't want to be billed for that streaming service any more.",
+   "kind": "paraphrase",
+   "relevant": [
+    "k7",
+    "k29"
+   ],
+   "ok": [],
+   "why": "cancel subscription"
+  },
+  {
+   "ask": "周末不在家，毛孩子交给我同事，得交代些啥",
+   "kind": "paraphrase",
+   "relevant": [
+    "k8"
+   ],
+   "ok": [],
+   "why": "宠物代管交接"
+  },
+  {
+   "ask": "上次换机油都是大半年前的事了，要不要跑一趟修理厂",
+   "kind": "paraphrase",
+   "relevant": [
+    "k9"
+   ],
+   "ok": [],
+   "why": "保养到期判断"
+  },
+  {
+   "ask": "开着开着前面冒出个像小茶壶的图标，还能接着走吗",
+   "kind": "paraphrase",
+   "relevant": [
+    "k10"
+   ],
+   "ok": [],
+   "why": "故障灯与能否继续开"
+  },
+  {
+   "ask": "天花板在往下滴水，我慌了",
+   "kind": "paraphrase",
+   "relevant": [
+    "k11"
+   ],
+   "ok": [],
+   "why": "渗漏应急"
+  },
+  {
+   "ask": "幼儿园发来一堆字，我到底要干嘛",
+   "kind": "paraphrase",
+   "relevant": [
+    "k12"
+   ],
+   "ok": [],
+   "why": "提炼家长事项"
+  },
+  {
+   "ask": "想去日本玩，递签得交哪些纸",
+   "kind": "paraphrase",
+   "relevant": [
+    "k13"
+   ],
+   "ok": [],
+   "why": "签证材料"
+  },
+  {
+   "ask": "机票订的十五号，使馆那边还没约，会不会赶不上",
+   "kind": "paraphrase",
+   "relevant": [
+    "k14"
+   ],
+   "ok": [],
+   "why": "办签时间倒推"
+  },
+  {
+   "ask": "昨晚车停楼下被砸了玻璃，这钱能找谁报",
+   "kind": "paraphrase",
+   "relevant": [
+    "k15"
+   ],
+   "ok": [],
+   "why": "车险出险指导"
+  },
+  {
+   "ask": "业务员推荐的那个保障计划靠不靠谱，跟我现在这个比呢",
+   "kind": "paraphrase",
+   "relevant": [
+    "k16"
+   ],
+   "ok": [],
+   "why": "保险条款对比"
+  },
+  {
+   "ask": "闺蜜下周结婚，我完全没头绪该拿什么过去",
+   "kind": "paraphrase",
+   "relevant": [
+    "k17"
+   ],
+   "ok": [],
+   "why": "礼物建议"
+  },
+  {
+   "ask": "存储空间又红了，里面一大堆连拍的几乎一模一样的",
+   "kind": "paraphrase",
+   "relevant": [
+    "k18",
+    "k30"
+   ],
+   "ok": [],
+   "why": "相似照片清理"
+  },
+  {
+   "ask": "My laptop is clogged with copies of the same pictures.",
+   "kind": "paraphrase",
+   "relevant": [
+    "k18",
+    "k30"
+   ],
+   "ok": [],
+   "why": "duplicate photos"
+  },
+  {
+   "ask": "文件夹里全是“最终版2”“真的最终版”，看着头大",
+   "kind": "paraphrase",
+   "relevant": [
+    "k19"
+   ],
+   "ok": [],
+   "why": "命名规范"
+  },
+  {
+   "ask": "财务给的名单和人事给的名单，我得拼成一份",
+   "kind": "paraphrase",
+   "relevant": [
+    "k20"
+   ],
+   "ok": [],
+   "why": "多表合并"
+  },
+  {
+   "ask": "刚碰头聊了一个钟头，帮我捋出结论和分工",
+   "kind": "paraphrase",
+   "relevant": [
+    "k21",
+    "k28"
+   ],
+   "ok": [],
+   "why": "会后纪要与分工"
+  },
+  {
+   "ask": "Turn these rough notes from our sync into something I can send the team, with who does what.",
+   "kind": "paraphrase",
+   "relevant": [
+    "k21",
+    "k28"
+   ],
+   "ok": [],
+   "why": "meeting minutes"
+  },
+  {
+   "ask": "闲置的吉他想出手，不知道标多少钱、怎么写",
+   "kind": "paraphrase",
+   "relevant": [
+    "k22"
+   ],
+   "ok": [],
+   "why": "二手定价与文案"
+  },
+  {
+   "ask": "一个离公司近但贵，一个便宜要坐一小时地铁，选哪个",
+   "kind": "paraphrase",
+   "relevant": [
+    "k23"
+   ],
+   "ok": [],
+   "why": "租房综合成本与通勤"
+  },
+  {
+   "ask": "I'm torn between two apartments, which one actually costs me less?",
+   "kind": "paraphrase",
+   "relevant": [
+    "k23"
+   ],
+   "ok": [],
+   "why": "flat comparison"
+  },
+  {
+   "ask": "燃气费比上个月翻了一倍，离谱",
+   "kind": "paraphrase",
+   "relevant": [
+    "k24"
+   ],
+   "ok": [],
+   "why": "能源账单异常"
+  },
+  {
+   "ask": "水表是不是坏了，这期要交的钱吓我一跳",
+   "kind": "paraphrase",
+   "relevant": [
+    "k24"
+   ],
+   "ok": [],
+   "why": "用水账单异常"
+  },
+  {
+   "ask": "欧冠决赛几点开球啊，我得定闹钟",
+   "kind": "paraphrase",
+   "relevant": [
+    "k25"
+   ],
+   "ok": [],
+   "why": "赛事开赛时间需换算时区"
+  },
+  {
+   "ask": "What time do I need to be up to catch the F1 race in Melbourne?",
+   "kind": "paraphrase",
+   "relevant": [
+    "k25"
+   ],
+   "ok": [],
+   "why": "live event local time"
+  },
+  {
+   "ask": "周末想窝沙发看点烧脑的，给推几部",
+   "kind": "paraphrase",
+   "relevant": [
+    "k26"
+   ],
+   "ok": [],
+   "why": "观影推荐不剧透"
+  },
+  {
+   "ask": "那个剧讲啥的，值得追吗，我还没看",
+   "kind": "paraphrase",
+   "relevant": [
+    "k26"
+   ],
+   "ok": [],
+   "why": "介绍剧集需避免剧透"
+  },
+  {
+   "ask": "刚量血糖 7.8，是不是出问题了",
+   "kind": "paraphrase",
+   "relevant": [
+    "k27"
+   ],
+   "ok": [],
+   "why": "单次家用读数"
+  },
+  {
+   "ask": "手环显示我静息心跳一百一，吓人不",
+   "kind": "paraphrase",
+   "relevant": [
+    "k27"
+   ],
+   "ok": [],
+   "why": "单次读数需复测"
+  },
+  {
+   "ask": "娃的家长会材料和那个郊游回执，群里说的我没看懂要交啥",
+   "kind": "paraphrase",
+   "relevant": [
+    "k12"
+   ],
+   "ok": [],
+   "why": "解读学校通知"
+  },
+  {
+   "ask": "老房子插座冒火花了",
+   "kind": "paraphrase",
+   "relevant": [
+    "k11"
+   ],
+   "ok": [],
+   "why": "漏电应急先断电"
+  },
+  {
+   "ask": "年底了想理一理，每年花在各种包月服务上的钱有多少",
+   "kind": "paraphrase",
+   "relevant": [
+    "k6"
+   ],
+   "ok": [],
+   "why": "订阅年化支出"
+  },
+  {
+   "ask": "快递呢",
+   "kind": "short",
+   "relevant": [
+    "k1"
+   ],
+   "ok": [],
+   "why": "查包裹"
+  },
+  {
+   "ask": "想退货",
+   "kind": "short",
+   "relevant": [
+    "k2"
+   ],
+   "ok": [],
+   "why": "退货"
+  },
+  {
+   "ask": "约体检",
+   "kind": "short",
+   "relevant": [
+    "k3"
+   ],
+   "ok": [],
+   "why": "选检查时段"
+  },
+  {
+   "ask": "换套餐",
+   "kind": "short",
+   "relevant": [
+    "k5"
+   ],
+   "ok": [],
+   "why": "套餐选择"
+  },
+  {
+   "ask": "查自动扣费",
+   "kind": "short",
+   "relevant": [
+    "k6"
+   ],
+   "ok": [],
+   "why": "订阅盘点"
+  },
+  {
+   "ask": "退订会员",
+   "kind": "short",
+   "relevant": [
+    "k7",
+    "k29"
+   ],
+   "ok": [],
+   "why": "退订"
+  },
+  {
+   "ask": "该保养没",
+   "kind": "short",
+   "relevant": [
+    "k9"
+   ],
+   "ok": [],
+   "why": "保养到期"
+  },
+  {
+   "ask": "故障灯亮了",
+   "kind": "short",
+   "relevant": [
+    "k10"
+   ],
+   "ok": [],
+   "why": "车辆故障灯"
+  },
+  {
+   "ask": "漏水了！",
+   "kind": "short",
+   "relevant": [
+    "k11"
+   ],
+   "ok": [],
+   "why": "应急"
+  },
+  {
+   "ask": "签证材料",
+   "kind": "short",
+   "relevant": [
+    "k13"
+   ],
+   "ok": [],
+   "why": "材料清单"
+  },
+  {
+   "ask": "理赔咋弄",
+   "kind": "short",
+   "relevant": [
+    "k15"
+   ],
+   "ok": [],
+   "why": "理赔"
+  },
+  {
+   "ask": "送啥礼",
+   "kind": "short",
+   "relevant": [
+    "k17"
+   ],
+   "ok": [],
+   "why": "礼物"
+  },
+  {
+   "ask": "照片去重",
+   "kind": "short",
+   "relevant": [
+    "k18",
+    "k30"
+   ],
+   "ok": [],
+   "why": "去重"
+  },
+  {
+   "ask": "写纪要",
+   "kind": "short",
+   "relevant": [
+    "k21",
+    "k28"
+   ],
+   "ok": [],
+   "why": "纪要"
+  },
+  {
+   "ask": "电费暴涨",
+   "kind": "short",
+   "relevant": [
+    "k24"
+   ],
+   "ok": [],
+   "why": "账单异常"
+  },
+  {
+   "ask": "合并表格",
+   "kind": "short",
+   "relevant": [
+    "k20"
+   ],
+   "ok": [],
+   "why": "表格合并"
+  },
+  {
+   "ask": "帮我给快递员发个消息，让他把包裹放门口柜子里",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "发送指令给快递员，不是查进度"
+  },
+  {
+   "ask": "寄个文件给客户，哪家快递便宜又快",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "选寄件服务，不是追踪"
+  },
+  {
+   "ask": "退货的包裹已经寄回三天了，商家收到没",
+   "kind": "hard_negative",
+   "relevant": [
+    "k1"
+   ],
+   "ok": [],
+   "why": "查退回件物流；退货期限步骤已不需要"
+  },
+  {
+   "ask": "我是开网店的，帮我拟一条拒绝买家退货的回复",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "商家方向相反，拒绝退货"
+  },
+  {
+   "ask": "退款已经到账了，帮我给店家写个好评",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "售后已结束，写评价"
+  },
+  {
+   "ask": "体检报告出来了，帮我解释一下尿酸偏高是什么意思",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "解读报告概念，不是选时段或就诊提纲"
+  },
+  {
+   "ask": "帮我把下周三的牙医预约取消掉",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "取消预约，不是选时段"
+  },
+  {
+   "ask": "医生刚开的这个药一天吃几次来着",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "用药查询，不是整理问诊要点"
+  },
+  {
+   "ask": "什么是5G套餐里说的定向流量",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "概念解释，不是选套餐"
+  },
+  {
+   "ask": "帮我查一下这个月流量还剩多少",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "查余量，不是换套餐"
+  },
+  {
+   "ask": "帮我开通一下这个音乐会员，选连续包月",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "方向相反，开通订阅"
+  },
+  {
+   "ask": "视频会员昨天已经关掉了，帮我记一笔备忘",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "已退订完成，只记录"
+  },
+  {
+   "ask": "这个自动续费我要保留，帮我看看怎么换张扣款的卡",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "明确不取消，只改支付方式"
+  },
+  {
+   "ask": "我们公司做订阅产品，帮我写一段挽留想退订用户的文案",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "商家挽留，方向相反"
+  },
+  {
+   "ask": "给我家猫起个名字",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "宠物话题但无交接"
+  },
+  {
+   "ask": "猫今天吐了两次还不吃东西，要紧吗",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "健康问题，不是写交接说明"
+  },
+  {
+   "ask": "帮我找附近能寄养狗的店",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "找寄养机构，不是写说明"
+  },
+  {
+   "ask": "汽车保养的小保养和大保养有什么区别",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "概念解释，不判断是否到期"
+  },
+  {
+   "ask": "刚做完保养，帮我记下花了八百六",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "保养已完成，记账"
+  },
+  {
+   "ask": "仪表盘上的时钟慢了十分钟，怎么调",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "仪表盘设置，非故障灯"
+  },
+  {
+   "ask": "帮我查下附近哪家修车店周日开门",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "找店铺"
+  },
+  {
+   "ask": "厨房水槽的水龙头想换个新款，怎么挑",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "选购，不是漏水应急"
+  },
+  {
+   "ask": "上周漏水的地方已经修好了，帮我给师傅转个好评",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "问题已解决"
+  },
+  {
+   "ask": "墙上掉了块漆，想自己补一下",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "非渗漏漏电的小修"
+  },
+  {
+   "ask": "帮我给班主任写条请假消息，孩子发烧了",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "起草请假，不是解读通知"
+  },
+  {
+   "ask": "我是老师，帮我起草一份秋游的家长通知",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "撰写通知，方向相反"
+  },
+  {
+   "ask": "护照丢了怎么补办",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "补办护照，不是签证材料或时间"
+  },
+  {
+   "ask": "免签和落地签有什么区别",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "概念解释"
+  },
+  {
+   "ask": "签证已经下来了，帮我看看上面的停留天数怎么算",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "已出签，解读签证页"
+  },
+  {
+   "ask": "我不问要交什么，就问下签证一般几个工作日出结果，我不赶时间",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [
+    "k14"
+   ],
+   "why": "仅问常规周期且明确不赶，无需倒推"
+  },
+  {
+   "ask": "车险快到期了，帮我提醒自己续费",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "续保提醒，不是理赔或产品对比"
+  },
+  {
+   "ask": "理赔款到账了，帮我算算自己实际掏了多少钱",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "理赔结束后算账"
+  },
+  {
+   "ask": "“免赔额”到底是什么意思",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [
+    "k16"
+   ],
+   "why": "术语解释，不是比较产品"
+  },
+  {
+   "ask": "收到朋友送的礼物，帮我写句感谢的话",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "收礼致谢，不是挑礼物"
+  },
+  {
+   "ask": "礼物已经买好了，教我怎么包得好看",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "已选定礼物，只问包装"
+  },
+  {
+   "ask": "帮我把这张照片的背景虚化一下",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "修图，不是清理重复"
+  },
+  {
+   "ask": "刚才删掉的照片还能找回来吗",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "恢复误删，方向相反"
+  },
+  {
+   "ask": "帮我把照片按拍摄月份分到不同相册",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "归类整理，不涉及删重"
+  },
+  {
+   "ask": "这个文件打不开了，提示格式错误",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "文件故障，不是命名"
+  },
+  {
+   "ask": "帮我在电脑里找一下去年那份租赁合同",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "查找文件"
+  },
+  {
+   "ask": "在表格里给工资那一列求个平均值",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "单表计算，不是合并"
+  },
+  {
+   "ask": "把这张员工表按部门拆成几个分表",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "拆分，方向相反"
+  },
+  {
+   "ask": "帮我发个会议邀请，周四下午三点",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "安排会议，不是纪要"
+  },
+  {
+   "ask": "上次会议纪要里预算是多少来着",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "查阅已有纪要"
+  },
+  {
+   "ask": "我想买台二手相机，帮我看看要检查哪些地方",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "买方验货，不是卖方文案"
+  },
+  {
+   "ask": "房东要涨租金，帮我回条消息砍一砍",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "议价消息，不是房源比较"
+  },
+  {
+   "ask": "电费在哪个 app 上可以交",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "缴费渠道，不分析异常"
+  },
+  {
+   "ask": "Who won last night's final? Just give me the score.",
+   "kind": "hard_negative",
+   "relevant": [],
+   "ok": [],
+   "why": "past result, no start time needed"
+  },
+  {
+   "ask": "帮我把明早的闹钟调到六点半",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": [],
+   "why": "闹钟"
+  },
+  {
+   "ask": "给我讲个关于宇航员的笑话",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": [],
+   "why": "笑话"
+  },
+  {
+   "ask": "37 乘以 48 等于多少",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": [],
+   "why": "算术"
+  },
+  {
+   "ask": "帮我想个周末读书会的名字",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": [],
+   "why": "起名"
+  },
+  {
+   "ask": "“望梅止渴”这个典故是怎么来的",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": [],
+   "why": "典故"
+  },
+  {
+   "ask": "放点适合专心工作的音乐",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": [],
+   "why": "音乐"
+  },
+  {
+   "ask": "帮我写一首关于秋天的小诗",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": [],
+   "why": "写诗"
+  },
+  {
+   "ask": "阳台种薄荷多久浇一次水",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": [],
+   "why": "园艺"
+  },
+  {
+   "ask": "怎么把手机字体调大一点",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": [],
+   "why": "手机设置"
+  },
+  {
+   "ask": "打印机一直显示脱机，怎么办",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": [],
+   "why": "办公设备故障"
+  },
+  {
+   "ask": "帮我想几个团建小游戏",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": [],
+   "why": "团建"
+  },
+  {
+   "ask": "Wi-Fi 密码忘了去哪看",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": [],
+   "why": "网络设置"
+  },
+  {
+   "ask": "练字从楷书开始好还是行书好",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": [],
+   "why": "书法"
+  },
+  {
+   "ask": "帮我列一个大扫除的分区清单",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": [],
+   "why": "家务"
+  },
+  {
+   "ask": "黑洞是怎么形成的",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": [],
+   "why": "科普"
+  },
+  {
+   "ask": "给我出三道脑筋急转弯",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": [],
+   "why": "游戏"
+  },
+  {
+   "ask": "帮我记一下，车位在地下二层 C 区",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": [],
+   "why": "记录位置"
+  },
+  {
+   "ask": "新手学游泳总是沉下去怎么办",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": [],
+   "why": "运动技巧"
+  },
+  {
+   "ask": "How do I take a screenshot on my laptop?",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": [],
+   "why": "device how-to"
+  },
+  {
+   "ask": "Give me a few conversation starters for a networking event.",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": [],
+   "why": "social chat"
+  },
+  {
+   "ask": "What's a good way to remember people's names?",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": [],
+   "why": "memory tip"
+  },
+  {
+   "ask": "帮我把这段话的语气改得更客气一些：你怎么还没交",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": [],
+   "why": "润色语气"
+  },
+  {
+   "ask": "给小朋友编个睡前故事",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": [],
+   "why": "故事"
+  },
+  {
+   "ask": "办公椅坐久了腰酸，怎么调高度",
+   "kind": "unrelated",
+   "relevant": [],
+   "ok": [],
+   "why": "人体工学"
+  },
+  {
+   "ask": "早上好呀",
+   "kind": "chat",
+   "relevant": [],
+   "ok": [],
+   "why": "问候"
+  },
+  {
+   "ask": "太感谢了，帮大忙了",
+   "kind": "chat",
+   "relevant": [],
+   "ok": [],
+   "why": "致谢"
+  },
+  {
+   "ask": "唉，今天好累啊",
+   "kind": "chat",
+   "relevant": [],
+   "ok": [],
+   "why": "抱怨"
+  },
+  {
+   "ask": "你叫什么名字",
+   "kind": "chat",
+   "relevant": [],
+   "ok": [],
+   "why": "闲聊"
+  },
+  {
+   "ask": "你刚才答得也太啰嗦了吧",
+   "kind": "chat",
+   "relevant": [],
+   "ok": [],
+   "why": "抱怨"
+  },
+  {
+   "ask": "Haha, you're pretty good at this.",
+   "kind": "chat",
+   "relevant": [],
+   "ok": [],
+   "why": "small talk"
+  },
+  {
+   "ask": "好的，先这样，回头聊",
+   "kind": "chat",
+   "relevant": [],
+   "ok": [],
+   "why": "告别"
+  },
+  {
+   "ask": "Monday again... I can't deal with it.",
+   "kind": "chat",
+   "relevant": [],
+   "ok": [],
+   "why": "complaint"
+  },
+  {
+   "ask": "",
+   "kind": "empty",
+   "relevant": [],
+   "ok": [],
+   "why": "空输入"
+  },
+  {
+   "ask": "。。。",
+   "kind": "empty",
+   "relevant": [],
+   "ok": [],
+   "why": "只有标点"
+  }
+ ]
+}
