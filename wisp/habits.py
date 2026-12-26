@@ -14,9 +14,13 @@ import re
 
 from .guard import wrap_untrusted
 
-CORRECTION = re.compile(r"^(不对|不是|错了|你理解错|我是说|我说的是|我的意思是|应该是|别再|不要再)|"
-                        r"(不是这个意思|我说的是|我是说|我的意思是)|^(no[,.!]?\s|nope|actually|i meant|that's not what)",
-                        re.I)
+# "不是吧" and "no problem" open a friendly reply, not a correction.
+CORRECTION = re.compile(
+    r"^(不对|不是(?!吧|很急|问题)|错了|又错|还是错|你?(搞|弄|说|写|算|理解|看|记)错|我是说|我说的是|我的意思是|应该是|别再|不要再)|"
+    r"(不是这个意思|我说的是|我是说|我的意思是|你(搞|弄|说|写|算|理解|看|记)错|(答案|回答|结果)(有误|不对|错))|"
+    r"^(no(?=[,.!]?\s|[,.!]?$)(?![,.!]?\s+(problem|worries|thanks|thank|need|rush|doubt|hurry))[,.!]?|nope|"
+    r"actually(?![,\s]+(that'?s|this is|it'?s)?\s*(perfect|great|good|fine|right|correct|nice|thanks))|"
+    r"i meant|that'?s (not (what|right|correct)|wrong|incorrect)|(it'?s |you'?re |this is )?(wrong|incorrect)\b)", re.I)
 MIN_SIGNALS = 3
 MAX_CANDIDATES = 3
 HABIT_CHARS = 120

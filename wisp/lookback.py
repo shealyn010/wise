@@ -131,15 +131,18 @@ class LookBack:
             chat = wrap_untrusted("chat", text) if untrusted else text
             prefs = proactive.prefs_block(self.db)
             from . import experience
-            lessons = experience.block(experience.retrieve(self.db, text)).replace(
-                "## Lessons from your earlier attempts", "## Lessons from earlier", 1) \
-                if getattr(self.agent.cfg, "reflection", False) else ""
+            rows = experience.retrieve(self.db, text) if getattr(self.agent.cfg, "reflection", False) else []
+            experience.mark(self.db, rows, "", thread_id, "lookback")  # used, so it isn't stale; never scored
+            lesson_tainted, lesson_untrusted = experience.labels(rows)
+            lessons = experience.block(rows).replace("## Lessons from your earlier attempts", "## Lessons from earlier", 1)
             check = f"\n\n{CHECK}" if getattr(self.agent.cfg, "lookback_search", False) else ""
             extra = GUIDE + check + (f"\n\n{prefs}" if prefs else "") \
                 + (f"\n\n{LESSONS_NOTE}\n\n{lessons}" if lessons else "") \
                 + f"\n\n## The conversation “{t['title']}”\n{chat}"
-            result, ctx = await self.agent.background(INSTRUCTION, extra_system=extra, tainted=bool(t["tainted"]),
-                                                      untrusted=untrusted, on_ctx=lambda c: setattr(c, "no_asks", True))
+            result, ctx = await self.agent.background(INSTRUCTION, extra_system=extra,
+                                                      tainted=bool(t["tainted"]) or lesson_tainted,
+                                                      untrusted=untrusted or lesson_untrusted,
+                                                      on_ctx=lambda c: setattr(c, "no_asks", True))
             piece = parse_piece(result)
             if piece is None:
                 return None

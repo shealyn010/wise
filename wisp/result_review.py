@@ -17,6 +17,15 @@ Do not call tools, save files or create artifacts. The user never saw the draft 
 a draft, a correction or the user pointing something out."""
 
 
+def is_accept(verdict: str) -> bool:
+    """ACCEPT and nothing else; a full stop or markdown around the word doesn't make it a rejection."""
+    return re.fullmatch(r"[\s*_`\"']*ACCEPT[\s*_`\"'.。!！]*", verdict or "", re.I) is not None
+
+
+def is_reject(verdict: str) -> bool:
+    return re.match(r"[\s*_`\"']*REJECT\b", verdict or "", re.I) is not None
+
+
 def review_body(request: str, evidence, candidate: str) -> str:
     evidence = evidence if isinstance(evidence, str) else json.dumps(evidence, ensure_ascii=False, default=str)
     return (f"Original request:\n{request}\n\nEvidence:\n{wrap_untrusted('result-evidence', evidence)}"

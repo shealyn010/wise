@@ -53,6 +53,7 @@ class Scheduler:
         self.running: dict[int, asyncio.Task] = {}  # task_id -> the job running it
         self.goals = GoalRunner(db, agent)
         self.lookback = LookBack(db, agent)
+        self._lessons_checked = 0.0  # when outdated lessons were last cleared out
         self._syncing = False  # a holiday-calendar fetch is in flight
         self.checkin = CheckIn(db, agent)
         self.checking: set[int] = set()  # servers with a check in flight
@@ -179,8 +180,10 @@ class Scheduler:
             jobs.append(asyncio.create_task(self._sync_holidays()))
         if habits.due(self.db, now):  # once a day: turn the user's own signals into habits to confirm
             jobs.append(asyncio.create_task(habits.reflect(self.agent)))
+        if self.agent.cfg.reflection and now - self._lessons_checked >= 86400:  # at start-up, then once a day
+            self._lessons_checked = now
             from . import experience
-            experience.maintain(self.db)  # ...and retire lessons that went stale, kept failing or were superseded
+            experience.maintain(self.db)  # retire lessons that went stale or kept failing
         from .memory import consolidate
         if consolidate.due(self.agent.memories, now):  # once a day: merge duplicate memories, archive unused ones
             try:

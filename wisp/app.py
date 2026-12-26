@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import avatar, browser, career, connectors, feed, habits, handoff, ideas, proactive, servers, todos, trace, uploads
+from . import avatar, browser, career, connectors, experience, feed, habits, handoff, ideas, proactive, servers, todos, trace, uploads
 from .agent import Agent, workspace_listing
 from .brain import Brain, DemoBrain, OpenAIBrain, RoutedBrain
 from .clock import Clock, available_zones, resolve_tz
@@ -1352,15 +1352,26 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
     @app.get("/api/experiences")
     def list_experiences():
         """The assistant's own lessons (Reflexion-style), newest first; retired ones carry the reason."""
-        return db.all("SELECT * FROM experiences ORDER BY status='active' DESC, id DESC LIMIT 200")
+        return db.all("SELECT * FROM experiences ORDER BY status='active' DESC, "
+                      "status='candidate' DESC, id DESC LIMIT 200")
 
     @app.delete("/api/experiences/{eid}")
     def retire_experience(eid: int):
         row = db.get("experiences", eid)
         if row is None:
             raise HTTPException(404, "no such lesson")
-        if row["status"] == "active":
-            db.update("experiences", eid, status="retired", updated=db.clock.now(), retired_reason="removed by you")
+        if row["status"] in experience.LIVE:
+            experience.retire(db, row, "removed by you")
+        return db.get("experiences", eid)
+
+    @app.post("/api/experiences/{eid}/restore")
+    def restore_experience(eid: int):
+        """Undo a retirement: the lesson goes back to where it was (on trial, or active)."""
+        row = db.get("experiences", eid)
+        if row is None:
+            raise HTTPException(404, "no such lesson")
+        if row["status"] == "retired":
+            experience.restore(db, row)
         return db.get("experiences", eid)
 
     @app.get("/api/habits")

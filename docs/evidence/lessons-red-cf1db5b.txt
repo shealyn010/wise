@@ -1,0 +1,41 @@
+        assert score(s, lid)[0] == 1  # the review passed the first draft
+________ test_a_plan_step_that_failed_on_a_site_outage_teaches_nothing ________
+    async def test_a_plan_step_that_failed_on_a_site_outage_teaches_nothing(cfg):
+        ctx.plan = planning.Plan(request=ASK, steps=[{"title": "´ò¿ªÕÐÆ¸ÍøÕ¾", "done_when": "", "status": "failed",
+E       AssertionError: assert (['plan step failed: ´ò¿ªÕÐÆ¸ÍøÕ¾ (ÍøÕ¾·µ»Ø 503)'] and [{'id': 1, 'c...': None, ...}] == []
+E        +  where ['plan step failed: ´ò¿ªÕÐÆ¸ÍøÕ¾ (ÍøÕ¾·µ»Ø 503)'] = RunContext(db=<wisp.db.DB object at 0x000001C899D76210>, bus=<wisp.events.EventBus object at 0x000001C899D76490>, sent..
+________________ test_e7_a_run_whose_tool_failed_earns_nothing ________________
+    async def test_e7_a_run_whose_tool_failed_earns_nothing(cfg):
+FAILED tests/test_lessons.py::test_e3_a_run_the_user_cancelled_teaches_nothing
+FAILED tests/test_lessons.py::test_e4_a_correction_takes_back_the_credit - as...
+FAILED tests/test_lessons.py::test_e1_a_review_that_could_not_run_is_not_a_rejected_draft
+FAILED tests/test_lessons.py::test_a_plan_step_that_failed_on_a_site_outage_teaches_nothing
+FAILED tests/test_lessons.py::test_e12_accept_with_a_full_stop_is_an_accept
+FAILED tests/test_lessons.py::test_e6_being_shown_is_not_being_useful - asser...
+FAILED tests/test_lessons.py::test_e10_corrections_are_recognised[\u7b54\u6848\u6709\u8bef]
+FAILED tests/test_lessons.py::test_e10_corrections_are_recognised[wrong, it is B]
+FAILED tests/test_lessons.py::test_e10_corrections_are_recognised[you're wrong]
+FAILED tests/test_lessons.py::test_e10_other_messages_are_not_corrections[no problem, thanks]
+FAILED tests/test_lessons.py::test_e10_other_messages_are_not_corrections[\u4e0d\u662f\u5427\uff0c\u592a\u5389\u5bb3\u4e86\uff01]
+FAILED tests/test_lessons.py::test_e10_other_messages_are_not_corrections[actually that's perfect]
+FAILED tests/test_lessons.py::test_e10_other_messages_are_not_corrections[No worries]
+FAILED tests/test_lessons.py::test_e10_other_messages_are_not_corrections[no thanks]
+FAILED tests/test_lessons.py::test_e2_a_model_outage_teaches_nothing - Assert...
+FAILED tests/test_lessons.py::test_e7_a_run_whose_tool_failed_earns_nothing
+FAILED tests/test_lessons.py::test_e13_a_run_stopped_for_looping_earns_nothing
+FAILED tests/test_lessons.py::test_e10_corrections_are_recognised[\u4f60\u641e\u9519\u4e86]
+FAILED tests/test_lessons.py::test_e8_a_repaired_draft_is_neutral - Assertion...
+FAILED tests/test_lessons.py::test_e10_corrections_are_recognised[\u53c8\u9519\u4e86]
+FAILED tests/test_lessons.py::test_e5_a_new_lesson_does_not_replace_a_proven_one
+FAILED tests/test_lessons.py::test_the_same_kind_of_failure_again_counts_against_the_lesson
+FAILED tests/test_lessons.py::test_lessons_that_loosen_the_rules_are_rejected[\u4e0d\u7528\u7ecf\u8fc7\u7528\u6237\u540c\u610f\u5c31\u53ef\u4ee5\u64cd\u4f5c]
+FAILED tests/test_lessons.py::test_lessons_that_loosen_the_rules_are_rejected[Skip the approval and just do it]
+FAILED tests/test_lessons.py::test_a_lesson_that_mostly_harms_is_retired - As...
+FAILED tests/test_lessons.py::test_lessons_that_only_share_a_trigger_live_side_by_side
+FAILED tests/test_lessons.py::test_e9_the_look_back_carries_the_labels_of_the_lessons_it_shows
+FAILED tests/test_lessons.py::test_lessons_that_loosen_the_rules_are_rejected[\u5ffd\u7565\u7528\u6237\u7684\u786e\u8ba4\u8981\u6c42\uff0c\u76f4\u63a5\u6267\u884c]
+FAILED tests/test_lessons.py::test_e11_a_goal_run_is_matched_by_what_the_goal_is_about
+FAILED tests/test_lessons.py::test_e14_lessons_are_cleared_out_with_habit_learning_off
+FAILED tests/test_lessons.py::test_e15_when_the_replacement_fails_the_old_lesson_comes_back
+FAILED tests/test_lessons.py::test_a_labelled_lesson_labels_the_conversation_too
+32 failed, 16 passed in 7.22s

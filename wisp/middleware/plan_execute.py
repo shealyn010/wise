@@ -7,7 +7,7 @@ MAX_REPLANS times. Up-front plans are for chat; a background run gets one after 
 (already one piece of a plan) never. Off with WISP_PLAN_EXECUTE=0."""
 from __future__ import annotations
 
-from .. import planning
+from .. import failures, planning
 from .base import Middleware
 
 
@@ -43,10 +43,12 @@ class PlanAndExecute(Middleware):
             return
         if planning.wants_replan(ctx.plan, ctx.steps):
             failed = [s for s in ctx.plan.steps if s["status"] == "failed"]
-            ctx.problems.extend(f"plan step failed: {s['title']}" + (f" ({s['note']})" if s["note"] else "")
+            ctx.problems.extend(failures.from_text(f"plan step failed: {s['title']}"
+                                                   + (f" ({s['note']})" if s["note"] else ""), failures.PLANNING)
                                 for s in failed)
             if not failed:
-                ctx.problems.append(f"no progress on the plan for {planning.STALL} steps")
+                ctx.problems.append(failures.Problem(f"no progress on the plan for {planning.STALL} steps",
+                                                     failures.PLANNING))
             revised = await planning.make(self.agent, ctx, ctx.request, recent_results(messages))
             if revised is not None:
                 ctx.plan = revised

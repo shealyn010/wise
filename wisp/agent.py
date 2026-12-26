@@ -24,14 +24,14 @@ from .brain import (ACCEPT_PROMPT, SUMMARIZER_PROMPT, SUMMARIZER_UNTRUSTED_NOTE,
 from .clip import MARK as CLIP_MARK
 from .config import Config
 from .db import DB
-from . import browser, computer, habits, trace
+from . import browser, computer, failures, habits, trace
 from .lang import say
 from .events import EventBus
 from .guard import wrap_untrusted
 from .sentinel import Sentinel
 from .tools import TOOLS, RunContext, describe_args
 from .workflows import WORKFLOW_TOOLS, WorkflowStopped
-from .result_review import REVIEW_PROMPT, REPAIR_PROMPT, review_body, strip_trailing_offer
+from .result_review import REVIEW_PROMPT, REPAIR_PROMPT, is_accept, is_reject, review_body, strip_trailing_offer
 from .middleware import ModelCall, ModelUnavailable
 from .middleware.context_budget import KEEP_RESULTS, RUN_TOOL_CHARS, RUN_TOOL_KEEP, compact_tool_results  # noqa: F401
 from .middleware.loop_detection import signature
@@ -201,7 +201,8 @@ class Agent:
         from types import SimpleNamespace
         snap = SimpleNamespace(run_id=ctx.run_id, thread_id=ctx.thread_id, problems=list(ctx.problems),
                                lessons=list(ctx.lessons), tainted=ctx.tainted, untrusted_seen=ctx.untrusted_seen,
-                               plan=ctx.plan)
+                               plan=ctx.plan, goal_id=ctx.goal_id, reviews=list(ctx.reviews),
+                               tool_failures=dict(ctx.tool_failures), loop_stop=ctx.loop_stop)
         self.pipeline.end_request(snap, kind, outcome, request)
         self._later(self.hooks.emit_async("run_end", ctx=snap, kind=kind, outcome=outcome, request=request))
 
@@ -629,7 +630,7 @@ class Agent:
                     else:
                         self.post_message(thread_id, "agent", "text",
                                           "I've taken a lot of steps on this — pausing here. Tell me how to continue.")
-                        ctx.problems.append("hit the step limit before finishing")
+                        ctx.problems.append(failures.Problem("hit the step limit before finishing", failures.PLANNING))
                         break
                 steps += 1
                 ctx.steps = steps  # usage rows and run traces record which step of the request this is
@@ -648,7 +649,8 @@ class Agent:
                         if used_tools or steps > 1:
                             self.hooks.emit("review", ctx=ctx, accepted=accepted, feedback=feedback)
                             if not accepted:
-                                ctx.problems.append("the result review sent the draft back: " + feedback[:400])
+                                ctx.problems.append(failures.Problem("the result review sent the draft back: "
+                                                                     + feedback[:400], failures.cause_of(feedback)))
                         if offer:
                             accepted = False
                             feedback += ('\nThe answer ends in an unsolicited offer. Complete any useful feasible '
@@ -704,7 +706,7 @@ class Agent:
             raise
         except Exception as e:  # keep the agent alive; surface the problem
             self.db.log("error", f"Run failed: {e}", run_id)
-            ctx.problems.append(f"the run failed: {type(e).__name__}")
+            ctx.problems.append(failures.from_exception(e, f"the run failed: {type(e).__name__}"))
             self._end_run(ctx, "chat", "error", ctx.request)
             text = str(e) if isinstance(e, ModelUnavailable) else f"Something went wrong: {e}"
             self.post_message(thread_id, "agent", "notice", text, untrusted=ctx.untrusted_seen or None)
@@ -793,6 +795,8 @@ class Agent:
         return False, verdict.split(":", 1)[-1].strip() if ":" in verdict else (verdict or "no verdict")
 
     async def _review_result(self, ctx: RunContext, request: str, evidence, candidate: str) -> tuple[bool, str]:
+        """(accepted, feedback). The feedback is a failures.Problem: a review that couldn't run or gave no readable
+        verdict still asks for a correction, but it says nothing about the draft (ctx.reviews gets None)."""
         body = self.sentinel.redact_secrets(review_body(request, evidence, candidate))
         try:
             reply = await self._think([{'role': 'system', 'content': REVIEW_PROMPT},
@@ -802,11 +806,16 @@ class Agent:
             raise
         except Exception:
             self.db.log('result_review', 'Result review unavailable', ctx.run_id)
-            return False, 'The review was unavailable; verify the answer against the evidence.'
+            ctx.reviews.append(None)
+            return False, failures.Problem('The review was unavailable; verify the answer against the evidence.',
+                                           failures.ENVIRONMENT)
         verdict = self.sentinel.redact_secrets((reply.content or '').strip())
-        accepted = not reply.tool_calls and verdict.upper() == 'ACCEPT'
+        accepted = not reply.tool_calls and is_accept(verdict)
+        rejected = not accepted and is_reject(verdict)
+        ctx.reviews.append(True if accepted else False if rejected else None)
         self.db.log('result_review', 'Result review accepted' if accepted else 'Result review requested a correction', ctx.run_id)
-        return accepted, verdict or 'The review did not produce a valid verdict. Check all requirements.'
+        return accepted, failures.Problem(verdict or 'The review did not produce a valid verdict. Check all requirements.',
+                                          failures.ANSWER if rejected else failures.INTERNAL)
 
     async def checked_synthesis(self, ctx: RunContext, request: str, evidence, candidate: str) -> str:
         """Review a completed background result; repair the synthesis once, never replay finished actions."""
@@ -838,6 +847,10 @@ class Agent:
         try:
             result = await self._execute_tool(ctx, name, args, approval_thread)
             status = trace.tool_status(result)
+            if status == "ok":
+                ctx.tool_failures.pop(name, None)  # it worked in the end: the earlier error didn't matter
+            else:
+                ctx.tool_failures[name] = failures.from_tool(name, status, result, ctx.escalate)
             return result
         finally:
             sig = _call_sig(ToolCall(name, args)) if isinstance(args, dict) else ""
@@ -1133,7 +1146,7 @@ class Agent:
             if ctx.workflow is not None and reply.tool_calls:
                 raise RuntimeError(STEP_LIMIT)
             if reply.tool_calls:
-                ctx.problems.append("hit the step limit before finishing")
+                ctx.problems.append(failures.Problem("hit the step limit before finishing", failures.PLANNING))
             self._end_run(ctx, "background", "ok", instruction)
             return final, ctx
         except asyncio.CancelledError:
@@ -1141,7 +1154,7 @@ class Agent:
             self.db.log("run_stopped", "You stopped a background run", run_id, task_id=task_id, goal_id=goal_id)
             raise
         except Exception as e:
-            ctx.problems.append(f"the run failed: {type(e).__name__}: {str(e)[:200]}")
+            ctx.problems.append(failures.from_exception(e, f"the run failed: {type(e).__name__}: {str(e)[:200]}"))
             self._end_run(ctx, "background", "error", instruction)
             raise
         finally:

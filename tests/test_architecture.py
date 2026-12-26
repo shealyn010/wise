@@ -149,22 +149,29 @@ def test_lessons_that_could_steer_actions_are_rejected():
 def test_retrieval_judging_and_forgetting(cfg):
     s = Stack(cfg)
     db = s.db
-    a = X.add(db, "查岗位时先问清城市和方向", "岗位 推荐 城市", "t", "review", False)
-    b = X.add(db, "回答天气要写温度和降雨", "天气 预报", "t", "review", False)
+    a = X.add(db, "查岗位时先问清城市和方向", "岗位 推荐 城市", "t", "review", False, cause="answer")
+    b = X.add(db, "回答天气要写温度和降雨", "天气 预报", "t", "review", False, cause="answer")
     hits = X.retrieve(db, "帮我推荐深圳的岗位")
     assert [h["id"] for h in hits] == [a]
     # A newer lesson about the same thing supersedes the old one.
-    c = X.add(db, "查岗位时先问清城市、方向和薪资", "岗位 推荐 城市 薪资", "t", "correction", False)
+    c = X.add(db, "查岗位时先问清城市、方向和薪资", "岗位 推荐 城市 薪资", "t", "correction", False, cause="answer")
     assert db.get("experiences", a)["status"] == "retired" and db.get("experiences", a)["retired_reason"] == f"superseded by #{c}"
 
     class Ctx:
-        lessons = [c]
-    for _ in range(X.HARMFUL_LIMIT):
-        X.judge(db, Ctx, went_well=False)
-    assert db.get("experiences", c)["harmful"] == X.HARMFUL_LIMIT
-    db.update("experiences", b, created=db.clock.now() - (X.STALE_DAYS + 1) * 86400)
-    assert X.maintain(db) == 2
+        lessons, run_id = [c], "r1"
+    X.judge(db, Ctx, "failed", {"planning"})  # another kind of failure: says nothing about this lesson
+    X.judge(db, Ctx, "unchecked")
+    assert db.get("experiences", c)["harmful"] == 0
+    for _ in range(X.TRIAL_LIMIT):
+        assert db.get("experiences", c)["status"] == "candidate"
+        X.judge(db, Ctx, "failed", {"answer"})
+    assert db.get("experiences", c)["harmful"] == X.TRIAL_LIMIT
     assert db.get("experiences", c)["retired_reason"] == "kept not helping"
+    assert [h["id"] for h in X.retrieve(db, "帮我推荐深圳的岗位")] == [a]  # what it had replaced is back
+    old = db.clock.now() - (X.STALE_DAYS + 1) * 86400
+    db.update("experiences", a, last_used=old)
+    db.update("experiences", b, created=old)
+    assert X.maintain(db) == 2
     assert db.get("experiences", b)["retired_reason"] == f"not used for {X.STALE_DAYS} days"
     assert X.retrieve(db, "帮我推荐深圳的岗位") == []
 
@@ -192,7 +199,9 @@ async def test_a_rejected_draft_becomes_a_lesson_that_the_next_similar_request_s
     await s.idle()
     await s.agent.wait_hooks()
     assert any("列目标时要写出下一步" in m["content"] for m in brain.seen[4] if m["role"] == "system")
-    assert s.db.get("experiences", row["id"])["uses"] == 1 and s.db.get("experiences", row["id"])["helpful"] == 1
+    after = s.db.get("experiences", row["id"])
+    # The second answer was plain chat that nobody checked: the lesson was used, but nothing shows it helped.
+    assert (after["uses"], after["helpful"], after["harmful"], after["status"]) == (1, 0, 0, "candidate")
 
 
 async def test_a_user_correction_is_reflected_on(cfg):
@@ -255,6 +264,9 @@ def test_lessons_can_be_listed_and_removed_over_the_api(cfg):
         lid = X.add(app.state.db, "回答前先确认时间范围", "时间 范围", "t", "review", False)
         assert c.get("/api/experiences").json()[0]["id"] == lid
         assert c.delete(f"/api/experiences/{lid}").json()["retired_reason"] == "removed by you"
+        back = c.post(f"/api/experiences/{lid}/restore").json()
+        assert (back["status"], back["retired_reason"]) == ("candidate", "")
+        assert c.post("/api/experiences/999/restore").status_code == 404
         assert c.delete("/api/experiences/999").status_code == 404
 
 

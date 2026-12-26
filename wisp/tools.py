@@ -73,7 +73,9 @@ class RunContext:
     loop_note: str = ""
     loop_stop: bool = False
     lessons: list = field(default_factory=list)  # experience ids shown to this run (judged when it ends)
-    problems: list = field(default_factory=list)  # what went wrong (review rejected, step limit, failed steps)
+    problems: list = field(default_factory=list)  # what went wrong, as failures.Problem (review, step limit, plan)
+    reviews: list = field(default_factory=list)  # each result review: True accepted, False rejected, None no verdict
+    tool_failures: dict = field(default_factory=dict)  # tool name -> its last failure, until a later call works
     # Computer control: the latest numbered element list (computer_look / computer_act) and actions taken this run.
     screen_items: list | None = None
     screen_window: str = ""
@@ -101,6 +103,7 @@ class RunContext:
         """A chat run moved on to a new request: per-request state starts over (follow-ups folded into an
         unanswered request keep it)."""
         self.plan, self.plan_tried, self.problems, self.lessons = None, False, [], []
+        self.reviews, self.tool_failures = [], {}
         self.promoted, self.loop, self.loop_note, self.loop_stop = set(), {}, "", False
 
     @property
