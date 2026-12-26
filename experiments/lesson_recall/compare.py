@@ -39,10 +39,10 @@ def old_sets(prompt: str = "") -> list[dict]:
     return [load(R.SETS[n], HERE / f"variants_old_{n}_{prompt or PROMPT}.json") for n in R.SETS]
 
 
-def new_set(labels: str) -> dict:
+def new_set(labels: str, writer: str = "v1") -> dict:
     """The new held-out set. Two models labelled it: "first" (Sonnet) wrote the queries,
     "second" (Opus) was given them without labels; "agreed" keeps the queries where both name the same lessons as relevant."""
-    d = load(HERE / "heldout2.json", HERE / "variants_heldout2_v1.json")
+    d = load(HERE / "heldout2.json", HERE / f"variants_heldout2_{writer}.json")
     if labels != "first":
         other = {x["n"]: x for x in json.loads((HERE / "heldout2_second_labels.json").read_text(encoding="utf-8"))}
         same = [set(q["relevant"]) == set(other[n]["relevant"]) for n, q in enumerate(d["queries"])]

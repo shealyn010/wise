@@ -1194,3 +1194,7 @@
 - `bge-small-zh` 的分数分不开换说法和困难负样本（中位数都是 0.83）；再调门槛没有用。
 - `heldout2.json` 已经用过，下次选型要写新的。
 - **打开经验学习前必须修**：`memory_forget` 和设置里删除记忆，都不清理经验的正文和 `asked`。
+
+## 55. 让 DeepSeek 挑经验（2026-12-26，小测试）
+
+- 全部 30 条直接交给 `deepseek-v4-flash` 挑：命中 81/81，误触发 6/81，每次约 1 秒、$0.00006。脚本 `experiments/lesson_recall/deepseek.py`，还没有接进 Wise。

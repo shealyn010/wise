@@ -1,0 +1,283 @@
+{
+ "methods": {
+  "1 in use now": {
+   "recall": 0.2778,
+   "precision": 0.8276,
+   "hit_rate": 0.2963,
+   "false_trigger": 0.0494,
+   "lessons": 0.179,
+   "tokens": 14.1605,
+   "ms_p50": 0.57,
+   "ms_p95": 0.66,
+   "counts": {
+    "need": 81,
+    "hit": 24,
+    "need_none": 81,
+    "false": 4,
+    "shown": 29,
+    "shown_right": 24
+   },
+   "right_by_kind": {
+    "similar": "15/24",
+    "paraphrase": "0/40",
+    "short": "9/16",
+    "hard_negative": "44/48",
+    "unrelated": "24/24",
+    "chat": "7/8",
+    "empty": "2/2"
+   }
+  },
+  "2 words + written phrasings": {
+   "recall": 0.2901,
+   "precision": 0.7812,
+   "hit_rate": 0.3086,
+   "false_trigger": 0.0494,
+   "lessons": 0.1975,
+   "tokens": 15.179,
+   "ms_p50": 1.12,
+   "ms_p95": 1.34,
+   "counts": {
+    "need": 81,
+    "hit": 25,
+    "need_none": 81,
+    "false": 4,
+    "shown": 32,
+    "shown_right": 25
+   },
+   "right_by_kind": {
+    "similar": "15/24",
+    "paraphrase": "0/40",
+    "short": "10/16",
+    "hard_negative": "44/48",
+    "unrelated": "24/24",
+    "chat": "7/8",
+    "empty": "2/2"
+   }
+  },
+  "3a meaning, request only": {
+   "recall": 0.358,
+   "precision": 0.7949,
+   "hit_rate": 0.3704,
+   "false_trigger": 0.0988,
+   "lessons": 0.2407,
+   "tokens": 18.5185,
+   "ms_p50": 0.45,
+   "ms_p95": 0.48,
+   "counts": {
+    "need": 81,
+    "hit": 30,
+    "need_none": 81,
+    "false": 8,
+    "shown": 39,
+    "shown_right": 31
+   },
+   "right_by_kind": {
+    "similar": "22/24",
+    "paraphrase": "1/40",
+    "short": "7/16",
+    "hard_negative": "39/48",
+    "unrelated": "24/24",
+    "chat": "8/8",
+    "empty": "2/2"
+   }
+  },
+  "3b meaning, request + phrasings": {
+   "recall": 0.4568,
+   "precision": 0.7455,
+   "hit_rate": 0.4815,
+   "false_trigger": 0.1111,
+   "lessons": 0.3395,
+   "tokens": 25.7099,
+   "ms_p50": 3.83,
+   "ms_p95": 4.0,
+   "counts": {
+    "need": 81,
+    "hit": 39,
+    "need_none": 81,
+    "false": 9,
+    "shown": 55,
+    "shown_right": 41
+   },
+   "right_by_kind": {
+    "similar": "22/24",
+    "paraphrase": "8/40",
+    "short": "9/16",
+    "hard_negative": "39/48",
+    "unrelated": "23/24",
+    "chat": "8/8",
+    "empty": "2/2"
+   }
+  },
+  "3c meaning, request + trigger + phrasings": {
+   "recall": 0.4691,
+   "precision": 0.75,
+   "hit_rate": 0.4938,
+   "false_trigger": 0.1111,
+   "lessons": 0.3457,
+   "tokens": 26.2222,
+   "ms_p50": 4.26,
+   "ms_p95": 4.44,
+   "counts": {
+    "need": 81,
+    "hit": 40,
+    "need_none": 81,
+    "false": 9,
+    "shown": 56,
+    "shown_right": 42
+   },
+   "right_by_kind": {
+    "similar": "22/24",
+    "paraphrase": "8/40",
+    "short": "10/16",
+    "hard_negative": "39/48",
+    "unrelated": "23/24",
+    "chat": "8/8",
+    "empty": "2/2"
+   }
+  },
+  "4a words or meaning, intent filter": {
+   "recall": 0.4259,
+   "precision": 0.74,
+   "hit_rate": 0.4444,
+   "false_trigger": 0.1111,
+   "lessons": 0.3086,
+   "tokens": 23.7654,
+   "ms_p50": 0.95,
+   "ms_p95": 1.11,
+   "counts": {
+    "need": 81,
+    "hit": 36,
+    "need_none": 81,
+    "false": 9,
+    "shown": 50,
+    "shown_right": 37
+   },
+   "right_by_kind": {
+    "similar": "23/24",
+    "paraphrase": "1/40",
+    "short": "12/16",
+    "hard_negative": "40/48",
+    "unrelated": "24/24",
+    "chat": "6/8",
+    "empty": "2/2"
+   }
+  },
+  "4b same, with phrasings": {
+   "recall": 0.5062,
+   "precision": 0.6866,
+   "hit_rate": 0.5309,
+   "false_trigger": 0.1728,
+   "lessons": 0.4136,
+   "tokens": 30.9074,
+   "ms_p50": 4.39,
+   "ms_p95": 4.6,
+   "counts": {
+    "need": 81,
+    "hit": 43,
+    "need_none": 81,
+    "false": 14,
+    "shown": 67,
+    "shown_right": 46
+   },
+   "right_by_kind": {
+    "similar": "22/24",
+    "paraphrase": "9/40",
+    "short": "12/16",
+    "hard_negative": "37/48",
+    "unrelated": "22/24",
+    "chat": "6/8",
+    "empty": "2/2"
+   }
+  },
+  "5 DeepSeek chooses from top3": {
+   "recall": 0.8704,
+   "precision": 0.9302,
+   "hit_rate": 0.8765,
+   "false_trigger": 0.037,
+   "lessons": 0.5432,
+   "tokens": 40.4568,
+   "ms_p50": 953,
+   "ms_p95": 1260,
+   "counts": {
+    "need": 81,
+    "hit": 71,
+    "need_none": 81,
+    "false": 3,
+    "shown": 86,
+    "shown_right": 80
+   },
+   "right_by_kind": {
+    "similar": "24/24",
+    "paraphrase": "30/40",
+    "short": "16/16",
+    "hard_negative": "45/48",
+    "unrelated": "24/24",
+    "chat": "8/8",
+    "empty": "2/2"
+   },
+   "unreadable": 0
+  },
+  "5 DeepSeek chooses from all": {
+   "recall": 1.0,
+   "precision": 0.8174,
+   "hit_rate": 1.0,
+   "false_trigger": 0.0741,
+   "lessons": 0.7222,
+   "tokens": 51.1543,
+   "ms_p50": 978,
+   "ms_p95": 1331,
+   "counts": {
+    "need": 81,
+    "hit": 81,
+    "need_none": 81,
+    "false": 6,
+    "shown": 115,
+    "shown_right": 94
+   },
+   "right_by_kind": {
+    "similar": "24/24",
+    "paraphrase": "40/40",
+    "short": "16/16",
+    "hard_negative": "42/48",
+    "unrelated": "24/24",
+    "chat": "8/8",
+    "empty": "2/2"
+   },
+   "unreadable": 0
+  }
+ },
+ "calls: role, n, cached, new, out, usd": [
+  [
+   "all",
+   175,
+   230400,
+   36721,
+   1124,
+   0.011
+  ],
+  [
+   "top3",
+   164,
+   2304,
+   46395,
+   988,
+   0.00815
+  ],
+  [
+   "warm",
+   2,
+   0,
+   2523,
+   17,
+   0.00039
+  ],
+  [
+   "write",
+   64,
+   3712,
+   7577,
+   5496,
+   0.01858
+  ]
+ ]
+}
