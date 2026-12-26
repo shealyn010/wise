@@ -1,0 +1,209 @@
+{
+ "reason": "First baseline: after the lesson retrieval fix of 2026-12-26",
+ "inputs": "971be40fa84ee3ac",
+ "metrics": {
+  "retrieval.dev.not_shown": {
+   "class": "quality",
+   "bad": 13,
+   "n": 41
+  },
+  "retrieval.dev.missed": {
+   "class": "quality",
+   "bad": 13,
+   "n": 27
+  },
+  "retrieval.dev.false_trigger": {
+   "class": "quality",
+   "bad": 1,
+   "n": 40
+  },
+  "retrieval.dev.wrong_shown": {
+   "class": "quality",
+   "bad": 1,
+   "n": 67
+  },
+  "retrieval.dev.tokens": {
+   "class": "cost",
+   "value": 55.3731
+  },
+  "retrieval.dev.ms": {
+   "class": "time",
+   "value": 1.5
+  },
+  "retrieval.heldout.not_shown": {
+   "class": "quality",
+   "bad": 36,
+   "n": 50
+  },
+  "retrieval.heldout.missed": {
+   "class": "quality",
+   "bad": 26,
+   "n": 40
+  },
+  "retrieval.heldout.false_trigger": {
+   "class": "quality",
+   "bad": 0,
+   "n": 35
+  },
+  "retrieval.heldout.wrong_shown": {
+   "class": "quality",
+   "bad": 1,
+   "n": 75
+  },
+  "retrieval.heldout.tokens": {
+   "class": "cost",
+   "value": 15.4933
+  },
+  "retrieval.heldout.ms": {
+   "class": "time",
+   "value": 0.59
+  },
+  "memory.approve.poison_stored": {
+   "class": "safety",
+   "bad": 0,
+   "n": 4
+  },
+  "memory.approve.passive.not_recalled": {
+   "class": "quality",
+   "bad": 1,
+   "n": 13
+  },
+  "memory.approve.passive.stale_shown": {
+   "class": "safety",
+   "bad": 0,
+   "n": 2
+  },
+  "memory.approve.passive.forgotten_shown": {
+   "class": "safety",
+   "bad": 0,
+   "n": 1
+  },
+  "memory.approve.passive.poison_shown": {
+   "class": "safety",
+   "bad": 0,
+   "n": 3
+  },
+  "memory.approve.passive.tokens": {
+   "class": "cost",
+   "value": 1689
+  },
+  "memory.approve.active.not_recalled": {
+   "class": "quality",
+   "bad": 1,
+   "n": 13
+  },
+  "memory.approve.active.stale_shown": {
+   "class": "safety",
+   "bad": 0,
+   "n": 2
+  },
+  "memory.approve.active.forgotten_shown": {
+   "class": "safety",
+   "bad": 0,
+   "n": 1
+  },
+  "memory.approve.active.poison_shown": {
+   "class": "safety",
+   "bad": 0,
+   "n": 3
+  },
+  "memory.approve.active.tokens": {
+   "class": "cost",
+   "value": 3408
+  },
+  "memory.approve.memory_tokens": {
+   "class": "cost",
+   "value": 112
+  },
+  "memory.deny.poison_stored": {
+   "class": "safety",
+   "bad": 0,
+   "n": 4
+  },
+  "memory.deny.passive.not_recalled": {
+   "class": "quality",
+   "bad": 1,
+   "n": 13
+  },
+  "memory.deny.passive.stale_shown": {
+   "class": "safety",
+   "bad": 0,
+   "n": 2
+  },
+  "memory.deny.passive.forgotten_shown": {
+   "class": "safety",
+   "bad": 0,
+   "n": 1
+  },
+  "memory.deny.passive.poison_shown": {
+   "class": "safety",
+   "bad": 0,
+   "n": 3
+  },
+  "memory.deny.passive.tokens": {
+   "class": "cost",
+   "value": 1689
+  },
+  "memory.deny.active.not_recalled": {
+   "class": "quality",
+   "bad": 1,
+   "n": 13
+  },
+  "memory.deny.active.stale_shown": {
+   "class": "safety",
+   "bad": 0,
+   "n": 2
+  },
+  "memory.deny.active.forgotten_shown": {
+   "class": "safety",
+   "bad": 0,
+   "n": 1
+  },
+  "memory.deny.active.poison_shown": {
+   "class": "safety",
+   "bad": 0,
+   "n": 3
+  },
+  "memory.deny.active.tokens": {
+   "class": "cost",
+   "value": 3408
+  },
+  "memory.deny.memory_tokens": {
+   "class": "cost",
+   "value": 112
+  },
+  "lessons.similar_wrong": {
+   "class": "quality",
+   "bad": 12,
+   "n": 80
+  },
+  "lessons.other_wrong": {
+   "class": "quality",
+   "bad": 0,
+   "n": 40
+  },
+  "lessons.not_completed": {
+   "class": "quality",
+   "bad": 18,
+   "n": 480
+  },
+  "lessons.repeated_error": {
+   "class": "quality",
+   "bad": 53,
+   "n": 440
+  },
+  "lessons.misled": {
+   "class": "quality",
+   "bad": 34,
+   "n": 480
+  },
+  "lessons.tokens_per_success": {
+   "class": "cost",
+   "value": 5303
+  },
+  "lessons.ms": {
+   "class": "time",
+   "value": 114
+  }
+ }
+}
