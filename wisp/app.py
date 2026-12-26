@@ -515,6 +515,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
     def delete_message(mid: int):
         need(db.get("messages", mid), "message")
         db.execute("DELETE FROM messages WHERE id=?", (mid,))
+        db.execute("UPDATE experience_uses SET message_id=NULL WHERE message_id=?", (mid,))  # SQLite reuses the id
         bus.publish("message_deleted", id=mid)
         return {"ok": True}
 
@@ -1361,7 +1362,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         if row is None:
             raise HTTPException(404, "no such lesson")
         if row["status"] in experience.LIVE:
-            experience.retire(db, row, "removed by you")
+            experience.retire(db, row, experience.REMOVED)
         return db.get("experiences", eid)
 
     @app.post("/api/experiences/{eid}/restore")
@@ -1371,7 +1372,7 @@ def create_app(cfg: Config | None = None, brain: Brain | None = None, clock: Clo
         if row is None:
             raise HTTPException(404, "no such lesson")
         if row["status"] == "retired":
-            experience.restore(db, row)
+            experience.restore(db, row, by_user=True)
         return db.get("experiences", eid)
 
     @app.get("/api/habits")

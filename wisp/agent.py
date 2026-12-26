@@ -845,12 +845,14 @@ class Agent:
         started, t0 = self.db.clock.now(), time.perf_counter()
         status, result = "stopped", ""
         try:
+            before = ctx.escalate
             result = await self._execute_tool(ctx, name, args, approval_thread)
             status = trace.tool_status(result)
             if status == "ok":
                 ctx.tool_failures.pop(name, None)  # it worked in the end: the earlier error didn't matter
             else:
-                ctx.tool_failures[name] = failures.from_tool(name, status, result, ctx.escalate)
+                ctx.tool_failures[name] = failures.from_tool(
+                    name, status, result, ctx.escalate if ctx.escalate is not before else None)  # this call's own note
             return result
         finally:
             sig = _call_sig(ToolCall(name, args)) if isinstance(args, dict) else ""

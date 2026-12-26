@@ -415,7 +415,6 @@ class DB:
                         "ALTER TABLE tasks ADD COLUMN ask_first INTEGER NOT NULL DEFAULT 0",
                         "ALTER TABLE tasks ADD COLUMN asked_at REAL NOT NULL DEFAULT 0",
                         "ALTER TABLE experiences ADD COLUMN cause TEXT NOT NULL DEFAULT ''",
-                        "ALTER TABLE experiences ADD COLUMN superseded_by INTEGER",
                         "ALTER TABLE experiences ADD COLUMN retired_from TEXT NOT NULL DEFAULT ''"):
                 try:  # upgrade databases created by older versions
                     self._conn.execute(ddl)
@@ -426,6 +425,12 @@ class DB:
                 # chats from before the upgrade count as looked back, so it doesn't spend tokens on old history.
                 self._conn.execute("UPDATE threads SET lookback_msg = (SELECT COALESCE(MAX(id), 0) FROM messages "
                                    "WHERE messages.thread_id = threads.id)")
+            except sqlite3.OperationalError:
+                pass
+            try:  # lessons: which one replaced which. Older rows only say so in words ("superseded by #7").
+                self._conn.execute("ALTER TABLE experiences ADD COLUMN superseded_by INTEGER")
+                self._conn.execute("UPDATE experiences SET superseded_by=CAST(substr(retired_reason, 16) AS INTEGER), "
+                                   "retired_from='active' WHERE retired_reason LIKE 'superseded by #%'")
             except sqlite3.OperationalError:
                 pass
             try:  # calendar.source: 'demo' for the seeded sample events. Runs once, when the column is added:

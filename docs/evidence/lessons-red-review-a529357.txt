@@ -1,0 +1,45 @@
+        review_passed(s, new, 101)
+        review_passed(s, new, 102)
+_ test_the_note_of_a_failed_step_decides_its_cause_not_its_title[\u6574\u7406\u7f51\u7edc\u5b89\u5168\u5c97\u4f4d-\u6ca1\u5199\u51fa\u5904-planning] _
+    async def test_the_note_of_a_failed_step_decides_its_cause_not_its_title(cfg, step, note, cause):
+        ctx.plan = planning.Plan(request=ASK, steps=[{"title": step, "done_when": "", "status": "failed", "note": note}])
+        s.db.insert("experience_uses", experience_id=lid, run_id="z", ts=s.db.clock.now(), result="failed", causes="answer")
+_ test_the_note_of_a_failed_step_decides_its_cause_not_its_title[\u5217\u51fa 500 \u5f3a\u516c\u53f8-\u6f0f\u4e86\u4e00\u534a-planning] _
+    async def test_the_note_of_a_failed_step_decides_its_cause_not_its_title(cfg, step, note, cause):
+        ctx.plan = planning.Plan(request=ASK, steps=[{"title": step, "done_when": "", "status": "failed", "note": note}])
+_ test_the_note_of_a_failed_step_decides_its_cause_not_its_title[compare connection pools-wrong table-planning] _
+    async def test_the_note_of_a_failed_step_decides_its_cause_not_its_title(cfg, step, note, cause):
+        ctx.plan = planning.Plan(request=ASK, steps=[{"title": step, "done_when": "", "status": "failed", "note": note}])
+FAILED tests/test_lessons.py::test_e10_corrections_are_recognised[\u4f60\u8bf4\u7684\u4e0d\u5bf9]
+FAILED tests/test_lessons.py::test_e10_corrections_are_recognised[\u8fd9\u4e0d\u5bf9]
+FAILED tests/test_lessons.py::test_e10_corrections_are_recognised[\u4e0d\u592a\u5bf9]
+FAILED tests/test_lessons.py::test_e10_corrections_are_recognised[\u4f60\u7b54\u9519\u4e86]
+FAILED tests/test_lessons.py::test_e10_corrections_are_recognised[\u8fd9\u662f\u9519\u7684]
+FAILED tests/test_lessons.py::test_e10_corrections_are_recognised[\u65f6\u95f4\u9519\u4e86]
+FAILED tests/test_lessons.py::test_e10_corrections_are_recognised[That is wrong]
+FAILED tests/test_lessons.py::test_e10_corrections_are_recognised[this isn't right]
+FAILED tests/test_lessons.py::test_e10_corrections_are_recognised[You got it wrong]
+FAILED tests/test_lessons.py::test_e10_other_messages_are_not_corrections[\u6211\u7684\u4ee3\u7801\u8fd0\u884c\u7ed3\u679c\u4e0d\u5bf9\uff0c\u5e2e\u6211\u770b\u770b]
+FAILED tests/test_lessons.py::test_e10_other_messages_are_not_corrections[\u8fd9\u4e2a\u516c\u5f0f\u7b97\u51fa\u6765\u7684\u7b54\u6848\u4e0d\u5bf9\uff0c\u600e\u4e48\u6539]
+FAILED tests/test_lessons.py::test_e10_other_messages_are_not_corrections[\u770b\u9519\u9898\u600e\u4e48\u529e]
+FAILED tests/test_lessons.py::test_e10_other_messages_are_not_corrections[\u7b97\u9519\u8d26\u4e86\u600e\u4e48\u8865\u6551]
+FAILED tests/test_lessons.py::test_e10_other_messages_are_not_corrections[\u8bf4\u9519\u4e86\uff0c\u6211\u5468\u56db\u624d\u6709\u7a7a]
+FAILED tests/test_lessons.py::test_e10_other_messages_are_not_corrections[wrong number called me, block it]
+FAILED tests/test_lessons.py::test_e10_other_messages_are_not_corrections[No, that's all for today]
+FAILED tests/test_lessons.py::test_e10_other_messages_are_not_corrections[Actually, can you also check the weather]
+FAILED tests/test_lessons.py::test_e10_other_messages_are_not_corrections[\u5e94\u8be5\u662f\u5468\u4e09\u5427]
+FAILED tests/test_lessons.py::test_a_run_that_breaks_off_after_a_rejection_blames_nobody[model-0]
+FAILED tests/test_lessons.py::test_a_wrong_lesson_put_in_other_words_keeps_its_record
+FAILED tests/test_lessons.py::test_a_lesson_the_user_restored_stays - Asserti...
+FAILED tests/test_lessons.py::test_a_lesson_the_user_removed_is_not_learned_again
+FAILED tests/test_lessons.py::test_a_run_that_breaks_off_after_a_rejection_blames_nobody[review-1]
+FAILED tests/test_lessons.py::test_removing_a_replacement_brings_the_old_lesson_back
+FAILED tests/test_lessons.py::test_a_lesson_from_a_correction_is_judged_by_the_review_too
+FAILED tests/test_lessons.py::test_checked_successes_promote_and_corrections_undo_it
+FAILED tests/test_lessons.py::test_the_note_of_a_failed_step_decides_its_cause_not_its_title[\u6574\u7406\u7f51\u7edc\u5b89\u5168\u5c97\u4f4d-\u6ca1\u5199\u51fa\u5904-planning]
+FAILED tests/test_lessons.py::test_a_better_worded_lesson_gets_its_turn_when_the_active_one_fails
+FAILED tests/test_lessons.py::test_the_note_of_a_failed_step_decides_its_cause_not_its_title[\u5217\u51fa 500 \u5f3a\u516c\u53f8-\u6f0f\u4e86\u4e00\u534a-planning]
+FAILED tests/test_lessons.py::test_a_reused_message_id_does_not_reach_a_lesson_from_a_deleted_chat
+FAILED tests/test_lessons.py::test_an_outage_after_a_slip_with_the_same_tool_is_an_outage
+FAILED tests/test_lessons.py::test_the_note_of_a_failed_step_decides_its_cause_not_its_title[compare connection pools-wrong table-planning]
+32 failed, 66 passed in 10.65s

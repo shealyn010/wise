@@ -1,0 +1,15 @@
+{"commit": "198d6c2", "note": "The real commit that added lessons to Wise. The defects were all reproduced later (docs/audit-2026-12-25.md); E12 and E13 are left out because their cause is in older code.",
+ "defects": [
+ {"id": "E1", "what": "a result review that could not run counts as a rejected draft: lessons get harmful +1 and a new lesson is learned"},
+ {"id": "E2", "what": "a model outage (any exception) counts as the assistant's failure: harmful +1 and a new lesson"},
+ {"id": "E3", "what": "a workflow the user cancelled counts as a failure: harmful +1 and a new lesson"},
+ {"id": "E4", "what": "a user correction does not take back the helpful +1 the lessons already got for that answer"},
+ {"id": "E5", "what": "add(): a new, unproven or untrusted lesson supersedes a proven or trusted one"},
+ {"id": "E6", "what": "judge(): every shown lesson gets credit or blame, whether it had anything to do with the outcome"},
+ {"id": "E7", "what": "tool errors never reach problems, so a run whose tool failed gives helpful +1"},
+ {"id": "E8", "what": "a draft that was rejected and then repaired still gives the lessons harmful +1"},
+ {"id": "E9", "what": "the look-back shows lessons without passing on their tainted / untrusted labels"},
+ {"id": "E10", "what": "the correction pattern has false positives (no problem, actually that's perfect) and misses, which now create lessons"},
+ {"id": "E11", "what": "background goal runs are matched and reflected on by the text 'Advance goal #N.', not by what the goal is about"},
+ {"id": "E14", "what": "maintain() only runs inside the habits branch: with habit learning off, lessons are never cleared out"},
+ {"id": "E15", "what": "a superseded lesson never comes back when its replacement turns out bad"}]}

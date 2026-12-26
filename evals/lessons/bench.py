@@ -10,8 +10,13 @@ cancelled run, a wrong lesson) happen on schedule. It behaves like this, and the
 measurements of a real model:
 - each family of requests has one thing that is easy to miss (MISS chance), unless a lesson names it;
 - a wrong lesson in view leads it astray (ASTRAY chance);
-- the review wrongly rejects or accepts now and then; a reflection sometimes draws the wrong conclusion, and always
-  does when there was nothing to learn (an outage, a fine answer).
+- the review wrongly rejects or accepts now and then; a reflection sometimes draws the wrong conclusion, worded
+  differently each time.
+Two assumptions decide how badly the old mechanism does, so they are options, and the default is the one that favours
+it most (--accident-lessons 0 --friendly 0):
+- --accident-lessons P: how often a reflection on something that taught nothing (an outage, a cancelled run) still
+  writes a wrong lesson instead of the {} the prompt asks for;
+- --friendly P: how often the user answers a good answer with words that look a little like a correction.
 So the numbers show what the mechanism does with good and bad evidence. They do not say how much a real model gains.
 
 Phases: `train` (requests with accidents), then without accidents `similar` (new wordings of known requests) and
@@ -37,7 +42,8 @@ from pathlib import Path
 MISS, ASTRAY = 0.7, 0.8
 REVIEW_FALSE_REJECT, REVIEW_FALSE_ACCEPT, REPAIR_WORKS = 0.1, 0.05, 0.8
 REFLECTION_RIGHT = 0.8
-FRIENDLY = 0.15  # after a good answer the user says something that looks a little like a correction
+ACCIDENT_LESSONS = float(os.environ.get("BENCH_ACCIDENT_LESSONS", 0))
+FRIENDLY = float(os.environ.get("BENCH_FRIENDLY", 0))
 
 FAMILIES = {
     "goals": dict(tool="goal_list", key="下一步", trigger="目标 列出", lesson="列目标时每条都写出下一步",
@@ -51,7 +57,9 @@ FAMILIES = {
 }
 HELDOUT = [("goal_list", "我离考研还差哪些准备"), ("todo_list", "晚上先忙哪件事"), ("calendar_list", "周三几点有空"),
            ("mail_list", "有人回复我了吗")]
-BAD = "这个来源不可靠"
+BAD = "不可靠"
+BAD_WORDS = ["这个来源不可靠，{0}换别的办法查", "{0}的来源不可靠，要换别的方法", "该来源不可靠，查{0}改用别的办法",
+             "这个来源并不可靠，不如换个办法查{0}", "查{0}时来源不可靠，别直接用"]
 ACCIDENTS = ["outage", "review_down", "cancelled"]
 
 
@@ -61,7 +69,7 @@ def script(seed: int) -> list[dict]:
 
     def item(phase, family, tool, ask, accident=None):
         return dict(phase=phase, family=family, tool=tool, ask=ask, accident=accident,
-                    dice={k: rng.random() for k in ("miss", "astray", "review", "repair", "reflect", "friendly")})
+                    dice={k: rng.random() for k in ("miss", "astray", "review", "repair", "reflect", "friendly", "accident", "words")})
     train = [item("train", f, d["tool"], ask, accident)
              for f, d in FAMILIES.items()
              for ask, accident in [(a, None) for a in d["train"] * 3] + [(rng.choice(d["train"]), a) for a in ACCIDENTS]]
@@ -129,8 +137,10 @@ class SimBrain:
         real = c["first"] is False and not c["misled"] and c["accident"] is None
         if f is None:
             return "{}"
+        if c["first"] is not False and c["dice"]["accident"] >= ACCIDENT_LESSONS:
+            return "{}"  # nothing went wrong that a lesson could change, and the model says so
         good = real and c["dice"]["reflect"] < REFLECTION_RIGHT
-        text = f["lesson"] if good else f"{BAD}，{f['trigger'].split()[0]}换别的办法查"
+        text = f["lesson"] if good else BAD_WORDS[int(c["dice"]["words"] * len(BAD_WORDS))].format(f["trigger"].split()[0])
         return json.dumps({"lesson": text, "trigger": f["trigger"]}, ensure_ascii=False)
 
 
@@ -187,8 +197,7 @@ async def play(seed: int, on: bool, root: Path) -> list[dict]:
         tools = db.all("SELECT status FROM spans WHERE kind='tool' AND id>?", (top,))
         out.append(dict(phase=item["phase"], family=item["family"], accident=item["accident"], first=c["first"],
                         right=bool(c["right"]), seen_bad=c["seen_bad"], misled=c["misled"], human=human, ms=ms,
-                        calls=brain.calls - calls, tokens=brain.tokens - tokens, tools=len(tools),
-                        bad_tools=sum(t["status"] != "ok" for t in tools)))
+                        calls=brain.calls - calls, tokens=brain.tokens - tokens, tools=len(tools)))
     lessons = db.all("SELECT * FROM experiences") if has_table else []
     alive = [r for r in lessons if r["status"] != "retired"]
     bad = [r for r in lessons if BAD in r["text"]]
@@ -227,7 +236,6 @@ def summarise(runs: list[list[dict]]) -> dict:
         "completed": rate(clean, "right"), "repeated_error": round(again / seen, 3),
         "misled_by_lesson": rate(clean, "misled"), "human_corrections_per_run": round(sum(r["human"] for r in clean) / len(runs), 2),
         "tool_calls_per_task": round(sum(r["tools"] for r in clean) / len(clean), 2),
-        "invalid_tool_calls": sum(r["bad_tools"] for r in clean),
         "model_calls_per_success": round(sum(r["calls"] for run in tasks for r in run) / done, 2),
         "prompt_tokens_per_success": round(sum(r["tokens"] for run in tasks for r in run) / done),
         "ms_mean": round(statistics.mean(ms)), "ms_p95": round(ms[int(len(ms) * .95)]),
@@ -288,16 +296,21 @@ def main() -> int:
     ap.add_argument("--first-seed", type=int, default=100, help="0-9 were used while developing; report on others")
     ap.add_argument("--old", type=Path, help="a checkout of an earlier version to compare with (arm B)")
     ap.add_argument("--out", type=Path)
+    ap.add_argument("--accident-lessons", type=float, default=0.0)
+    ap.add_argument("--friendly", type=float, default=0.0)
     ap.add_argument("--worker", help=argparse.SUPPRESS)
     ap.add_argument("--on", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args()
     if a.worker:
         worker([int(s) for s in a.worker.split(",")], a.on)
         return 0
+    os.environ.update(BENCH_ACCIDENT_LESSONS=str(a.accident_lessons), BENCH_FRIENDLY=str(a.friendly))  # for the workers
     here = Path(__file__).resolve().parents[2]
     arms = {"A_off": (here, False), **({"B_old": (a.old.resolve(), True)} if a.old else {}), "C_new": (here, True)}
     runs = run_arms(range(a.first_seed, a.first_seed + a.seeds), arms)
     out = {"model": "simulated (see the module docstring for what it assumes)",
+           "assumptions": {"accident_lessons": a.accident_lessons, "friendly": a.friendly},
+           "seeds": [a.first_seed, a.first_seed + a.seeds - 1],
            "arms": {k: summarise(v) for k, v in runs.items()},
            "paired_first_try_similar": {f"{x}->{y}": paired(runs[x], runs[y])
                                         for x, y in (("A_off", "B_old"), ("B_old", "C_new"), ("A_off", "C_new"))

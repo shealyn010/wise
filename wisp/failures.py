@@ -39,9 +39,9 @@ def cause_of(problem: str) -> str:
     return getattr(problem, "cause", INTERNAL)
 
 
-def from_text(text: str, otherwise: str) -> Problem:
-    """A problem the model described in its own words (a failed plan step): an outage if it reads like one."""
-    return Problem(text, ENVIRONMENT if _ENVIRONMENT.search(text) else otherwise)
+def from_text(text: str, otherwise: str, reason: str | None = None) -> Problem:
+    """A problem described in words: an outage if `reason` (default: all of the text) reads like one."""
+    return Problem(text, ENVIRONMENT if _ENVIRONMENT.search(text if reason is None else reason) else otherwise)
 
 
 def from_exception(e: BaseException, text: str) -> Problem:

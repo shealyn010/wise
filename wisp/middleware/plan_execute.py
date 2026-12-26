@@ -44,7 +44,8 @@ class PlanAndExecute(Middleware):
         if planning.wants_replan(ctx.plan, ctx.steps):
             failed = [s for s in ctx.plan.steps if s["status"] == "failed"]
             ctx.problems.extend(failures.from_text(f"plan step failed: {s['title']}"
-                                                   + (f" ({s['note']})" if s["note"] else ""), failures.PLANNING)
+                                                   + (f" ({s['note']})" if s["note"] else ""), failures.PLANNING,
+                                                   reason=s["note"])  # "整理网络安全岗位" is a title, not an outage
                                 for s in failed)
             if not failed:
                 ctx.problems.append(failures.Problem(f"no progress on the plan for {planning.STALL} steps",

@@ -20,7 +20,8 @@ Here:
   kind of failure end a lesson too. This is still correlation: whether lessons help at all
   is measured by running the same tasks with and without them (evals/lessons).
 - FORGET. Retired lessons stay in the table with the reason: replaced by a better one about the same thing, kept not
-  helping, not used for STALE_DAYS, or over ACTIVE_MAX. When a replacement fails, what it replaced comes back.
+  helping, not used for STALE_DAYS, over ACTIVE_MAX, or removed by the user. When a replacement fails or is removed,
+  what it replaced comes back.
 
 Safety: lessons use the same filter as habits (no links, addresses, credentials or actions like send/pay/delete),
 are advice that never overrides the user's instructions or the Sentinel, and a lesson written after the run read
@@ -51,6 +52,9 @@ SENT_BACK = 3  # reviewed answers in a row whose first draft was sent back, with
 PROMOTE_AFTER = 2  # checked successes that make a candidate active
 LIVE = ("candidate", "active")
 NOT_HELPING = "kept not helping"
+REMOVED = "removed by you"
+# "Don't ever do that again" is a wish about the future (habits.py learns it), not a sign the last answer was wrong.
+WISH = re.compile(r"^(别再|不要再)")
 
 REFLECT_PROMPT = """SELF-REFLECTION. You are an assistant reviewing one of your own attempts that went wrong (see
 "What went wrong"). Write ONE lesson for the next similar request: a concrete, general instruction about approach,
@@ -130,19 +134,21 @@ def retrieve(db, request: str, k: int = TOP_K) -> list[dict]:
             scored.append((sim * quality(r), r))
     scored.sort(key=lambda x: -x[0])
     active = [r for _, r in scored if r["status"] == "active"][:k]
-    trial = next((r for _, r in scored if r["status"] == "candidate" and not any(
-        same_thing(r, a) or (overlap(r["trigger"], a["trigger"]) >= SUPERSEDE and working(db, a)) for a in active)), None)
+    trial = next((r for _, r in scored if r["status"] == "candidate" and not any(blocks(db, a, r) for a in active)), None)
     if trial is None:
         return active
-    chosen = active[:k - 1] + [trial]
+    # Another wording of an active lesson takes its place for this request, so the result says something about one.
+    chosen = [a for a in active if not same_thing(trial, a)][:k - 1] + [trial]
     return [r for _, r in scored if any(r is c for c in chosen)]
 
 
-def working(db, r: dict) -> bool:
-    """The last answer that was reviewed with this lesson in view passed at the first try."""
+def blocks(db, active: dict, trial: dict) -> bool:
+    """Whether an active lesson keeps a trial one waiting: judged by the last reviewed answer it was in view for."""
     last = db.one("SELECT result FROM experience_uses WHERE experience_id=? AND result IN "
-                  "('checked','repaired','failed','corrected') ORDER BY id DESC LIMIT 1", (r["id"],))
-    return last is not None and last["result"] == "checked"
+                  "('checked','repaired','failed','corrected') ORDER BY id DESC LIMIT 1", (active["id"],))
+    if last is not None and last["result"] != "checked":
+        return False  # it just failed: try something else
+    return same_thing(trial, active) or (last is not None and overlap(trial["trigger"], active["trigger"]) >= SUPERSEDE)
 
 
 def block(rows: list[dict]) -> str:
@@ -190,13 +196,16 @@ def assess(ctx, outcome: str) -> tuple[str, list[failures.Problem]]:
 
     checked    an independent check (the result review) passed the first draft
     unchecked  nothing went wrong, but nobody looked either
-    repaired   something went wrong and the final answer passed the review
+    repaired   something went wrong, and no review rejected the final answer
     failed     it went wrong in a way the assistant could have avoided
     outside    it went wrong for reasons no lesson could change (outage, refusal, cancelled)
     asked      the run stopped to ask the user: neither yet"""
     if outcome == "asked":
         return "asked", []
-    problems = list(getattr(ctx, "problems", []) or []) + list((getattr(ctx, "tool_failures", None) or {}).values())
+    noted = list(getattr(ctx, "problems", []) or [])
+    if outcome != "ok" and noted and failures.cause_of(noted[-1]) not in failures.LEARNABLE:
+        return "outside", []  # it broke off (outage, cancelled, a bug): earlier slips never got a chance to be fixed
+    problems = noted + list((getattr(ctx, "tool_failures", None) or {}).values())
     if getattr(ctx, "loop_stop", False):
         problems.append(failures.Problem("kept repeating the same tool call with the same result until it was stopped",
                                          failures.PLANNING))
@@ -204,14 +213,15 @@ def assess(ctx, outcome: str) -> tuple[str, list[failures.Problem]]:
     ours = [p for p in problems if failures.cause_of(p) in failures.LEARNABLE]
     if not problems:
         return ("checked" if outcome == "ok" and reviews == [True] else "unchecked"), []
-    if outcome == "ok" and reviews and reviews[-1]:
+    if outcome == "ok" and reviews and (reviews[-1] or (ours and reviews[-1] is None)):
         return "repaired", ours
     return ("failed" if ours else "outside"), ours
 
 
 def kind(r: dict) -> str:
-    """The kind of failure a lesson was written against; rows from before that was recorded were about answers."""
-    return r["cause"] or failures.ANSWER
+    """The kind of failure a lesson was written against. A user's correction and a rejected draft both say the answer
+    was wrong; so did everything from before the cause was recorded."""
+    return failures.ANSWER if r["cause"] in ("", failures.CORRECTION) else r["cause"]
 
 
 def judge(db, ctx, result: str, causes=(), message_id: int | None = None) -> None:
@@ -230,8 +240,12 @@ def judge(db, ctx, result: str, causes=(), message_id: int | None = None) -> Non
 
 def _credit(db, r: dict, credit: int, helpful: int = 0) -> None:
     """Add evidence for (1) or against (-1) a lesson, `helpful` taking back earlier credit; then see where it stands."""
-    db.update("experiences", r["id"], helpful=max(0, r["helpful"] + helpful + (credit > 0)),
-              harmful=r["harmful"] + (credit < 0))
+    now = max(0, r["helpful"] + helpful + (credit > 0))
+    db.update("experiences", r["id"], helpful=now, harmful=r["harmful"] + (credit < 0))
+    if r["status"] == "active" and now < PROMOTE_AFTER <= r["helpful"]:
+        # The successes that made it active turned out not to be: back on trial, and what it had replaced comes back.
+        db.update("experiences", r["id"], status="candidate", updated=db.clock.now())
+        bring_back(db, r["id"])
     settle(db, db.get("experiences", r["id"]))
 
 
@@ -243,7 +257,7 @@ def corrected(db, message_id: int) -> None:
         db.update("experience_uses", u["id"], result="corrected", credit=-1)
         if r is None:
             continue
-        blame = u["credit"] >= 0 and kind(r) in (failures.ANSWER, failures.CORRECTION)
+        blame = u["credit"] >= 0 and kind(r) == failures.ANSWER
         _credit(db, r, -1 if blame else 0, helpful=-1 if u["credit"] > 0 else 0)
 
 
@@ -273,14 +287,20 @@ def add(db, lesson: str, trigger: str, source: str, outcome: str, untrusted: boo
         cause: str = "") -> int | None:
     """Store a new lesson as a candidate. It takes the place of an older candidate about the same thing, unless that
     one is more trustworthy or already has a success; an active lesson is only replaced by a promoted one.
-    None: it is an old one word for word, live or already dropped for not helping. Storing it again would wipe its
-    record, and a wrong lesson that causes the very failure it is learned from would never go away."""
+    None: it is an old one word for word, live, dropped for not helping or removed by the user. In other words it is
+    stored, but takes over the failures (short of the limit): without that, a wrong lesson that causes the very
+    failure it is learned from would start afresh each time and never go away."""
     now = db.clock.now()
-    for r in db.all("SELECT * FROM experiences WHERE status!='retired' OR retired_reason=?", (NOT_HELPING,)):
-        if overlap(r["text"], lesson) >= REPEAT and overlap(r["trigger"], trigger) >= SUPERSEDE:
+    failed = 0
+    for r in db.all("SELECT * FROM experiences WHERE status!='retired' OR retired_reason IN (?,?)",
+                    (NOT_HELPING, REMOVED)):
+        text = overlap(r["text"], lesson)
+        if text >= REPEAT and overlap(r["trigger"], trigger) >= SUPERSEDE:
             return None
+        if text >= SUPERSEDE and (r["status"] == "candidate" or r["retired_reason"] == NOT_HELPING):
+            failed = max(failed, min(r["harmful"], TRIAL_LIMIT - 1))
     lid = db.insert("experiences", created=now, updated=now, last_used=None, text=lesson, trigger=trigger,
-                    source=source[:80], outcome=outcome[:40], uses=0, helpful=0, harmful=0, status="candidate",
+                    source=source[:80], outcome=outcome[:40], uses=0, helpful=0, harmful=failed, status="candidate",
                     untrusted=int(bool(untrusted)), tainted=int(bool(tainted)), retired_reason="", cause=cause)
     new = db.get("experiences", lid)
     for r in live(db):
@@ -293,11 +313,21 @@ def add(db, lesson: str, trigger: str, source: str, outcome: str, untrusted: boo
 def retire(db, r: dict, reason: str, by: int | None = None) -> None:
     db.update("experiences", r["id"], status="retired", updated=db.clock.now(), retired_reason=reason,
               retired_from=r["status"], superseded_by=by)
+    if reason in (NOT_HELPING, REMOVED):
+        bring_back(db, r["id"])
 
 
-def restore(db, r: dict) -> None:
+def bring_back(db, lid: int) -> None:
+    """What a lesson had replaced gets its place back."""
+    for old in db.all("SELECT * FROM experiences WHERE status='retired' AND superseded_by=?", (lid,)):
+        restore(db, old)
+
+
+def restore(db, r: dict, by_user: bool = False) -> None:
+    """Undo a retirement. The user's own decision also wipes the failures, or the next clean-up would undo it."""
     db.update("experiences", r["id"], status=r["retired_from"] or "candidate", updated=db.clock.now(),
-              last_used=db.clock.now(), retired_reason="", retired_from="", superseded_by=None)
+              last_used=db.clock.now(), retired_reason="", retired_from="", superseded_by=None,
+              harmful=0 if by_user else r["harmful"])
 
 
 def failing(db, r: dict) -> bool:
@@ -316,8 +346,6 @@ def settle(db, r: dict) -> bool:
         return False
     if failing(db, r):
         retire(db, r, NOT_HELPING)
-        for old in db.all("SELECT * FROM experiences WHERE status='retired' AND superseded_by=?", (r["id"],)):
-            restore(db, old)  # what it replaced gets its place back
         return True
     if r["status"] == "candidate" and r["helpful"] >= PROMOTE_AFTER and quality(r) > KEEP_QUALITY:
         db.update("experiences", r["id"], status="active", updated=db.clock.now())
@@ -386,7 +414,7 @@ def correction(db, thread_id: int, msg: dict) -> tuple[str, str, bool, bool] | N
     """When the user's message corrects the previous answer:
     (the request it answered, what went wrong, untrusted, tainted)."""
     text = (msg.get("content") or "").strip()
-    if not CORRECTION.search(text[:40]):
+    if not CORRECTION.search(text[:40]) or WISH.search(text):
         return None
     prev = db.one("SELECT * FROM messages WHERE thread_id=? AND id<? AND kind IN ('text','proactive') "
                   "ORDER BY id DESC LIMIT 1", (thread_id, msg["id"]))

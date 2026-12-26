@@ -14,13 +14,20 @@ import re
 
 from .guard import wrap_untrusted
 
-# "不是吧" and "no problem" open a friendly reply, not a correction.
+# The user says the last answer was wrong. Only the opening words count, and only when they are about the answer:
+# "不是吧", "no problem", "看错题怎么办" or "我的代码运行结果不对" open other kinds of messages. Better to miss a correction
+# than to invent one: experience.py scores lessons by this.
+_END = r"(?=[\s,，.。!！;；:：]|$)"
 CORRECTION = re.compile(
-    r"^(不对|不是(?!吧|很急|问题)|错了|又错|还是错|你?(搞|弄|说|写|算|理解|看|记)错|我是说|我说的是|我的意思是|应该是|别再|不要再)|"
-    r"(不是这个意思|我说的是|我是说|我的意思是|你(搞|弄|说|写|算|理解|看|记)错|(答案|回答|结果)(有误|不对|错))|"
-    r"^(no(?=[,.!]?\s|[,.!]?$)(?![,.!]?\s+(problem|worries|thanks|thank|need|rush|doubt|hurry))[,.!]?|nope|"
-    r"actually(?![,\s]+(that'?s|this is|it'?s)?\s*(perfect|great|good|fine|right|correct|nice|thanks))|"
-    r"i meant|that'?s (not (what|right|correct)|wrong|incorrect)|(it'?s |you'?re |this is )?(wrong|incorrect)\b)", re.I)
+    r"^(不对|不是(?!吧|很急|问题)|错了|又错|还是错|不太对|(搞|弄)错了" + _END + r"|我说的是|我是说|我的意思是|应该是(?!.{0,12}吧)|别再|不要再|"
+    r"这(个|样)?(不对|错了|有误|是错的)|你(的|说的|答的|写的|算的|给的)?(答案|回答|结果)?(不对|有误|错了|是错的)|"
+    r"你(搞|弄|说|写|算|答|理解|看|记)错|(这个|上面的)?(答案|回答|结果|时间|日期|地点|数字|金额|价格|城市|地址|人名)(有误|不对|错了?" + _END + r"|是错的))|"
+    r"(不是这个意思|我说的是|我是说|我的意思是|你(搞|弄|说|写|算|答|理解|看|记)错)|"
+    r"^(no(?=[,.!]?\s|[,.!]?$)(?![,.!]?\s+(problem|worries|thanks|thank|need|rush|doubt|hurry|that'?s (all|it|fine|ok)))[,.!]?|nope|"
+    r"actually(?![,\s]+((that'?s|this is|it'?s)?\s*(perfect|great|good|fine|right|correct|nice|thanks)|"
+    r"(can|could|would|will|please|also|one more|do you|what|how)\b))|"
+    r"i meant|(that|this|it)('?s| is)(n'?t| not) (what|right|correct)|(that|this|it)('?s| is) (wrong|incorrect)\b|"
+    r"you('?re| are) (wrong|mistaken|incorrect)\b|you (got|have) (it|this|that) wrong|(wrong|incorrect)(?=[,.!:;]|$| answer))", re.I)
 MIN_SIGNALS = 3
 MAX_CANDIDATES = 3
 HABIT_CHARS = 120

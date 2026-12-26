@@ -12,8 +12,11 @@ def test_the_last_json_list_of_a_reply_is_the_findings():
 
 def test_every_case_is_a_change_with_its_truth_kept_apart():
     for case in run.CASES.iterdir():
-        truth = json.loads((case / "truth.json").read_text(encoding="utf-8"))["defects"]
+        spec = json.loads((case / "truth.json").read_text(encoding="utf-8"))
+        truth = spec["defects"]
         assert bool(truth) != (case.name == "clean")
+        if "commit" in spec:
+            continue  # exported from this repository's history
         before, after = ({p.name: p.read_text(encoding="utf-8") for p in (case / v).iterdir() if p.is_file()}
                          for v in ("before", "after"))
         assert any(before.get(n) != t for n, t in after.items())

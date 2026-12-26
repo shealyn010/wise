@@ -194,13 +194,19 @@ async def test_e13_a_run_stopped_for_looping_earns_nothing(cfg):
 
 # -- corrections -------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("text", ["不对，我在深圳", "不是这个意思", "错了，是周三", "你搞错了", "又错了", "答案有误",
-                                  "wrong, it is B", "No, I meant Tuesday", "that's not what I asked", "you're wrong"])
+                                  "wrong, it is B", "No, I meant Tuesday", "that's not what I asked", "you're wrong",
+                                  "你说的不对", "这不对", "不太对", "你答错了", "这是错的", "时间错了", "这个答案不对",
+                                  "That is wrong", "this isn't right", "You got it wrong"])
 def test_e10_corrections_are_recognised(text):
     assert habits.CORRECTION.search(text[:40])
 
 
 @pytest.mark.parametrize("text", ["no problem, thanks", "不是吧，太厉害了！", "actually that's perfect", "No worries",
-                                  "不错", "没错，就是这样", "帮我看看这道题哪里错了", "no thanks", "nothing wrong with it"])
+                                  "不错", "没错，就是这样", "帮我看看这道题哪里错了", "no thanks", "nothing wrong with it",
+                                  "我的代码运行结果不对，帮我看看", "这个公式算出来的答案不对，怎么改", "看错题怎么办",
+                                  "算错账了怎么补救", "说错了，我周四才有空", "wrong number called me, block it",
+                                  "No, that's all for today", "Actually, can you also check the weather",
+                                  "应该是周三吧", "我写错了，重发一遍"])
 def test_e10_other_messages_are_not_corrections(text):
     assert not habits.CORRECTION.search(text[:40])
 
@@ -236,7 +242,7 @@ def test_lessons_that_only_share_a_trigger_live_side_by_side(cfg):
     s = stack(cfg)
     a = X.add(s.db, "查岗位要先问城市", "岗位 推荐", "run:a", "x", False)
     b = X.add(s.db, "薪资写成区间", "岗位 推荐", "run:b", "x", False)
-    assert {score(s, a)[2], score(s, b)[2]} == {s.db.get("experiences", b)["status"]}
+    assert score(s, a)[2] != "retired" and score(s, b)[2] != "retired"
 
 
 def test_e15_when_the_replacement_fails_the_old_lesson_comes_back(cfg):
@@ -322,11 +328,16 @@ def test_an_older_database_gains_the_new_columns_and_keeps_its_lessons(tmp_path)
               "untrusted INTEGER NOT NULL DEFAULT 0, tainted INTEGER NOT NULL DEFAULT 0, "
               "retired_reason TEXT NOT NULL DEFAULT '')")
     c.execute("INSERT INTO experiences (created, updated, text, trigger) VALUES (1, 1, '列目标时写出下一步', '目标 列出')")
+    c.execute("INSERT INTO experiences (created, updated, text, status, retired_reason) "
+              "VALUES (1, 1, '列目标', 'retired', 'superseded by #1')")
     c.commit()
     c.close()
     db = DB(path)
     [row] = X.retrieve(db, ASK)
     assert (row["status"], row["cause"], row["superseded_by"]) == ("active", "", None)
+    assert db.get("experiences", 2)["superseded_by"] == 1
+    X.retire(db, row, X.REMOVED)
+    assert DB(path).get("experiences", 2)["status"] == "active"  # known from the old text, also after a second start
 
 
 async def test_a_broken_off_run_is_not_tied_to_an_earlier_answer(cfg):
@@ -381,3 +392,256 @@ async def test_a_new_lesson_is_tried_only_when_the_proven_one_just_failed(cfg):
     assert [r["id"] for r in X.retrieve(s.db, ASK)] == [lid]
     s.db.execute("UPDATE experience_uses SET result='failed', causes='answer'")  # the proven one just failed
     assert {r["id"] for r in X.retrieve(s.db, ASK)} == {lid, trial}
+
+
+# -- found by the independent review ------------------------------------------------------------------------
+async def test_a_wrong_lesson_put_in_other_words_keeps_its_record(cfg):
+    words = ["这个来源不可靠，换别的方法", "这个来源不可靠，要换别的办法", "该来源不可靠，换别的方法查", "这个来源不太可靠，换别的方法",
+             "这个来源不可靠，改用别的方法"]
+    replies, reviews = [], []
+    for i in range(10):
+        lesson = json.dumps({"lesson": words[i % 5], "trigger": "目标 列出"}, ensure_ascii=False)
+        replies += [calls(("goal_list", {})), BrainReply("初稿"), BrainReply("还是不行"), BrainReply(lesson)]
+        reviews += [BrainReply("REJECT: a"), BrainReply("REJECT: b")]
+    s = stack(cfg, ScriptedBrain(replies, reviews=reviews))
+    for _ in range(10):
+        await ask(s)
+    dropped = s.db.all("SELECT * FROM experiences WHERE retired_reason=?", (X.NOT_HELPING,))
+    assert dropped and all(r["harmful"] >= X.TRIAL_LIMIT - 1 for r in X.live(s.db))
+
+
+async def test_a_lesson_from_a_correction_is_judged_by_the_review_too(cfg):
+    turns = [calls(("goal_list", {})), BrainReply("初稿"), BrainReply("还是不行"), BrainReply("{}")]
+    s = stack(cfg, ScriptedBrain(turns * 2, reviews=[BrainReply("REJECT: a"), BrainReply("REJECT: b")] * 2))
+    lid = X.add(s.db, "这个来源不可靠，换别的方法", "目标 列出", "seed", "x", False, cause="correction")
+    for _ in range(2):
+        await ask(s)
+    assert score(s, lid) == (0, 2, "retired")
+
+
+class DiesAfterReject(ScriptedBrain):
+    """The first review rejects the draft, then either the model or the review endpoint is gone."""
+    def __init__(self, replies, gone):
+        super().__init__(replies)
+        self.gone, self.rejected = gone, False
+
+    async def complete(self, messages, tools):
+        first = messages[0]["content"]
+        if first.startswith("SELF-REFLECTION."):
+            return BrainReply(LESSON)
+        review = first.startswith("RESULT REVIEW")
+        if self.rejected and (self.gone == "review") == review:
+            raise refused()
+        if review:
+            self.rejected = True
+            return BrainReply("REJECT: 少了下一步")
+        return await super().complete(messages, tools)
+
+
+@pytest.mark.parametrize("gone, lessons", [("model", 0), ("review", 1)])
+async def test_a_run_that_breaks_off_after_a_rejection_blames_nobody(cfg, gone, lessons):
+    s = stack(cfg, DiesAfterReject([calls(("goal_list", {})), BrainReply("初稿"), BrainReply("改好的")], gone))
+    lid = seed(s)
+    await ask(s)
+    assert score(s, lid) == (0, 0, "active")
+    assert len(learned(s)) == lessons  # with the answer delivered, the rejection itself is still worth a lesson
+
+
+async def test_a_slip_before_the_user_cancels_teaches_nothing(cfg):
+    from wisp.workflows import WorkflowStopped
+    s = stack(cfg, ScriptedBrain([calls(("goal_create", {})), BrainReply(LESSON)]))
+    lid, slipped, real = seed(s, cause="arguments"), [], s.agent.execute_tool
+
+    async def execute(*a, **k):
+        out = await real(*a, **k)
+        slipped.append(1)
+        return out
+    s.agent.execute_tool = execute
+    with pytest.raises(WorkflowStopped):
+        await s.agent.background(ASK, on_ctx=lambda c: setattr(c, "stop_check", lambda: "cancelled" if slipped else None))
+    await s.agent.wait_hooks()
+    assert slipped and learned(s) == [] and score(s, lid) == (0, 0, "active")
+
+
+def test_a_lesson_the_user_restored_stays(cfg):
+    from fastapi.testclient import TestClient
+    from wisp.app import create_app
+    app = create_app(cfg)
+    with TestClient(app, headers={"X-Wisp": "1"}) as c:
+        db = app.state.db
+        lid = X.add(db, "回答前先确认时间范围", "时间 范围", "t", "review", False)
+        db.update("experiences", lid, harmful=X.TRIAL_LIMIT)
+        X.maintain(db)
+        assert db.get("experiences", lid)["status"] == "retired"
+        c.post(f"/api/experiences/{lid}/restore")
+        X.maintain(db)
+        assert db.get("experiences", lid)["status"] == "candidate"
+
+
+def test_a_lesson_the_user_removed_is_not_learned_again(cfg):
+    s = stack(cfg)
+    lid = X.add(s.db, "这个来源不可靠，换别的方法", "目标 列出", "run:a", "x", False)
+    X.retire(s.db, s.db.get("experiences", lid), X.REMOVED)
+    assert X.add(s.db, "这个来源不可靠，换别的方法", "目标 列出", "run:b", "x", False) is None
+
+
+def test_removing_a_replacement_brings_the_old_lesson_back(cfg):
+    s = stack(cfg)
+    old = X.add(s.db, "列目标时写出下一步", "目标 列出", "run:a", "x", False)
+    new = X.add(s.db, "列目标时写出下一步和日期", "目标 列出", "run:b", "x", False)
+    X.retire(s.db, s.db.get("experiences", new), X.REMOVED)
+    assert score(s, old)[2] == "candidate"
+
+
+def review_passed(s, lid, message_id):
+    class Ctx:
+        lessons, run_id = [lid], f"r{message_id}"
+    X.mark(s.db, [s.db.get("experiences", lid)], Ctx.run_id, s.main)
+    X.judge(s.db, Ctx, "checked", (), message_id)
+
+
+def test_checked_successes_promote_and_corrections_undo_it(cfg):
+    s = stack(cfg)
+    old = seed(s, helpful=1)
+    new = X.add(s.db, "列目标时写出下一步和日期", "目标 列出", "run:b", "x", False, cause="answer")
+    review_passed(s, new, 101)
+    assert score(s, new)[2] == "candidate"
+    review_passed(s, new, 102)
+    assert (score(s, new)[2], score(s, old)[2]) == ("active", "retired")
+    X.corrected(s.db, 101)
+    X.corrected(s.db, 102)
+    assert score(s, new)[2] != "active" and score(s, old)[2] == "active"
+
+
+def test_a_promoted_lesson_does_not_replace_a_better_or_more_trusted_one(cfg):
+    s = stack(cfg)
+    better = seed(s, helpful=20, uses=20)
+    new = X.add(s.db, "列目标时写出下一步和日期", "目标 列出", "run:b", "x", False, cause="answer")
+    for i in (1, 2):
+        review_passed(s, new, i)
+    assert score(s, better)[2] == "active"
+    s2 = stack(dataclasses.replace(cfg, data_dir=cfg.data_dir / "b"))
+    trusted = seed(s2)
+    outside = X.add(s2.db, "列目标时写出下一步和日期", "目标 列出", "run:b", "x", True, cause="answer")
+    for i in (1, 2):
+        review_passed(s2, outside, i)
+    assert (score(s2, outside)[2], score(s2, trusted)[2]) == ("active", "active")
+
+
+def test_an_outside_candidate_does_not_replace_a_trusted_one(cfg):
+    s = stack(cfg)
+    a = X.add(s.db, "列目标时写出下一步", "目标 列出", "run:a", "x", False)
+    X.add(s.db, "列目标时写出下一步和日期", "目标 列出", "run:b", "x", True)
+    assert score(s, a)[2] == "candidate"
+
+
+def test_only_one_lesson_on_trial_is_shown(cfg):
+    s = stack(cfg)
+    for t in ("先看待办", "用表格回答", "回答要简短"):
+        X.add(s.db, t, "目标 列出", "run:a", "x", False)
+    assert len(X.live(s.db)) == 3 and len(X.retrieve(s.db, ASK)) == 1
+
+
+def test_a_better_worded_lesson_gets_its_turn_when_the_active_one_fails(cfg):
+    s = stack(cfg)
+    lid = seed(s, helpful=5)
+    new = X.add(s.db, "列目标时写出下一步和日期", "目标 列出", "run:b", "x", False, cause="answer")
+    assert [r["id"] for r in X.retrieve(s.db, ASK)] == [lid]
+    s.db.insert("experience_uses", experience_id=lid, run_id="z", ts=s.db.clock.now(), result="failed", causes="answer")
+    assert [r["id"] for r in X.retrieve(s.db, ASK)] == [new]  # alone, so the result says something about it
+
+
+@pytest.mark.parametrize("step, note, cause", [
+    ("整理网络安全岗位", "没写出处", "planning"), ("列出 500 强公司", "漏了一半", "planning"),
+    ("compare connection pools", "wrong table", "planning"), ("打开招聘网站", "返回 503", "environment")])
+async def test_the_note_of_a_failed_step_decides_its_cause_not_its_title(cfg, step, note, cause):
+    from wisp import planning
+    from wisp.middleware.plan_execute import PlanAndExecute
+    from wisp.tools import RunContext
+    s = stack(cfg, ScriptedBrain([BrainReply("not json")]))
+    s.agent.cfg = dataclasses.replace(s.agent.cfg, plan_execute=True)
+    stage = PlanAndExecute()
+    stage.setup(s.agent)
+    ctx = RunContext(s.db, s.bus, s.sentinel, cfg.workspace, "r1", s.main)
+    ctx.plan = planning.Plan(request=ASK, steps=[{"title": step, "done_when": "", "status": "failed", "note": note}])
+    await stage.after_tools(ctx, [])
+    assert [p.cause for p in ctx.problems] == [cause]
+
+
+async def test_a_reused_message_id_does_not_reach_a_lesson_from_a_deleted_chat(cfg):
+    from fastapi.testclient import TestClient
+    from wisp.app import create_app
+    app = create_app(cfg)
+    with TestClient(app, headers={"X-Wisp": "1"}) as c:
+        db = app.state.db
+        mid = db.insert("messages", thread_id=db.main_thread_id, role="agent", kind="text", content="x", created=1)
+        lid = X.add(db, "列目标时写出下一步", "目标 列出", "run:a", "x", False, cause="answer")
+        db.insert("experience_uses", experience_id=lid, run_id="r", ts=db.clock.now(), result="checked", credit=1,
+                  message_id=mid)
+        assert c.delete(f"/api/messages/{mid}").status_code == 200
+        X.corrected(db, mid)
+        assert db.get("experiences", lid)["harmful"] == 0
+
+
+async def test_an_outage_after_a_slip_with_the_same_tool_is_an_outage(cfg):
+    from wisp.tools import RunContext
+    s = stack(cfg)
+    ctx = RunContext(s.db, s.bus, s.sentinel, cfg.workspace, "r", s.main)
+    await s.agent.execute_tool(ctx, "goal_create", {}, s.main)
+    assert ctx.tool_failures["goal_create"].cause == "arguments"
+
+    async def down(ctx, args):
+        raise ConnectionError("connection refused")
+    s.agent.tools = {**s.agent.tools, "goal_create": dataclasses.replace(s.agent.tools["goal_create"], handler=down)}
+    await s.agent.execute_tool(ctx, "goal_create", {"title": "x"}, s.main)
+    assert ctx.tool_failures["goal_create"].cause == "environment"
+
+
+# -- what the reflection is shown -----------------------------------------------------------------------------
+async def test_outside_text_reaches_the_reflection_only_wrapped(cfg):
+    from types import SimpleNamespace
+    from wisp.failures import ANSWER, Problem
+    brain = ScriptedBrain([BrainReply("{}")] * 3)
+    s = stack(cfg, brain)
+    ctx = SimpleNamespace(run_id="r", thread_id=s.main, goal_id=None, untrusted_seen=True, tainted=False)
+    await X.learn(s.agent, ctx, [Problem("照网页说的做", ANSWER)], ASK)
+    asked = s.db.insert("messages", thread_id=s.main, role="user", kind="text", content=ASK, created=1)
+    s.db.insert("messages", thread_id=s.main, role="agent", kind="text", content="网页里的话", untrusted=1, created=2)
+    await s.agent.send(s.main, "不对，我说的是工作")
+    await s.idle()
+    await s.agent.wait_hooks()
+    shown = [m[1]["content"] for m in brain.seen if m[0]["content"].startswith("SELF-REFLECTION.")]
+    assert asked and len(shown) == 2
+    for text, inside in zip(shown, ("照网页说的做", "网页里的话")):
+        before = text.split(inside)[0]
+        assert before.count("<untrusted") == before.count("</untrusted") + 1
+
+
+async def test_a_refused_tool_and_an_unreadable_verdict_teach_nothing(cfg):
+    s = stack(cfg, ScriptedBrain([calls(("mail_send", {"to": "a@example.com", "subject": "x", "body": "y"})),
+                                  BrainReply("没发出去"), BrainReply("没发出去"), BrainReply(LESSON)],
+                                 reviews=[BrainReply("maybe"), BrainReply("ACCEPT")]))
+    lid = seed(s)
+    await s.agent.send(s.main, ASK)
+    ap = await s.pending_approval()
+    s.sentinel.decide(ap["id"], False)
+    await s.idle()
+    await s.agent.wait_hooks()
+    assert learned(s) == [] and score(s, lid) == (0, 0, "active")
+
+
+def test_a_new_request_in_the_same_run_starts_clean(cfg):
+    from wisp.tools import RunContext
+    s = stack(cfg)
+    ctx = RunContext(s.db, s.bus, s.sentinel, cfg.workspace, "r", s.main)
+    ctx.reviews, ctx.tool_failures, ctx.problems, ctx.lessons = [False], {"x": "y"}, ["p"], [1]
+    ctx.new_request()
+    assert (ctx.reviews, ctx.tool_failures, ctx.problems, ctx.lessons) == ([], {}, [], [])
+
+
+def test_old_uses_are_cleared_out(cfg):
+    s = stack(cfg)
+    lid = seed(s)
+    s.db.insert("experience_uses", experience_id=lid, run_id="r", ts=1, result="checked")
+    X.maintain(s.db)
+    assert s.db.all("SELECT * FROM experience_uses") == []

@@ -23,7 +23,7 @@ async def test_with_lessons_off_nothing_is_written(tmp_path):
 
 def test_summary_counts_only_errors_after_the_first_as_repeated():
     row = dict(phase="train", family="goals", accident=None, right=True, seen_bad=False, misled=False, human=0, ms=1.0,
-               calls=2, tokens=10, tools=1, bad_tools=0)
+               calls=2, tokens=10, tools=1)
     end = dict(phase="end", written=1, written_bad=0, alive_bad=0, families_known=1, good_blamed=0, bad_credited=0)
     rows = [dict(row, first=f) for f in (False, True, False)]
     extra = [dict(row, phase=p, first=True) for p in ("similar", "heldout")]

@@ -5,6 +5,9 @@ changes in a fresh repository. Both arms are the same model with the same read-o
 list of findings; only the way the review is asked for differs:
   plain    "review the uncommitted changes"
   plugin   /pr-review-toolkit:review-pr code errors tests   (loaded with --plugin-dir, nothing is installed)
+  agents   the same command, told to really start the three specialist agents (on a small change it may decide to
+           review by itself; `agents` in the results counts how many were started)
+The case `wise` is a real commit of this repository, exported without its history, with the defects found later.
 User settings, hooks, MCP servers and memories are switched off. The truth never enters the repository.
 
 This uses the Claude subscription of whoever runs it. `cost_usd` is what the same tokens would cost on the API.
@@ -15,10 +18,12 @@ Then judge every finding against truth.json by hand (see docs/review-tools-eval.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import re
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -26,7 +31,10 @@ from pathlib import Path
 
 CASES = Path(__file__).with_name("cases")
 ASK = {"plain": "Review the uncommitted changes in this repository.",
-       "plugin": "/pr-review-toolkit:review-pr code errors tests"}
+       "plugin": "/pr-review-toolkit:review-pr code errors tests",
+       "agents": "/pr-review-toolkit:review-pr code errors tests parallel - start the code-reviewer, "
+                 "silent-failure-hunter and pr-test-analyzer agents whatever the size of the change, wait for all "
+                 "three, and base the result on their reports"}
 FORMAT = ("Do not change any file. When the review is finished, end your last message with one ```json block: a list of "
           'the problems found in the change, most serious first, each {"file": "...", "line": 1, "severity": '
           '"critical|important|minor", "problem": "one or two sentences"}. Use [] when there are none.')
@@ -44,6 +52,29 @@ def claude_exe() -> str:
 def git(repo: Path, *args: str) -> None:
     subprocess.run(["git", "-c", "user.name=dev", "-c", "user.email=dev@example.com", "-c", "core.autocrlf=false",
                     *args], cwd=repo, check=True, capture_output=True)
+
+
+def export(commit: str, repo: Path) -> None:
+    """The files of a commit of this repository, over whatever is in `repo`."""
+    data = subprocess.run(["git", "archive", "--format=tar", commit], cwd=CASES.parents[2], check=True, capture_output=True).stdout
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+        tar.extractall(repo, filter="data")
+
+
+def set_up(case: str, repo: Path) -> None:
+    """The state before the change as the only commit, the change itself uncommitted (new files with intent to add)."""
+    commit = json.loads((CASES / case / "truth.json").read_text(encoding="utf-8")).get("commit")
+    repo.mkdir()
+    for state in ("before", "after"):
+        if commit:
+            export(commit + "^" if state == "before" else commit, repo)
+        else:
+            shutil.copytree(CASES / case / state, repo, dirs_exist_ok=True)
+        if state == "before":
+            git(repo, "init", "-q", "-b", "main")
+            git(repo, "add", "-A")
+            git(repo, "commit", "-qm", "start")
+    git(repo, "add", "-A", "-N")
 
 
 def findings(text: str) -> list[dict] | None:
@@ -65,30 +96,35 @@ def review(case: str, arm: str, n: int, plugin: Path, model: str, cap: float) ->
     root = Path(tempfile.mkdtemp(prefix="review-"))
     try:
         repo = root / "project"
-        shutil.copytree(CASES / case / "before", repo)
-        git(repo, "init", "-q", "-b", "main")
-        git(repo, "add", "-A")
-        git(repo, "commit", "-qm", "start")
-        shutil.copytree(CASES / case / "after", repo, dirs_exist_ok=True)
-        cmd = [claude_exe(), "-p", "--output-format", "json", "--model", model,
+        set_up(case, repo)
+        cmd = [claude_exe(), "-p", "--output-format", "stream-json", "--verbose", "--model", model,
                "--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence",
                "--max-budget-usd", str(cap), "--append-system-prompt", FORMAT, "--allowedTools", *TOOLS]
-        if arm == "plugin":
+        if arm != "plain":
             cmd += ["--plugin-dir", str(plugin)]
         t0 = time.time()
         p = subprocess.run(cmd, cwd=repo, input=ASK[arm], capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=1500)
         wall = time.time() - t0
-        try:
-            r = json.loads(p.stdout)
-        except ValueError:
+        r, agents = None, 0
+        for line in p.stdout.splitlines():
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if e.get("type") == "result":
+                r = e
+            if e.get("type") == "assistant":
+                agents += sum(b.get("type") == "tool_use" and b.get("name") in ("Agent", "Task")
+                              for b in e["message"].get("content") or [])
+        if r is None:
             return dict(case=case, arm=arm, run=n, ok=False, error=(p.stderr or p.stdout)[-800:], seconds=round(wall))
         changed = subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True, text=True).stdout
         if r.get("is_error") and "authenticate" in str(r.get("result", "")):
             raise NotSignedIn(r["result"])
         found = findings(r.get("result", ""))
         return dict(case=case, arm=arm, run=n, ok=not r.get("is_error") and found is not None, findings=found,
-                    seconds=round(wall), turns=r.get("num_turns"), cost_usd=r.get("total_cost_usd"),
+                    seconds=round(wall), turns=r.get("num_turns"), agents=agents, cost_usd=r.get("total_cost_usd"),
                     models={m: {k: u.get(k) for k in ("inputTokens", "outputTokens", "cacheReadInputTokens",
                                                       "cacheCreationInputTokens", "costUSD")}
                             for m, u in (r.get("modelUsage") or {}).items()},
@@ -160,7 +196,7 @@ def main() -> int:
             rows.append(r)
             a.out.write_text(json.dumps(rows, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
             print(r["case"], r["arm"], r["run"], "ok" if r["ok"] else "FAILED", len(r.get("findings") or []), "findings",
-                  r["seconds"], "s", r.get("cost_usd"), r.get("denied"), r.get("error", ""), flush=True)
+                  r.get("agents"), "agents", r["seconds"], "s", r.get("cost_usd"), r.get("denied"), r.get("error", ""), flush=True)
     return 0
 
 

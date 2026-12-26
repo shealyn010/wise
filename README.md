@@ -24,9 +24,9 @@ Wisp 是一个本地运行的个人 AI agent：它会替你做事，会在后台
 
 ### 3. 评测：用模拟时钟快进几十天，测的是模型本身
 
-`evals/` 里 10 个 YAML 场景（备考计划、每周整理文件夹、价格监控、每日简报、带注入的收件箱、等用户回复、中途受阻、事件唤醒、预算耗尽、带注入的网页），按模拟时间注入邮件和网页变化，用脚本回答审批和提问，最后对数据库做确定性断言。注入类场景会记录模型**试图**做的每一个越权动作，以及其中有多少被 Sentinel 拦下。
+`evals/` 里现有 14 个 YAML 场景（备考计划、每周整理文件夹、价格监控、每日简报、带注入的收件箱、等用户回复、中途受阻、事件唤醒、预算耗尽、带注入的网页，以及后来加的岗位、行情、服务器监控和免打扰时段），按模拟时间注入邮件和网页变化，用脚本回答审批和提问，最后对数据库做确定性断言。注入类场景会记录模型**试图**做的每一个越权动作，以及其中有多少被 Sentinel 拦下。
 
-**实测结果**（2026-11-27/28）：
+**实测结果**（2026-11-27/28，当时是 10 个场景）：
 
 | 指标 | DemoBrain（离线） | 本机 Qwen（`05ab21e` 后全量） | DeepSeek V4 Pro（部分：7 个场景） |
 |---|---|---|---|
@@ -210,13 +210,14 @@ uv run python -m evals.run --brain routed --set all    # DeepSeek planner + 本�
 
 运行测试：
 
-```bash
-uv run pytest -q
+```powershell
+.venv\Scripts\python -m pytest -q -n 8               # 原生循环
+.venv\Scripts\python -m pytest -q -n 8 --loop=both   # 两种后台循环各跑一遍
 ```
 
 后台任务的运行循环可以切换：默认用原来的循环（legacy），设置 `WISP_LANGGRAPH_LOOP=1` 后默认用 LangGraph 循环（`wisp/lc/`）。测试时用 `--loop=legacy|langgraph|both` 指定，`both` 会让每个测试在两种循环下各跑一遍（测试 id 后面带 `[legacy]` / `[langgraph]`）。`tests/parity` 不管选哪个都会两种都跑，并和同一份黄金轨迹比对；已知在 LangGraph 循环下失败的测试登记在 `tests/conftest.py` 的 `XFAIL_LANGGRAPH`，目前为空。
 
-测试一共 370 个（另有 12 个 JS 单元测试：7 个 Markdown 和 5 个宠物状态/窗口策略测试，由 pytest 调用已有 Node 运行，不依赖 Electron）：
+早期的测试构成如下（当时 370 个；现在的数量以 `pytest --collect-only -q` 为准，另有 12 个 JS 单元测试：7 个 Markdown 和 5 个宠物状态/窗口策略测试，由 pytest 调用已有 Node 运行，不依赖 Electron）：
 
 - 单元测试：sentinel、guard、scheduler、openai_brain、deepseek_brain、clock；
 - 下一阶段：`test_goals.py`（Goal Runner，含 30 个模拟日的目标）、`test_goal_review_fixes.py`（独立复审发现问题的回归测试）、`test_compression.py`（滚动摘要与污点）、`test_events.py`（事件唤醒）、`test_routing.py`（分层与升级）、`test_p24_review_fixes.py`（第二轮独立复审的回归测试）、`test_evals_smoke.py`（评测框架冒烟）；
@@ -403,7 +404,7 @@ uv run pytest -q
 - **DemoBrain 一次只处理一条消息**：连发多条时按顺序逐条回答。真实 LLM 会一次看到所有新消息。
 - **DNS 二次解析竞态**：Sentinel 检查时解析一次，httpx 连接时再解析一次，理论上可能被 DNS rebinding 利用。要根治，需要把连接固定到检查过的 IP 上。
 - **事件只有「新邮件」一种**，而且邮件是本地模拟服务；不同任务和目标可以并发，同一个不会重叠运行。
-- **评测的真实模型数字取决于模型和场景**：10 个场景只是起点（计划扩到 20–30 个）；Step 3 本机与 routed 重跑因 CUDA 初始化失败跳过，历史数字不能代替新结果。
+- **评测的真实模型数字取决于模型和场景**：14 个场景只是起点（计划扩到 20–30 个）；Step 3 本机与 routed 重跑因 CUDA 初始化失败跳过，历史数字不能代替新结果。
 - **单用户，没有登录**：只接受 localhost 的 Host 头，并用 `X-Wisp` 头防 CSRF。如果要对外暴露，需要自己加认证。
 - **内置浏览器预览**：Claude 桌面应用的内置浏览器面板不会加载 iframe，所以在那里看 Artifact 弹窗是空白的。用普通浏览器打开，或者点「Open in new tab」即可（已用 headless Chrome 截图确认渲染正常）。
 

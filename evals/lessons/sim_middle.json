@@ -1,0 +1,111 @@
+{
+ "model": "simulated (see the module docstring for what it assumes)",
+ "assumptions": {
+  "accident_lessons": 0.5,
+  "friendly": 0.15
+ },
+ "seeds": [
+  200,
+  229
+ ],
+ "arms": {
+  "A_off": {
+   "runs": 30,
+   "tasks": 1440,
+   "first_try_train": 0.315,
+   "first_try_similar": 0.271,
+   "first_try_heldout": 1.0,
+   "completed": 0.833,
+   "repeated_error": 0.691,
+   "misled_by_lesson": 0.0,
+   "human_corrections_per_run": 6.63,
+   "tool_calls_per_task": 1.0,
+   "model_calls_per_success": 6.03,
+   "prompt_tokens_per_success": 7133,
+   "ms_mean": 75,
+   "ms_p95": 88,
+   "lessons_written_per_run": 0,
+   "wrong_lesson_share": 0.0,
+   "wrong_lessons_alive_per_run": 0,
+   "families_known_of_4": 0,
+   "blame_on_right_lessons_per_run": 0,
+   "credit_on_wrong_lessons_per_run": 0
+  },
+  "B_old": {
+   "runs": 30,
+   "tasks": 1440,
+   "first_try_train": 0.503,
+   "first_try_similar": 0.542,
+   "first_try_heldout": 1.0,
+   "completed": 0.889,
+   "repeated_error": 0.457,
+   "misled_by_lesson": 0.265,
+   "human_corrections_per_run": 4.5,
+   "tool_calls_per_task": 1.0,
+   "model_calls_per_success": 6.27,
+   "prompt_tokens_per_success": 6547,
+   "ms_mean": 84,
+   "ms_p95": 112,
+   "lessons_written_per_run": 36.07,
+   "wrong_lesson_share": 0.745,
+   "wrong_lessons_alive_per_run": 1.47,
+   "families_known_of_4": 2.37,
+   "blame_on_right_lessons_per_run": 8.17,
+   "credit_on_wrong_lessons_per_run": 1.23
+  },
+  "C_new": {
+   "runs": 30,
+   "tasks": 1440,
+   "first_try_train": 0.757,
+   "first_try_similar": 0.808,
+   "first_try_heldout": 1.0,
+   "completed": 0.939,
+   "repeated_error": 0.163,
+   "misled_by_lesson": 0.104,
+   "human_corrections_per_run": 2.5,
+   "tool_calls_per_task": 1.0,
+   "model_calls_per_success": 4.84,
+   "prompt_tokens_per_success": 5523,
+   "ms_mean": 82,
+   "ms_p95": 113,
+   "lessons_written_per_run": 9.57,
+   "wrong_lesson_share": 0.596,
+   "wrong_lessons_alive_per_run": 1.57,
+   "families_known_of_4": 3.33,
+   "blame_on_right_lessons_per_run": 3.23,
+   "credit_on_wrong_lessons_per_run": 0.57
+  }
+ },
+ "paired_first_try_similar": {
+  "A_off->B_old": {
+   "mean": 0.271,
+   "ci95": [
+    0.192,
+    0.354
+   ],
+   "better": 26,
+   "worse": 1,
+   "same": 3
+  },
+  "B_old->C_new": {
+   "mean": 0.267,
+   "ci95": [
+    0.192,
+    0.342
+   ],
+   "better": 25,
+   "worse": 2,
+   "same": 3
+  },
+  "A_off->C_new": {
+   "mean": 0.537,
+   "ci95": [
+    0.463,
+    0.613
+   ],
+   "better": 29,
+   "worse": 0,
+   "same": 1
+  }
+ }
+}
