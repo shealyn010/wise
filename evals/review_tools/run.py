@@ -13,7 +13,7 @@ User settings, hooks, MCP servers and memories are switched off. The truth never
 This uses the Claude subscription of whoever runs it. `cost_usd` is what the same tokens would cost on the API.
 
 Run:   python -m evals.review_tools.run --plugin DIR --out FILE [--cases quota,clean] [--arms plain,plugin] [--runs 2]
-Then judge every finding against truth.json by hand (see docs/review-tools-eval.md) and run with --score FILE.
+Then judge every finding against truth.json by hand (see docs/review-tools-eval.md) and run with --score FILE [--cases ...].
 """
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 CASES = Path(__file__).with_name("cases")
+SMALL = "quota,digest,runner,clean"
 ASK = {"plain": "Review the uncommitted changes in this repository.",
        "plugin": "/pr-review-toolkit:review-pr code errors tests",
        "agents": "/pr-review-toolkit:review-pr code errors tests parallel - start the code-reviewer, "
@@ -134,9 +135,10 @@ def review(case: str, arm: str, n: int, plugin: Path, model: str, cap: float) ->
         shutil.rmtree(root, ignore_errors=True)
 
 
-def score(path: Path) -> dict:
-    """`matches` of a run: for each finding the id of the defect it names, "valid" (real, not planted) or "false"."""
-    rows = json.loads(path.read_text(encoding="utf-8"))
+def score(path: Path, cases: list[str] | None = None) -> dict:
+    """`matches` of a run: for each finding the id of the defect it names, "valid" (real, not planted), "nit" (true but
+    trivial or hypothetical), "false", or "unchecked". Runs without matches must have failed."""
+    rows = [r for r in json.loads(path.read_text(encoding="utf-8")) if cases is None or r["case"] in cases]
     truth = {c.name: [d["id"] for d in json.loads((c / "truth.json").read_text(encoding="utf-8"))["defects"]]
              for c in CASES.iterdir() if c.is_dir()}
     out = {}
@@ -153,9 +155,10 @@ def score(path: Path) -> dict:
         out[arm] = dict(
             runs=len(mine), finished=len(good), defects_found=f"{hit}/{total}", recall=round(hit / total, 3) if total else None,
             all_defects_found=sum(set(truth[r["case"]]) <= set(r["matches"]) for r in good if truth[r["case"]]),
-            findings=len(labels), false_findings=labels.count("false"), extra_valid=labels.count("valid"),
-            precision=round(1 - labels.count("false") / len(labels), 3) if labels else None,
-            false_on_clean=sum(r["matches"].count("false") for r in good if not truth[r["case"]]),
+            findings=len(labels), extra_valid=labels.count("valid"), nits=labels.count("nit"),
+            false_findings=labels.count("false"), unchecked=labels.count("unchecked"),
+            findings_on_clean=sum(len(r["matches"]) for r in good if not truth[r["case"]]),
+            agents_started=sum(r.get("agents") or 0 for r in mine),
             cost_usd=round(spent, 3), cost_per_run=round(spent / len(mine), 3),
             cost_per_defect=round(spent / hit, 3) if hit else None, tokens=tokens,
             seconds_mean=round(sum(secs) / len(secs)), seconds_max=secs[-1])
@@ -166,7 +169,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--plugin", type=Path)
     ap.add_argument("--out", type=Path)
-    ap.add_argument("--cases", default="quota,digest,runner,clean")
+    ap.add_argument("--cases", default=SMALL)
     ap.add_argument("--arms", default="plain,plugin")
     ap.add_argument("--runs", type=int, default=1)
     ap.add_argument("--first-run", type=int, default=1)
@@ -176,7 +179,7 @@ def main() -> int:
     ap.add_argument("--score", type=Path)
     a = ap.parse_args()
     if a.score:
-        print(json.dumps(score(a.score), indent=1))
+        print(json.dumps(score(a.score, a.cases.split(",")), indent=1))
         return 0
     rows = json.loads(a.out.read_text(encoding="utf-8")) if a.out.exists() else []
     if any(not r["ok"] for r in rows):

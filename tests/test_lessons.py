@@ -645,3 +645,24 @@ def test_old_uses_are_cleared_out(cfg):
     s.db.insert("experience_uses", experience_id=lid, run_id="r", ts=1, result="checked")
     X.maintain(s.db)
     assert s.db.all("SELECT * FROM experience_uses") == []
+
+
+# -- found by the review comparison on the real commit (docs/review-tools-eval.md) -----------------------------
+async def test_a_failed_clean_up_does_not_stop_the_scheduler(cfg, monkeypatch):
+    s = stack(cfg)
+
+    def broken(db):
+        raise RuntimeError("disk full")
+    monkeypatch.setattr(X, "maintain", broken)
+    await s.scheduler.run_due()
+    assert "disk full" in s.db.one("SELECT summary FROM activity WHERE kind='error'")["summary"]
+
+
+async def test_background_hook_work_that_fails_is_logged(cfg):
+    s = stack(cfg)
+
+    async def broken():
+        raise RuntimeError("table is gone")
+    s.agent._later(broken())
+    await s.agent.wait_hooks()
+    assert "table is gone" in s.db.one("SELECT summary FROM activity WHERE kind='error'")["summary"]

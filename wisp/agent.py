@@ -185,8 +185,13 @@ class Agent:
         """Hook work that shouldn't hold up the run (a reflection call): tracked so it isn't garbage-collected."""
         task = asyncio.create_task(coro)
         self._hook_tasks.add(task)
-        task.add_done_callback(self._hook_tasks.discard)
+        task.add_done_callback(self._hook_done)
         return task
+
+    def _hook_done(self, task: asyncio.Task) -> None:
+        self._hook_tasks.discard(task)
+        if not task.cancelled() and (e := task.exception()):  # nobody awaits it: say so, or it is lost
+            self.db.log("error", f"Background work after a run failed: {type(e).__name__}: {e}")
 
     async def wait_hooks(self) -> None:
         while self._hook_tasks:

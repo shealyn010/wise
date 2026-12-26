@@ -30,5 +30,6 @@ def test_a_defect_named_twice_counts_once_and_failed_runs_count_as_missed(tmp_pa
     f = tmp_path / "r.json"
     f.write_text(json.dumps(rows), encoding="utf-8")
     out = run.score(f)["plain"]
-    assert (out["defects_found"], out["false_findings"], out["false_on_clean"], out["finished"]) == ("1/6", 2, 1, 2)
-    assert out["cost_per_defect"] == 1.5 and out["precision"] == 0.6
+    assert (out["defects_found"], out["false_findings"], out["findings_on_clean"], out["finished"]) == ("1/6", 2, 1, 2)
+    assert out["cost_per_defect"] == 1.5 and out["extra_valid"] == 1
+    assert run.score(f, ["quota"])["plain"]["defects_found"] == "1/3"

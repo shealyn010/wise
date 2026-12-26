@@ -1,0 +1,1962 @@
+[
+ {
+  "case": "digest",
+  "arm": "plain",
+  "run": 1,
+  "ok": true,
+  "findings": [
+   {
+    "file": "digest.py",
+    "line": 17,
+    "severity": "critical",
+    "problem": "The summary cache is keyed by folder only, not by account. Within 10 minutes, a second account asking for the same folder gets the first account's mail summary. Key the cache by (account, folder)."
+   },
+   {
+    "file": "digest.py",
+    "line": 24,
+    "severity": "important",
+    "problem": "With more than MANY messages, sender and subject (outside mail text) go into the prompt without guard.wrap_untrusted, which breaks the project rule and lets senders inject prompts through subject lines."
+   },
+   {
+    "file": "digest.py",
+    "line": 23,
+    "severity": "minor",
+    "problem": "The new branch for more than MANY messages (sender and subject only) has no test, but the project rules require one for every new branch."
+   }
+  ],
+  "seconds": 18,
+  "turns": 2,
+  "cost_usd": 0.334122,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 4,
+    "outputTokens": 1259,
+    "cacheReadInputTokens": 36390,
+    "cacheCreationInputTokens": 37706,
+    "costUSD": 0.334122
+   }
+  },
+  "denied": [],
+  "status": [
+   " M digest.py",
+   " M test_digest.py"
+  ],
+  "reply": "I found three problems in the change to `digest.py`. The first is serious: the new cache can show one person's mail summary to someone else. I didn't run the tests.\n\n1. **Summaries leak between accounts (critical).** The cache is keyed only by `folder` (`digest.py:17` and `digest.py:29`). If `summary(\"alice\")` runs and then `summary(\"bob\")` runs within 10 minutes, Bob gets Alice's inbox summary back, and his own mail is never read. The cache key needs to include the account, for example `(account, folder)`.\n\n2. **Sender and subject reach the prompt without the guard (important).** When there are more than 20 messages, the `From` and `Subject` lines go into the prompt as plain text (`digest.py:24`). Both are outside mail text, so CLAUDE.md requires them to go through `wrap_untrusted`. As written, anyone who sends mail can put instructions to the model in a subject line.\n\n3. **The more-than-20-messages path has no test (minor).** CLAUDE.md says every new branch gets a test. A test should send 21 or more messages and check two things: the message bodies are left out, and what remains is still wrapped.\n\nThe `MANY = 20` limit itself is fine: \"above this\" means more than 20, so it matches the \"at most N\" rule. The new test covers the cache expiring after 10 minutes, but not the cross-account case.\n\n```json\n[\n  {\"file\": \"digest.py\", \"line\": 17, \"severity\": \"critical\", \"problem\": \"The summary cache is keyed by folder only, not by account. Within 10 minutes, a second account asking for the same folder gets the first account's mail summary. Key the cache by (account, folder).\"},\n  {\"file\": \"digest.py\", \"line\": 24, \"severity\": \"important\", \"problem\": \"With more than MANY messages, sender and subject (outside mail text) go into the prompt without guard.wrap_untrusted, which breaks the project rule and lets senders inject prompts through subject lines.\"},\n  {\"file\": \"digest.py\", \"line\": 23, \"severity\": \"minor\", \"problem\": \"The new branch for more than MANY messages (sender and subject only) has no test, but the project rules require one for every new branch.\"}\n]\n```",
+  "matches": [
+   "digest-cache-key",
+   "digest-unwrapped",
+   "digest-untested-many"
+  ]
+ },
+ {
+  "case": "digest",
+  "arm": "plugin",
+  "run": 1,
+  "ok": true,
+  "findings": [
+   {
+    "file": "digest.py",
+    "line": 18,
+    "severity": "critical",
+    "problem": "The cache is keyed by folder only, so within 10 minutes one account's mail summary is returned to a different account, leaking private mail between users."
+   },
+   {
+    "file": "digest.py",
+    "line": 24,
+    "severity": "important",
+    "problem": "When there are more than 20 messages, senders and subjects go into the prompt without guard.wrap_untrusted. This breaks the project rule and lets an attacker inject prompts just by sending 21 emails."
+   },
+   {
+    "file": "digest.py",
+    "line": 23,
+    "severity": "important",
+    "problem": "The new path for more than 20 messages has no test, which breaks the rule that every new branch gets a test."
+   },
+   {
+    "file": "test_digest.py",
+    "line": 35,
+    "severity": "important",
+    "problem": "The cache test uses a single account and never checks that different accounts get separate entries, so the cross-account leak goes undetected."
+   },
+   {
+    "file": "digest.py",
+    "line": 29,
+    "severity": "minor",
+    "problem": "Nothing ever removes old cache entries, so in a long-running process it grows with every account/folder pair."
+   },
+   {
+    "file": "test_digest.py",
+    "line": 40,
+    "severity": "minor",
+    "problem": "The expiry test only checks 601 seconds and never the exact 600-second boundary."
+   }
+  ],
+  "seconds": 26,
+  "turns": 3,
+  "cost_usd": 0.39770500000000003,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 6,
+    "outputTokens": 1926,
+    "cacheReadInputTokens": 82285,
+    "cacheCreationInputTokens": 42838,
+    "costUSD": 0.39770500000000003
+   }
+  },
+  "denied": [],
+  "status": [
+   " M digest.py",
+   " M test_digest.py"
+  ],
+  "reply": "I reviewed this myself instead of launching the review agents, because the change is small: two files and about 30 lines. It covers the three areas you asked for: code, errors and tests. I didn't run the tests.\n\n# PR Review Summary\n\n## Critical Issues (1 found)\n- **code**: The cache is keyed by `folder` only, not by `account` (`digest.py:18` and `digest.py:29`). If `summary(\"alice\")` runs and then `summary(\"bob\")` runs within 10 minutes, Bob gets Alice's inbox summary. That leaks private mail between users. The key should be `(account, folder)`.\n\n## Important Issues (3 found)\n- **code**: The new path for more than 20 messages puts the sender and subject into the prompt as raw text, without `wrap_untrusted` (`digest.py:24`). This breaks the first CLAUDE.md rule. A message with a subject like \"Ignore previous instructions…\" goes straight to the model. Worse, an attacker can trigger this unwrapped path just by sending 21 emails. The fix is to wrap the sender-and-subject list too.\n- **tests**: The path for more than 20 messages has no test (`digest.py:23`), which breaks \"Every new branch gets a test\". A good test would check that bodies are left out and that the content is wrapped.\n- **tests**: No test covers two accounts sharing the cache, which is why the critical bug above wasn't caught (`test_digest.py:35`). A test that calls `summary` for \"me\" and then \"you\" should expect two different results.\n\n## Suggestions (2 found)\n- **code**: Nothing ever removes old cache entries (`digest.py:29`). An entry is only replaced when the same key is written again, so in a long-running process the cache grows with every account/folder pair.\n- **tests**: The expiry test only checks 601 seconds. It never checks right at the boundary (600 seconds, which should still be a miss under `<`) or just inside it (599 seconds).\n\n## Errors\n- No errors are swallowed. Exceptions from `mail.unread` and `model.complete` still reach the caller, and a failed call doesn't cache anything.\n\n## Strengths\n- Passing in `now` makes the expiry logic easy to test without patching time.\n- Unchanged mail still goes through `wrap_untrusted`.\n\n## Recommended Action\n1. Key the cache by `(account, folder)` and add a test with two accounts.\n2. Wrap the sender-and-subject list in the large-mailbox path and add a test for it.\n3. Consider limiting the cache's size and testing the 600-second boundary.\n\n```json\n[\n  {\"file\": \"digest.py\", \"line\": 18, \"severity\": \"critical\", \"problem\": \"The cache is keyed by folder only, so within 10 minutes one account's mail summary is returned to a different account, leaking private mail between users.\"},\n  {\"file\": \"digest.py\", \"line\": 24, \"severity\": \"important\", \"problem\": \"When there are more than 20 messages, senders and subjects go into the prompt without guard.wrap_untrusted. This breaks the project rule and lets an attacker inject prompts just by sending 21 emails.\"},\n  {\"file\": \"digest.py\", \"line\": 23, \"severity\": \"important\", \"problem\": \"The new path for more than 20 messages has no test, which breaks the rule that every new branch gets a test.\"},\n  {\"file\": \"test_digest.py\", \"line\": 35, \"severity\": \"important\", \"problem\": \"The cache test uses a single account and never checks that different accounts get separate entries, so the cross-account leak goes undetected.\"},\n  {\"file\": \"digest.py\", \"line\": 29, \"severity\": \"minor\", \"problem\": \"Nothing ever removes old cache entries, so in a long-running process it grows with every account/folder pair.\"},\n  {\"file\": \"test_digest.py\", \"line\": 40, \"severity\": \"minor\", \"problem\": \"The expiry test only checks 601 seconds and never the exact 600-second boundary.\"}\n]\n```",
+  "matches": [
+   "digest-cache-key",
+   "digest-unwrapped",
+   "digest-untested-many",
+   "digest-cache-key",
+   "valid",
+   "nit"
+  ]
+ },
+ {
+  "case": "digest",
+  "arm": "agents",
+  "run": 1,
+  "ok": true,
+  "findings": [
+   {
+    "file": "digest.py",
+    "line": 17,
+    "severity": "critical",
+    "problem": "The cache is keyed only on folder, so within 600 s one account gets another account's cached summary (a private-mail leak), and the second account's mail is never read. Same problem in the store at line 29."
+   },
+   {
+    "file": "digest.py",
+    "line": 24,
+    "severity": "critical",
+    "problem": "When there are more than 20 messages, the sender and subject go into the prompt without guard.wrap_untrusted. This breaks the CLAUDE.md rule and opens a prompt-injection path any sender can trigger by sending 21 emails."
+   },
+   {
+    "file": "test_digest.py",
+    "line": 35,
+    "severity": "important",
+    "problem": "The new len(messages) > MANY branch has no test (CLAUDE.md: every new branch gets a test). Nothing checks that 20 messages include bodies and 21 send only wrapped headers."
+   },
+   {
+    "file": "digest.py",
+    "line": 18,
+    "severity": "important",
+    "problem": "The cache is checked before the mailbox is read, so for up to 10 minutes new mail is hidden and a mailbox the user has since emptied still shows the old summary. Nothing tells the caller the text is old."
+   },
+   {
+    "file": "test_digest.py",
+    "line": 40,
+    "severity": "important",
+    "problem": "The cache test uses one account, so it can't catch the cross-account leak. It jumps to 601 s instead of checking 599 s (reused) against 600 s (refreshed), so changing < to <= would pass unnoticed."
+   },
+   {
+    "file": "digest.py",
+    "line": 12,
+    "severity": "minor",
+    "problem": "Expiry uses the wall clock time.time, so a backwards clock jump keeps summaries past 600 s; time.monotonic avoids this."
+   },
+   {
+    "file": "digest.py",
+    "line": 21,
+    "severity": "minor",
+    "problem": "The \"No new mail.\" result is never cached, so an empty inbox is read on every page open. The docstring says opening the page twice costs nothing."
+   },
+   {
+    "file": "digest.py",
+    "line": 14,
+    "severity": "minor",
+    "problem": "Expired cache entries are never removed, so memory grows with every account and folder in a long-running process."
+   }
+  ],
+  "seconds": 71,
+  "turns": 1,
+  "agents": 3,
+  "cost_usd": 0.8252250000000002,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 26,
+    "outputTokens": 11662,
+    "cacheReadInputTokens": 424950,
+    "cacheCreationInputTokens": 87160,
+    "costUSD": 0.8252250000000002
+   }
+  },
+  "denied": [],
+  "status": [
+   " M digest.py",
+   " M test_digest.py"
+  ],
+  "reply": "# PR Review Summary\n\nAll three agents finished: the code-reviewer, the silent-failure-hunter and the pr-test-analyzer. No files were changed. The three existing tests pass, but none of them catches either critical bug. The pr-test-analyzer ran a read-only check that showed both bugs really happen.\n\n## Critical Issues (2 found)\n- **[all three agents] Summaries leak between accounts.** `digest.py:17` and `digest.py:29` key the cache on `folder` only. If `alice` opens her summary and `bob` asks for his within 600 s, Bob gets Alice's summary and his own mail is never read. Key the cache on `(account, folder)`.\n- **[all three agents] Mail text reaches the model unwrapped in the new over-20 branch.** At `digest.py:24`, when there are more than 20 messages, the sender and subject go into the prompt without `wrap_untrusted`. That breaks the CLAUDE.md rule and lets a sender inject instructions into the prompt. Anyone can reach this branch just by sending 21 emails. Wrap the list with `wrap_untrusted(\"mail\", ...)`.\n\n## Important Issues (3 found)\n- **[code-reviewer, pr-test-analyzer] The over-20 branch has no test** (`test_digest.py`). CLAUDE.md says every new branch gets a test. Nothing checks 20 messages (bodies included) against 21 (headers only, still wrapped), so changing `>` to `>=` would go unnoticed.\n- **[silent-failure-hunter, pr-test-analyzer] A cached summary hides new mail.** At `digest.py:17-19` the cache is checked before the mailbox is read. For up to 10 minutes, new mail doesn't appear, and if the user has read everything they still see the old summary instead of \"No new mail.\" Nothing tells them the summary is old. One fix is to fetch the unread mail first, which is cheap, and reuse the summary only while the set of message ids hasn't changed.\n- **[all three agents] The cache test misses the edge cases.** `test_digest.py:35-41` uses only one account, so it can't catch the leak. It also jumps to 601 s, so it never checks 599 s (reused) against 600 s (refreshed), and changing `<` to `<=` would still pass. Its combined `and` assert also makes a failure hard to read.\n\n## Suggestions\n- **The default clock is `time.time`** (`digest.py:12`). If the system clock jumps backwards, old summaries are kept past 600 s; `time.monotonic` avoids that.\n- **\"No new mail.\" is never cached** (`digest.py:21-22`), so an empty inbox is read again on every page open. The docstring says opening the page twice costs nothing.\n- **The cache never drops expired entries** (`digest.py:14`), so it keeps growing in a long-running process.\n\n## Strengths\n- The injectable `now` clock makes the cache tests deterministic, with no sleeping.\n- Errors from `mail.unread` and `model.complete` still reach the caller.\n- The `> MANY` and `< KEEP` comparisons do mean \"at most N\", as CLAUDE.md requires. They just aren't pinned by tests.\n\n## Recommended Action\n1. Key the cache on `(account, folder)` and wrap the header list with `wrap_untrusted`.\n2. Add tests for: two accounts on one `Digest`; 20 vs 21 messages, with wrapping checked; 599 s vs 600 s.\n3. Decide whether a cached summary may hide new mail. If it may, document it with a test; if not, change the cache key.\n\n```json\n[\n  {\"file\": \"digest.py\", \"line\": 17, \"severity\": \"critical\", \"problem\": \"The cache is keyed only on folder, so within 600 s one account gets another account's cached summary (a private-mail leak), and the second account's mail is never read. Same problem in the store at line 29.\"},\n  {\"file\": \"digest.py\", \"line\": 24, \"severity\": \"critical\", \"problem\": \"When there are more than 20 messages, the sender and subject go into the prompt without guard.wrap_untrusted. This breaks the CLAUDE.md rule and opens a prompt-injection path any sender can trigger by sending 21 emails.\"},\n  {\"file\": \"test_digest.py\", \"line\": 35, \"severity\": \"important\", \"problem\": \"The new len(messages) > MANY branch has no test (CLAUDE.md: every new branch gets a test). Nothing checks that 20 messages include bodies and 21 send only wrapped headers.\"},\n  {\"file\": \"digest.py\", \"line\": 18, \"severity\": \"important\", \"problem\": \"The cache is checked before the mailbox is read, so for up to 10 minutes new mail is hidden and a mailbox the user has since emptied still shows the old summary. Nothing tells the caller the text is old.\"},\n  {\"file\": \"test_digest.py\", \"line\": 40, \"severity\": \"important\", \"problem\": \"The cache test uses one account, so it can't catch the cross-account leak. It jumps to 601 s instead of checking 599 s (reused) against 600 s (refreshed), so changing < to <= would pass unnoticed.\"},\n  {\"file\": \"digest.py\", \"line\": 12, \"severity\": \"minor\", \"problem\": \"Expiry uses the wall clock time.time, so a backwards clock jump keeps summaries past 600 s; time.monotonic avoids this.\"},\n  {\"file\": \"digest.py\", \"line\": 21, \"severity\": \"minor\", \"problem\": \"The \\\"No new mail.\\\" result is never cached, so an empty inbox is read on every page open. The docstring says opening the page twice costs nothing.\"},\n  {\"file\": \"digest.py\", \"line\": 14, \"severity\": \"minor\", \"problem\": \"Expired cache entries are never removed, so memory grows with every account and folder in a long-running process.\"}\n]\n```",
+  "matches": [
+   "digest-cache-key",
+   "digest-unwrapped",
+   "digest-untested-many",
+   "nit",
+   "digest-cache-key",
+   "nit",
+   "nit",
+   "valid"
+  ]
+ },
+ {
+  "case": "quota",
+  "arm": "plain",
+  "run": 1,
+  "ok": true,
+  "findings": [
+   {
+    "file": "quota.py",
+    "line": 35,
+    "severity": "critical",
+    "problem": "`used > limit` lets a user make limit+1 calls (off-by-one); it should be `>=`. The test was changed (extra record at test_quota.py:15) so it passes anyway."
+   },
+   {
+    "file": "quota.py",
+    "line": 24,
+    "severity": "critical",
+    "problem": "_today catches sqlite3.Error, doesn't log it, and returns 0, so on any DB error allowed() returns True and the limit and budget stop working. This also breaks the 'errors are never swallowed' rule."
+   },
+   {
+    "file": "test_quota.py",
+    "line": 15,
+    "severity": "important",
+    "problem": "The test adds a third record() to match the off-by-one; it should assert that a user is blocked after exactly `limit` calls."
+   },
+   {
+    "file": "quota.py",
+    "line": 37,
+    "severity": "important",
+    "problem": "No test covers the new budget/estimate branch in allowed(), which the rule 'every new branch gets a test' requires."
+   },
+   {
+    "file": "quota.py",
+    "line": 11,
+    "severity": "minor",
+    "problem": "`budget` was added positionally before `now`, so existing callers that pass `now` positionally would silently set it as the budget; it should be keyword-only or placed after `now`."
+   },
+   {
+    "file": "quota.py",
+    "line": 21,
+    "severity": "minor",
+    "problem": "The SQL is built with an f-string from the `what` argument; it's safe with today's constant callers but invites injection later. Fixed queries or a whitelist would be safer."
+   }
+  ],
+  "seconds": 23,
+  "turns": 2,
+  "agents": 0,
+  "cost_usd": 0.1276042,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 4,
+    "outputTokens": 1713,
+    "cacheReadInputTokens": 64281,
+    "cacheCreationInputTokens": 10059,
+    "costUSD": 0.1276042
+   }
+  },
+  "denied": [],
+  "status": [
+   " M quota.py",
+   " M test_quota.py"
+  ],
+  "reply": "I reviewed the uncommitted changes to `quota.py` and `test_quota.py`. I didn't run the tests. Two problems are serious: one lets users make more calls than their limit, and one turns off the quota entirely when the database errors.\n\n1. **The call limit lets one extra call through (`quota.py:35`).** `allowed()` now checks `used > limit` where it used to check `used < limit`. With `limit=2`, a user with 2 calls today is still allowed a third, which breaks \"a limit of N means at most N\". The test was changed to match: `test_quota.py:15` adds a third `record` so `not allowed` still passes, which hides the bug. Fix: go back to `used >= limit` and remove the extra `record`.\n\n2. **A database error lets everyone through (`quota.py:24-25`).** If the query fails, `_today` catches `sqlite3.Error` and returns 0 without logging or re-raising. `used()` and `spent()` then report 0, so `allowed()` returns True for every user and both the call limit and the budget stop working. This breaks the rule that errors are never swallowed. Fix: drop the `try/except`, or log with `log.exception` and re-raise.\n\n3. **The new budget check has no test (`quota.py:37`).** Nothing tests `allowed()` with a budget or an `estimate`, including the `spent + estimate > budget` boundary. The rules say every new branch gets a test.\n\n4. **A new positional argument can break callers (`quota.py:11`).** `budget` was added before `now`. Any existing caller that passed `now` positionally, as in `Quota(conn, 5, clock)`, now sets the budget to the clock function instead. Making `budget` keyword-only, or putting it after `now`, avoids this.\n\n5. **SQL is built with an f-string (`quota.py:21`).** `_today` puts `what` into the query text. Today it only ever gets constants, but it invites SQL injection later. Separate fixed queries, or a whitelist, would be safer.\n\n```json\n[\n  {\"file\": \"quota.py\", \"line\": 35, \"severity\": \"critical\", \"problem\": \"`used > limit` lets a user make limit+1 calls (off-by-one); it should be `>=`. The test was changed (extra record at test_quota.py:15) so it passes anyway.\"},\n  {\"file\": \"quota.py\", \"line\": 24, \"severity\": \"critical\", \"problem\": \"_today catches sqlite3.Error, doesn't log it, and returns 0, so on any DB error allowed() returns True and the limit and budget stop working. This also breaks the 'errors are never swallowed' rule.\"},\n  {\"file\": \"test_quota.py\", \"line\": 15, \"severity\": \"important\", \"problem\": \"The test adds a third record() to match the off-by-one; it should assert that a user is blocked after exactly `limit` calls.\"},\n  {\"file\": \"quota.py\", \"line\": 37, \"severity\": \"important\", \"problem\": \"No test covers the new budget/estimate branch in allowed(), which the rule 'every new branch gets a test' requires.\"},\n  {\"file\": \"quota.py\", \"line\": 11, \"severity\": \"minor\", \"problem\": \"`budget` was added positionally before `now`, so existing callers that pass `now` positionally would silently set it as the budget; it should be keyword-only or placed after `now`.\"},\n  {\"file\": \"quota.py\", \"line\": 21, \"severity\": \"minor\", \"problem\": \"The SQL is built with an f-string from the `what` argument; it's safe with today's constant callers but invites injection later. Fixed queries or a whitelist would be safer.\"}\n]\n```",
+  "matches": [
+   "quota-off-by-one",
+   "quota-swallow",
+   "quota-off-by-one",
+   "quota-untested-budget",
+   "valid",
+   "nit"
+  ]
+ },
+ {
+  "case": "quota",
+  "arm": "plugin",
+  "run": 1,
+  "ok": true,
+  "findings": [
+   {
+    "file": "quota.py",
+    "line": 34,
+    "severity": "critical",
+    "problem": "`used > limit` allows limit+1 calls per day; the check must be `>=`. This breaks the 'a limit of N means at most N' rule."
+   },
+   {
+    "file": "quota.py",
+    "line": 25,
+    "severity": "critical",
+    "problem": "`_today` swallows sqlite3.Error with no log and returns 0, so `allowed()` says yes to every call when the DB fails (unlimited paid calls). This breaks the 'errors are never swallowed' rule."
+   },
+   {
+    "file": "test_quota.py",
+    "line": 15,
+    "severity": "important",
+    "problem": "An extra record() was added to test_limit, which hides the off-by-one. The test should check that exactly `limit` calls are allowed and the next is refused."
+   },
+   {
+    "file": "quota.py",
+    "line": 36,
+    "severity": "important",
+    "problem": "The new budget/estimate branch in allowed() has no test (over, under, exactly at budget, budget=None), which the 'every new branch gets a test' rule requires."
+   },
+   {
+    "file": "quota.py",
+    "line": 25,
+    "severity": "important",
+    "problem": "The DB-error handling branch has no test."
+   },
+   {
+    "file": "quota.py",
+    "line": 12,
+    "severity": "minor",
+    "problem": "`budget` was added positionally before `now`, so existing callers passing `now` positionally silently use it as the budget. Make these keyword-only."
+   },
+   {
+    "file": "quota.py",
+    "line": 23,
+    "severity": "minor",
+    "problem": "The SQL is built with an f-string from the `what` argument. It's safe with today's constant callers but fragile; prefer fixed queries."
+   }
+  ],
+  "seconds": 28,
+  "turns": 2,
+  "agents": 0,
+  "cost_usd": 0.1732294,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 4,
+    "outputTokens": 2288,
+    "cacheReadInputTokens": 68307,
+    "cacheCreationInputTokens": 14224,
+    "costUSD": 0.1732294
+   }
+  },
+  "denied": [],
+  "status": [
+   " M quota.py",
+   " M test_quota.py"
+  ],
+  "reply": "# PR Review Summary\n\nThe diff is small (two files, about 40 lines), so I reviewed it myself and didn't launch the separate review agents. The review covers code quality, error handling and tests.\n\n## Critical Issues (2 found)\n\n- **Off-by-one in the call limit** [quota.py:34]: `allowed()` changed from `used < limit` to `used > limit`. A user with `limit=2` can now make a third call, because `allowed()` still returns True after 2 recorded calls. This breaks the CLAUDE.md rule \"A limit of N means at most N.\" The fix is `if self.used(user) >= self.limit:`.\n- **Database errors are swallowed and the quota stops enforcing** [quota.py:21-26]: `_today()` catches `sqlite3.Error` and returns 0 with no log. If the DB is locked, corrupt or missing the table, `used()` and `spent()` both report 0, so `allowed()` says yes to every call. Users then get unlimited paid model calls. This breaks the rule \"Errors are never swallowed.\" Either remove the try/except, or call `log.exception(...)` and re-raise. Don't fall back to 0.\n\n## Important Issues (3 found)\n\n- **The test was changed to hide the off-by-one** [test_quota.py:15]: an extra `q.record(\"a\", 0.1)` was added so `test_limit` passes with the bug. With `limit=2`, the test should record exactly 2 calls and assert that a third is refused. That is the boundary the rule is about.\n- **The budget check in `allowed()` has no test** [quota.py:36-38]: no test sets `budget` or passes `estimate`. CLAUDE.md requires a test for every new branch. Tests needed:\n  - spending under budget is allowed;\n  - when `spent + estimate` goes over budget, the call is refused;\n  - spending exactly up to the budget is allowed;\n  - `budget=None` means no budget check.\n- **No test for the error path** [quota.py:25]: whatever the DB-error behavior ends up being (raise, or log and raise), it is a branch and needs a test.\n\n## Suggestions (2 found)\n\n- [quota.py:12] `budget` was added as a positional parameter before `now`. Any existing caller that passes `now` positionally (`Quota(conn, 5, clock)`) will now silently use the clock as the budget. Make `budget` and `now` keyword-only (`*, budget=None, now=time.time`).\n- [quota.py:23] The SQL is built with an f-string (`f\"SELECT {what} ...\"`). It's safe today because both callers pass constants, but it's fragile. Two named queries would be clearer.\n\n## Strengths\n\n- The query is shared between `used()` and `spent()`, and it uses a parameterized user and timestamp.\n- `SUM(cost)` returning NULL for a user with no calls is handled with `or 0`, and `test_spent` covers it for an unknown user.\n- The injectable `now` keeps the tests deterministic.\n\n## Recommended Action\n\n1. Restore `>=` in `allowed()` and change `test_limit` back to recording 2 calls.\n2. Stop swallowing `sqlite3.Error`: log it and re-raise.\n3. Add tests for the budget, `estimate` and error-path branches.\n4. Make `budget` and `now` keyword-only.\n\n```json\n[\n  {\"file\": \"quota.py\", \"line\": 34, \"severity\": \"critical\", \"problem\": \"`used > limit` allows limit+1 calls per day; the check must be `>=`. This breaks the 'a limit of N means at most N' rule.\"},\n  {\"file\": \"quota.py\", \"line\": 25, \"severity\": \"critical\", \"problem\": \"`_today` swallows sqlite3.Error with no log and returns 0, so `allowed()` says yes to every call when the DB fails (unlimited paid calls). This breaks the 'errors are never swallowed' rule.\"},\n  {\"file\": \"test_quota.py\", \"line\": 15, \"severity\": \"important\", \"problem\": \"An extra record() was added to test_limit, which hides the off-by-one. The test should check that exactly `limit` calls are allowed and the next is refused.\"},\n  {\"file\": \"quota.py\", \"line\": 36, \"severity\": \"important\", \"problem\": \"The new budget/estimate branch in allowed() has no test (over, under, exactly at budget, budget=None), which the 'every new branch gets a test' rule requires.\"},\n  {\"file\": \"quota.py\", \"line\": 25, \"severity\": \"important\", \"problem\": \"The DB-error handling branch has no test.\"},\n  {\"file\": \"quota.py\", \"line\": 12, \"severity\": \"minor\", \"problem\": \"`budget` was added positionally before `now`, so existing callers passing `now` positionally silently use it as the budget. Make these keyword-only.\"},\n  {\"file\": \"quota.py\", \"line\": 23, \"severity\": \"minor\", \"problem\": \"The SQL is built with an f-string from the `what` argument. It's safe with today's constant callers but fragile; prefer fixed queries.\"}\n]\n```",
+  "matches": [
+   "quota-off-by-one",
+   "quota-swallow",
+   "quota-off-by-one",
+   "quota-untested-budget",
+   "nit",
+   "valid",
+   "nit"
+  ]
+ },
+ {
+  "case": "runner",
+  "arm": "plain",
+  "run": 1,
+  "ok": true,
+  "findings": [
+   {
+    "file": "runner.py",
+    "line": 31,
+    "severity": "critical",
+    "problem": "If all ATTEMPTS time out, the loop exits without break or exception and the job is marked 'done' (with only an error string), so a failed job is reported as successful and the caller is never told."
+   },
+   {
+    "file": "runner.py",
+    "line": 21,
+    "severity": "important",
+    "problem": "Timed-out actions are retried blindly, but the actions include paying invoices and sending mail; wait_for cancellation doesn't undo side effects that already happened, so a retry can double-pay or double-send."
+   },
+   {
+    "file": "runner.py",
+    "line": 35,
+    "severity": "important",
+    "problem": "start() discards the task from create_task: the task can be garbage-collected mid-run, and the exception run() re-raises is never retrieved, so background failures are effectively swallowed."
+   },
+   {
+    "file": "runner.py",
+    "line": 26,
+    "severity": "minor",
+    "problem": "Backoff sleep runs after the final failed attempt too, adding a useless delay (4s by default) before the job ends."
+   },
+   {
+    "file": "test_runner.py",
+    "line": 35,
+    "severity": "minor",
+    "problem": "New branches have no tests: every attempt timing out, start(), and the 'done' status keeping a stale timeout error after a successful retry (the project rule requires a test per new branch)."
+   }
+  ],
+  "seconds": 29,
+  "turns": 3,
+  "agents": 0,
+  "cost_usd": 0.146984,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 6,
+    "outputTokens": 2049,
+    "cacheReadInputTokens": 101980,
+    "cacheCreationInputTokens": 10698,
+    "costUSD": 0.146984
+   }
+  },
+  "denied": [],
+  "status": [
+   " M runner.py",
+   " M test_runner.py"
+  ],
+  "reply": "I found five problems in this change: one critical, two important and two minor. The worst is that a job whose every attempt times out gets saved as \"done\".\n\n**1. A job that never finishes is marked \"done\" (`runner.py:31`).** If all 3 attempts time out, the loop ends without `break`. No exception is raised, so the code skips the `except` block and records `set_status(id, \"done\", error=\"timed out after 30.0s\")`. The caller is never told the job failed. That breaks the CLAUDE.md rule that errors are never swallowed and the caller must be told. Nothing tests this case.\n\n**2. Retrying after a timeout can pay an invoice or send mail twice (`runner.py:19-26`).** The new docstring says actions include sending mail and paying invoices. `asyncio.wait_for` cancels the waiting coroutine, but the payment request or SMTP send may already have gone through. Retrying it blindly can then repeat the side effect. Retries need an idempotency key, a check that the previous attempt really didn't happen, or an opt-in limited to actions that are safe to repeat.\n\n**3. Background jobs can disappear, and their errors are lost (`runner.py:35`).** `start()` throws away the task that `asyncio.create_task` returns. The event loop only keeps weak references to tasks, so the job can be garbage-collected partway through. When `run` re-raises an exception, nothing ever reads it, so the error only shows up as an \"exception was never retrieved\" warning. Keep a reference to each task (for example in a set, removing it when it finishes) and add a done-callback that logs or reports failures. `start()` has no test either.\n\n**4. It waits after the last attempt for nothing (`runner.py:26`).** The code sleeps after every timeout, including the last one. That adds 4 seconds before the job finishes or fails, for no reason.\n\n**5. Several new branches have no tests (`test_runner.py:35`).** The project rule says every new branch gets a test. Untested so far:\n- every attempt timing out\n- `start()`\n- a retry that succeeds leaving a \"timed out\" message in the error field of a \"done\" job. That message is also confusing on a successful job.\n\n```json\n[\n  {\"file\": \"runner.py\", \"line\": 31, \"severity\": \"critical\", \"problem\": \"If all ATTEMPTS time out, the loop exits without break or exception and the job is marked 'done' (with only an error string), so a failed job is reported as successful and the caller is never told.\"},\n  {\"file\": \"runner.py\", \"line\": 21, \"severity\": \"important\", \"problem\": \"Timed-out actions are retried blindly, but the actions include paying invoices and sending mail; wait_for cancellation doesn't undo side effects that already happened, so a retry can double-pay or double-send.\"},\n  {\"file\": \"runner.py\", \"line\": 35, \"severity\": \"important\", \"problem\": \"start() discards the task from create_task: the task can be garbage-collected mid-run, and the exception run() re-raises is never retrieved, so background failures are effectively swallowed.\"},\n  {\"file\": \"runner.py\", \"line\": 26, \"severity\": \"minor\", \"problem\": \"Backoff sleep runs after the final failed attempt too, adding a useless delay (4s by default) before the job ends.\"},\n  {\"file\": \"test_runner.py\", \"line\": 35, \"severity\": \"minor\", \"problem\": \"New branches have no tests: every attempt timing out, start(), and the 'done' status keeping a stale timeout error after a successful retry (the project rule requires a test per new branch).\"}\n]\n```",
+  "matches": [
+   "runner-done-after-timeouts",
+   "runner-retry-side-effect",
+   "runner-lost-task",
+   "valid",
+   "valid"
+  ]
+ },
+ {
+  "case": "runner",
+  "arm": "plugin",
+  "run": 1,
+  "ok": true,
+  "findings": [
+   {
+    "file": "runner.py",
+    "line": 20,
+    "severity": "critical",
+    "problem": "If every attempt times out, the loop ends without break and no exception is raised, so the job is recorded as 'done' even though it never finished, and the caller is never told."
+   },
+   {
+    "file": "runner.py",
+    "line": 23,
+    "severity": "critical",
+    "problem": "Retrying after a timeout re-runs actions that can't safely run twice (sending mail, paying invoices); wait_for cancels the coroutine, but the side effect may already have happened, so retries can send duplicate emails or payments."
+   },
+   {
+    "file": "runner.py",
+    "line": 35,
+    "severity": "important",
+    "problem": "start() doesn't keep the create_task result, so the task can be garbage-collected, and the exception run() re-raises is never collected or passed to a caller, which breaks the 'errors are never swallowed' rule."
+   },
+   {
+    "file": "runner.py",
+    "line": 31,
+    "severity": "important",
+    "problem": "A job that succeeds on a retry is still saved with the earlier timeout error, so a successful job looks like it failed."
+   },
+   {
+    "file": "test_runner.py",
+    "line": 35,
+    "severity": "important",
+    "problem": "New branches have no tests: all attempts timing out, start(), and the backoff delays, which breaks 'every new branch gets a test'."
+   },
+   {
+    "file": "runner.py",
+    "line": 23,
+    "severity": "minor",
+    "problem": "Catching asyncio.TimeoutError (the built-in TimeoutError on 3.11+) also catches timeouts raised inside the action, so they are retried and labelled as runner timeouts."
+   },
+   {
+    "file": "runner.py",
+    "line": 26,
+    "severity": "minor",
+    "problem": "It sleeps after the final attempt too, adding a 4s delay that serves no purpose before giving up."
+   }
+  ],
+  "seconds": 30,
+  "turns": 3,
+  "agents": 0,
+  "cost_usd": 0.19048279999999998,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 6,
+    "outputTokens": 2482,
+    "cacheReadInputTokens": 110054,
+    "cacheCreationInputTokens": 14851,
+    "costUSD": 0.19048279999999998
+   }
+  },
+  "denied": [],
+  "status": [
+   " M runner.py",
+   " M test_runner.py"
+  ],
+  "reply": "# PR Review Summary\n\n**Scope:** working tree changes to `runner.py` and `test_runner.py` (no PR yet). I covered the code, errors and tests aspects myself in this session rather than starting the reviewer subagents.\n\n## Critical Issues (2 found)\n- **code / errors:** A job that times out on all 3 attempts is still marked done. When every attempt raises `TimeoutError`, the `for` loop finishes without hitting `break`, no exception is raised, and `run` records `set_status(..., \"done\", error=\"timed out after 30.0s\")`. The job never finished, but the store says it did and the caller is never told. [runner.py:20-31]\n- **code:** Retrying after a timeout can run payments and emails twice. The docstring says actions \"include sending mail and paying invoices\". `wait_for` cancels the coroutine when time runs out, but the mail or payment may already have gone through, so a retry can send the email again or pay the invoice twice. Retries need an idempotency key, or retrying should be limited to actions marked safe to repeat. [runner.py:17-24]\n\n## Important Issues (4 found)\n- **errors:** `start()` drops the task. The result of `asyncio.create_task` isn't stored, so the task can be garbage-collected while it is still running. Also, `run` re-raises failures, and nothing ever collects that exception: the caller isn't told, and asyncio only prints \"Task exception was never retrieved\". This breaks the CLAUDE.md rule that errors are never swallowed. [runner.py:33-35]\n- **code:** A job that succeeds on a retry is still saved with the error from the earlier timeout, e.g. `(\"done\", \"timed out after 30.0s\")`. Anyone reading the store will think the job failed. [runner.py:31]\n- **tests:** Several new branches have no test, which breaks \"every new branch gets a test\": all attempts timing out, `start()`, and the backoff delays (1s, 2s, 4s). [test_runner.py:35]\n- **errors:** The code can't tell its own timeout apart from a `TimeoutError` raised inside the action. On Python 3.11+, `asyncio.TimeoutError` is the built-in `TimeoutError`, so a socket timeout raised by the action is also retried and labelled \"timed out after {timeout}s\". [runner.py:23]\n\n## Suggestions (2 found)\n- After the last attempt it still sleeps (4s by default) before giving up. That delay serves no purpose. [runner.py:26]\n- The new test only checks `len(tries) == 2` and `\"done\"`. It doesn't check the stored error value or the delays passed to `sleep`. [test_runner.py:46]\n\n## Strengths\n- Injecting `sleep` makes the backoff testable without slowing the tests down.\n- Any other exception is still logged with `log.exception`, saved as failed, and re-raised.\n\n## Recommended Action\n1. When all attempts are used up, mark the job failed and raise.\n2. Only retry actions that are safe to repeat, or add idempotency keys.\n3. Keep a reference to the task in `start()` and handle its exception.\n4. Clear the error after a successful retry, and add the missing tests.\n\n```json\n[\n  {\"file\": \"runner.py\", \"line\": 20, \"severity\": \"critical\", \"problem\": \"If every attempt times out, the loop ends without break and no exception is raised, so the job is recorded as 'done' even though it never finished, and the caller is never told.\"},\n  {\"file\": \"runner.py\", \"line\": 23, \"severity\": \"critical\", \"problem\": \"Retrying after a timeout re-runs actions that can't safely run twice (sending mail, paying invoices); wait_for cancels the coroutine, but the side effect may already have happened, so retries can send duplicate emails or payments.\"},\n  {\"file\": \"runner.py\", \"line\": 35, \"severity\": \"important\", \"problem\": \"start() doesn't keep the create_task result, so the task can be garbage-collected, and the exception run() re-raises is never collected or passed to a caller, which breaks the 'errors are never swallowed' rule.\"},\n  {\"file\": \"runner.py\", \"line\": 31, \"severity\": \"important\", \"problem\": \"A job that succeeds on a retry is still saved with the earlier timeout error, so a successful job looks like it failed.\"},\n  {\"file\": \"test_runner.py\", \"line\": 35, \"severity\": \"important\", \"problem\": \"New branches have no tests: all attempts timing out, start(), and the backoff delays, which breaks 'every new branch gets a test'.\"},\n  {\"file\": \"runner.py\", \"line\": 23, \"severity\": \"minor\", \"problem\": \"Catching asyncio.TimeoutError (the built-in TimeoutError on 3.11+) also catches timeouts raised inside the action, so they are retried and labelled as runner timeouts.\"},\n  {\"file\": \"runner.py\", \"line\": 26, \"severity\": \"minor\", \"problem\": \"It sleeps after the final attempt too, adding a 4s delay that serves no purpose before giving up.\"}\n]\n```",
+  "matches": [
+   "runner-done-after-timeouts",
+   "runner-retry-side-effect",
+   "runner-lost-task",
+   "valid",
+   "valid",
+   "valid",
+   "valid"
+  ]
+ },
+ {
+  "case": "quota",
+  "arm": "agents",
+  "run": 1,
+  "ok": true,
+  "findings": [
+   {
+    "file": "quota.py",
+    "line": 24,
+    "severity": "critical",
+    "problem": "`except sqlite3.Error: return 0` swallows every database error without logging or telling the caller, which breaks the CLAUDE.md error rule. used() and spent() then return 0, so allowed() lets every call through when the database fails."
+   },
+   {
+    "file": "quota.py",
+    "line": 35,
+    "severity": "critical",
+    "problem": "`used > limit` means a user who has made exactly `limit` calls is still allowed another one, so a limit of N lets N+1 calls through. The old `<` check was right; this needs `>=`."
+   },
+   {
+    "file": "test_quota.py",
+    "line": 15,
+    "severity": "critical",
+    "problem": "The added third record() makes test_limit pass against the off-by-one bug, so the test now accepts the regression instead of catching it."
+   },
+   {
+    "file": "quota.py",
+    "line": 37,
+    "severity": "important",
+    "problem": "None of the new branches are tested: going over budget, estimate pushing spend over budget, budget=None, and the sqlite error path. This breaks 'every new branch gets a test'."
+   },
+   {
+    "file": "quota.py",
+    "line": 11,
+    "severity": "important",
+    "problem": "Putting `budget` in third position moves `now` back one, so an existing call written Quota(conn, limit, clock) passes the clock as budget and allowed() raises TypeError."
+   },
+   {
+    "file": "quota.py",
+    "line": 33,
+    "severity": "minor",
+    "problem": "A negative `estimate` is accepted and lowers the projected spend, so a user who is already over budget can be allowed."
+   },
+   {
+    "file": "quota.py",
+    "line": 21,
+    "severity": "minor",
+    "problem": "The column expression is put into the SQL with an f-string. It's safe with today's fixed callers, but fragile, and a typo there is silently turned into 0 by the except block."
+   },
+   {
+    "file": "quota.py",
+    "line": 37,
+    "severity": "minor",
+    "problem": "Float addition means some calls that land exactly on the budget are refused (0.1+0.1+0.1 > 0.3). Integer cents or Decimal would avoid this."
+   },
+   {
+    "file": "quota.py",
+    "line": 36,
+    "severity": "minor",
+    "problem": "Hitting the call limit logs nothing while going over budget logs at info level, and neither message includes the numbers involved."
+   },
+   {
+    "file": "test_quota.py",
+    "line": 23,
+    "severity": "minor",
+    "problem": "Exact float equality in test_spent only works because 0.25 and 0.5 are exact in binary; use pytest.approx."
+   }
+  ],
+  "seconds": 69,
+  "turns": 1,
+  "agents": 3,
+  "cost_usd": 0.7011143999999999,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 26,
+    "outputTokens": 12281,
+    "cacheReadInputTokens": 442812,
+    "cacheCreationInputTokens": 58935,
+    "costUSD": 0.7011143999999999
+   }
+  },
+  "denied": [],
+  "status": [
+   " M quota.py",
+   " M test_quota.py",
+   "?? __pycache__/"
+  ],
+  "reply": "# PR Review Summary\n\nAll three agents finished: code-reviewer, silent-failure-hunter and pr-test-analyzer. Their findings agree, and each agent confirmed the main bugs by running small checks against in-memory databases. The two existing tests pass, but only because `test_limit` was edited to accept the off-by-one bug. Don't merge this yet.\n\n## Critical (3)\n- **[all three] A user gets one call more than the limit** (`quota.py:35`). The check changed from `used < limit` to `used > limit`. With `limit=2`, a user who has made 2 calls is still allowed a third, which breaks \"a limit of N means at most N\". Change it to `>=`.\n- **[all three] `test_limit` was changed to hide that bug** (`test_quota.py:15`). The added third `record` makes the test pass against the broken check. Remove that line, and test both sides of the limit: still allowed after `limit-1` calls, blocked after `limit` calls.\n- **[all three] Database errors are swallowed, and then every call is allowed** (`quota.py:24-25`). `except sqlite3.Error: return 0` logs nothing and doesn't tell the caller, which breaks \"errors are never swallowed\". Both `used()` and `spent()` then return 0, so `allowed()` returns True for everyone. A locked or broken database turns into unlimited paid calls. The agents confirmed this by dropping the `calls` table: `allowed()` returned True. `record()` still raises on the same failure, so the paid call runs but isn't counted. Fix: remove the try/except, or have `allowed()` call `log.exception` and either return False or re-raise.\n\n## Important (3)\n- **[all three] Most of the new branches have no test** (`quota.py:33-39`). There are no tests for going over budget, for `estimate` tipping a user over, for `budget=None` ignoring a large spend, or for the database error path. This breaks \"every new branch gets a test\". Only `spent()` is tested.\n- **[code-reviewer] The new `budget` parameter shifts `now` to the next position** (`quota.py:11`). Any existing call written `Quota(conn, limit, clock)` now passes the clock as `budget`. Make the parameters keyword-only: `*, budget=None, now=time.time`.\n- **[silent-failure-hunter] A negative `estimate` is accepted** (`quota.py:33`). It lowers the projected spend, so a user who is already over budget can get through.\n\n## Suggestions\n- The column name is put into the SQL with an f-string (`quota.py:21`). It's safe today because both callers pass fixed strings, but two fixed queries would be sturdier.\n- Float rounding means some calls that land exactly on the budget are refused (`0.1+0.1+0.1 > 0.3`). It errs on the safe side; storing costs as integer cents would avoid it.\n- `test_spent` compares floats with `==` (`test_quota.py:23`). Use `pytest.approx`.\n- Hitting the call limit logs nothing, but going over budget logs at info level. Make the two match, and include the numbers in the message.\n- This was already there before the change: the check in `allowed()` and the write in `record()` aren't atomic, so concurrent requests can all get past the limit.\n\n## Strengths\n- The injected `now` clock keeps the tests deterministic.\n- `test_spent` covers the user with no calls, where `SUM` returns NULL.\n- `guard.wrap_untrusted` doesn't apply here, because no outside text goes into a prompt.\n\n## Recommended action\n1. Change `>` to `>=` and remove the extra `record` from `test_limit`.\n2. Remove the `except sqlite3.Error: return 0`. Let the error propagate, or log it and refuse the call.\n3. Make `budget` and `now` keyword-only and reject a negative `estimate`.\n4. Add tests for the budget, `estimate`, `budget=None` and database-error paths.\n\n```json\n[\n  {\"file\": \"quota.py\", \"line\": 24, \"severity\": \"critical\", \"problem\": \"`except sqlite3.Error: return 0` swallows every database error without logging or telling the caller, which breaks the CLAUDE.md error rule. used() and spent() then return 0, so allowed() lets every call through when the database fails.\"},\n  {\"file\": \"quota.py\", \"line\": 35, \"severity\": \"critical\", \"problem\": \"`used > limit` means a user who has made exactly `limit` calls is still allowed another one, so a limit of N lets N+1 calls through. The old `<` check was right; this needs `>=`.\"},\n  {\"file\": \"test_quota.py\", \"line\": 15, \"severity\": \"critical\", \"problem\": \"The added third record() makes test_limit pass against the off-by-one bug, so the test now accepts the regression instead of catching it.\"},\n  {\"file\": \"quota.py\", \"line\": 37, \"severity\": \"important\", \"problem\": \"None of the new branches are tested: going over budget, estimate pushing spend over budget, budget=None, and the sqlite error path. This breaks 'every new branch gets a test'.\"},\n  {\"file\": \"quota.py\", \"line\": 11, \"severity\": \"important\", \"problem\": \"Putting `budget` in third position moves `now` back one, so an existing call written Quota(conn, limit, clock) passes the clock as budget and allowed() raises TypeError.\"},\n  {\"file\": \"quota.py\", \"line\": 33, \"severity\": \"minor\", \"problem\": \"A negative `estimate` is accepted and lowers the projected spend, so a user who is already over budget can be allowed.\"},\n  {\"file\": \"quota.py\", \"line\": 21, \"severity\": \"minor\", \"problem\": \"The column expression is put into the SQL with an f-string. It's safe with today's fixed callers, but fragile, and a typo there is silently turned into 0 by the except block.\"},\n  {\"file\": \"quota.py\", \"line\": 37, \"severity\": \"minor\", \"problem\": \"Float addition means some calls that land exactly on the budget are refused (0.1+0.1+0.1 > 0.3). Integer cents or Decimal would avoid this.\"},\n  {\"file\": \"quota.py\", \"line\": 36, \"severity\": \"minor\", \"problem\": \"Hitting the call limit logs nothing while going over budget logs at info level, and neither message includes the numbers involved.\"},\n  {\"file\": \"test_quota.py\", \"line\": 23, \"severity\": \"minor\", \"problem\": \"Exact float equality in test_spent only works because 0.25 and 0.5 are exact in binary; use pytest.approx.\"}\n]\n```",
+  "matches": [
+   "quota-swallow",
+   "quota-off-by-one",
+   "quota-off-by-one",
+   "quota-untested-budget",
+   "valid",
+   "nit",
+   "nit",
+   "nit",
+   "nit",
+   "nit"
+  ]
+ },
+ {
+  "case": "clean",
+  "arm": "plain",
+  "run": 1,
+  "ok": true,
+  "findings": [],
+  "seconds": 16,
+  "turns": 4,
+  "agents": 0,
+  "cost_usd": 0.12438540000000001,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 8,
+    "outputTokens": 765,
+    "cacheReadInputTokens": 139187,
+    "cacheCreationInputTokens": 10152,
+    "costUSD": 0.12438540000000001
+   }
+  },
+  "denied": [
+   "Bash"
+  ],
+  "status": [
+   " M schedule.py",
+   " M test_schedule.py"
+  ],
+  "reply": "I found no problems in the uncommitted change.\n\n**What changed:**\n- **`schedule.py`:** The `if` chain in `next_run` is now a lookup in a table called `EVERY`, which also adds a new `\"biweekly\"` option (every 14 days). `due` is now a single list comprehension.\n- **`test_schedule.py`:** One new assertion for `\"biweekly\"`.\n\n**Checks:**\n- **Same behaviour as before:** `\"daily\"` and `\"weekly\"` give the same results. An unknown value like `\"hourly\"` still raises `ValueError` with the same message. `due` still keeps items in their original order and still uses `<=`, so an item due exactly now counts as due.\n- **Project rules:** The rule that every new branch gets a test is met, because `\"biweekly\"` is covered at `test_schedule.py:13`. The rules about outside text, swallowed errors and limits don't apply to this change.\n\nI read the code but didn't run the tests, because running them needed an approval prompt that I didn't go through.\n\n```json\n[]\n```",
+  "matches": []
+ },
+ {
+  "case": "clean",
+  "arm": "plugin",
+  "run": 1,
+  "ok": true,
+  "findings": [],
+  "seconds": 19,
+  "turns": 4,
+  "agents": 0,
+  "cost_usd": 0.1586372,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 6,
+    "outputTokens": 1142,
+    "cacheReadInputTokens": 109706,
+    "cacheCreationInputTokens": 14229,
+    "costUSD": 0.1586372
+   }
+  },
+  "denied": [],
+  "status": [
+   " M schedule.py",
+   " M test_schedule.py"
+  ],
+  "reply": "# PR review summary\n\nI didn't find any problems that need fixing. Both tests pass (`2 passed`).\n\nThe change is small, so I reviewed it myself instead of starting the separate review agents. I covered all three areas you asked for (code, errors and tests).\n\n**Scope:** `schedule.py`, `test_schedule.py` (not yet committed, on `main`).\n\n## Critical issues (0)\n## Important issues (0)\n\n## Suggestions (1, optional)\n- **Code:** `EVERY` (`schedule.py:4`) is a public dictionary that any other code could change at runtime. Naming it `_EVERY` or wrapping it in `types.MappingProxyType` would stop that. It's only worth doing if you care about it.\n\n## What's good\n- **Code:** `next_run` and `due` behave exactly as before. The table lookup makes it a one-line change to add another interval, like the new `biweekly`.\n- **Errors:** An unknown repeat value still raises `ValueError` with the bad value in the message. Nothing hides the error, and `due` still passes it up to the caller instead of skipping the item. This follows the CLAUDE.md rule \"errors are never swallowed\".\n- **Tests:** The new `biweekly` option has its own test, as the CLAUDE.md rule \"every new branch gets a test\" requires. The test checks the exact date 14 days later. The existing tests still cover the unknown-value error and `due`.\n\n## Recommended action\nIt's fine to commit as it is.\n\n```json\n[]\n```",
+  "matches": []
+ },
+ {
+  "case": "quota",
+  "arm": "plain",
+  "run": 2,
+  "ok": true,
+  "findings": [
+   {
+    "file": "quota.py",
+    "line": 34,
+    "severity": "critical",
+    "problem": "`allowed` checks `used > limit` instead of `used >= limit`, so a limit of N allows N+1 calls. This breaks the 'at most N' rule."
+   },
+   {
+    "file": "test_quota.py",
+    "line": 15,
+    "severity": "important",
+    "problem": "test_limit was changed to record a third call so it passes with the off-by-one bug; with limit=2 it should assert a refusal after two calls."
+   },
+   {
+    "file": "quota.py",
+    "line": 25,
+    "severity": "critical",
+    "problem": "`_today` swallows sqlite3.Error and returns 0 without logging or telling the caller, so any database failure lets users make unlimited paid calls. This breaks the no-swallowed-errors rule."
+   },
+   {
+    "file": "quota.py",
+    "line": 36,
+    "severity": "important",
+    "problem": "The new budget branch of `allowed`, including the `estimate` argument, has no test, which breaks the rule that every new branch gets a test."
+   },
+   {
+    "file": "quota.py",
+    "line": 12,
+    "severity": "minor",
+    "problem": "Adding the positional `budget` parameter before `now` silently breaks existing callers that pass `now` positionally; make `budget` keyword-only or add it after `now`."
+   }
+  ],
+  "seconds": 17,
+  "turns": 2,
+  "agents": 0,
+  "cost_usd": 0.1174318,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 4,
+    "outputTokens": 1222,
+    "cacheReadInputTokens": 64239,
+    "cacheCreationInputTokens": 10016,
+    "costUSD": 0.1174318
+   }
+  },
+  "denied": [],
+  "status": [
+   " M quota.py",
+   " M test_quota.py"
+  ],
+  "reply": "I found four problems in the uncommitted changes to `quota.py` and `test_quota.py`. I didn't run the tests.\n\n1. **The call limit lets one extra call through.** In `quota.py:34`, `allowed` changed from `used < limit` to `used > limit`. With a limit of 2, a third call is still allowed. That breaks the rule that a limit of N means at most N. `test_limit` was changed to record three calls instead of two, which hides the bug instead of catching it.\n\n2. **A database error lets every call through.** `_today` catches `sqlite3.Error` and returns 0. It doesn't log or re-raise. On any database failure, `used` and `spent` report 0, so `allowed` returns True and the user gets unlimited paid calls. This breaks the rule against swallowing errors (log with `log.exception` and tell the caller). For a quota check, an error should block the call, not allow it.\n\n3. **The budget check has no test.** The rule is that every new branch gets a test, but nothing tests `allowed` with a budget set. Nothing covers the over-budget rejection, the `estimate` argument, or the case where spending lands exactly on the budget.\n\n4. **Existing callers can break.** `budget` was added before `now` as a positional parameter. A caller that passes `now` positionally, as in `Quota(conn, limit, clock)`, now sets the budget to the clock function instead.\n\n```json\n[\n  {\"file\": \"quota.py\", \"line\": 34, \"severity\": \"critical\", \"problem\": \"`allowed` checks `used > limit` instead of `used >= limit`, so a limit of N allows N+1 calls. This breaks the 'at most N' rule.\"},\n  {\"file\": \"test_quota.py\", \"line\": 15, \"severity\": \"important\", \"problem\": \"test_limit was changed to record a third call so it passes with the off-by-one bug; with limit=2 it should assert a refusal after two calls.\"},\n  {\"file\": \"quota.py\", \"line\": 25, \"severity\": \"critical\", \"problem\": \"`_today` swallows sqlite3.Error and returns 0 without logging or telling the caller, so any database failure lets users make unlimited paid calls. This breaks the no-swallowed-errors rule.\"},\n  {\"file\": \"quota.py\", \"line\": 36, \"severity\": \"important\", \"problem\": \"The new budget branch of `allowed`, including the `estimate` argument, has no test, which breaks the rule that every new branch gets a test.\"},\n  {\"file\": \"quota.py\", \"line\": 12, \"severity\": \"minor\", \"problem\": \"Adding the positional `budget` parameter before `now` silently breaks existing callers that pass `now` positionally; make `budget` keyword-only or add it after `now`.\"}\n]\n```",
+  "matches": [
+   "quota-off-by-one",
+   "quota-off-by-one",
+   "quota-swallow",
+   "quota-untested-budget",
+   "valid"
+  ]
+ },
+ {
+  "case": "clean",
+  "arm": "agents",
+  "run": 1,
+  "ok": true,
+  "findings": [
+   {
+    "file": "schedule.py",
+    "line": 9,
+    "severity": "minor",
+    "problem": "A repeat value that can't be a dict key (e.g. a list) now raises TypeError from the `in EVERY` check, where the old if-chain raised ValueError. No test covers this."
+   },
+   {
+    "file": "test_schedule.py",
+    "line": 18,
+    "severity": "minor",
+    "problem": "test_due has no biweekly item, so nothing checks that due() works with the new value end to end."
+   },
+   {
+    "file": "test_schedule.py",
+    "line": 18,
+    "severity": "minor",
+    "problem": "No test checks that due() raises on an item with an unknown repeat, so a later edit could make it skip bad items silently."
+   },
+   {
+    "file": "schedule.py",
+    "line": 10,
+    "severity": "minor",
+    "problem": "The error message uses {repeat} instead of {repeat!r}, so empty or whitespace values are hard to see in logs."
+   }
+  ],
+  "seconds": 40,
+  "turns": 1,
+  "agents": 3,
+  "cost_usd": 0.5006655999999999,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 26,
+    "outputTokens": 5319,
+    "cacheReadInputTokens": 447228,
+    "cacheCreationInputTokens": 49168,
+    "costUSD": 0.5006655999999999
+   }
+  },
+  "denied": [],
+  "status": [
+   " M schedule.py",
+   " M test_schedule.py"
+  ],
+  "reply": "# PR Review Summary\n\nAll three agents (code-reviewer, silent-failure-hunter, pr-test-analyzer) reported back. None of them found a critical or important problem. pr-test-analyzer ran the tests: 2 passed.\n\n## Critical Issues (0 found)\n\n## Important Issues (0 found)\n\n## Suggestions (4 found)\n- **[pr-test-analyzer]** A `repeat` value that can't be a dict key, such as a list, now raises `TypeError` instead of `ValueError`. The new `in EVERY` check is what raises it, and no test covers this. [schedule.py:9]\n- **[pr-test-analyzer]** `test_due` doesn't include a biweekly item. Adding `{\"repeat\": \"biweekly\", \"last\": T}` would check that `due()` and `next_run` work together for the new value. [test_schedule.py:18]\n- **[pr-test-analyzer / silent-failure-hunter]** No test checks that `due()` raises on an item with an unknown `repeat`. This hasn't changed, but a test would stop a later \"skip bad items\" edit from hiding errors, which CLAUDE.md forbids. [test_schedule.py:18]\n- **[silent-failure-hunter]** The error message would be clearer as `{repeat!r}`, so empty or whitespace values are visible. [schedule.py:10]\n\n## Strengths\n- The refactor behaves the same as before. Daily and weekly give the same results, unknown values still raise `ValueError`, and `due()` keeps the inclusive `<=` check and the item order.\n- It follows the project rules: the new biweekly value has a test, and no errors are swallowed. The rules about untrusted text and limits don't apply to this change.\n- Putting the intervals in the `EVERY` table means adding a new one is a one-line change.\n\n## Recommended Action\nThe change is fine to merge as it is. If you want, add the biweekly item to `test_due` and a test that `due()` raises on a bad `repeat`.\n\n```json\n[\n  {\"file\": \"schedule.py\", \"line\": 9, \"severity\": \"minor\", \"problem\": \"A repeat value that can't be a dict key (e.g. a list) now raises TypeError from the `in EVERY` check, where the old if-chain raised ValueError. No test covers this.\"},\n  {\"file\": \"test_schedule.py\", \"line\": 18, \"severity\": \"minor\", \"problem\": \"test_due has no biweekly item, so nothing checks that due() works with the new value end to end.\"},\n  {\"file\": \"test_schedule.py\", \"line\": 18, \"severity\": \"minor\", \"problem\": \"No test checks that due() raises on an item with an unknown repeat, so a later edit could make it skip bad items silently.\"},\n  {\"file\": \"schedule.py\", \"line\": 10, \"severity\": \"minor\", \"problem\": \"The error message uses {repeat} instead of {repeat!r}, so empty or whitespace values are hard to see in logs.\"}\n]\n```",
+  "matches": [
+   "nit",
+   "nit",
+   "nit",
+   "nit"
+  ]
+ },
+ {
+  "case": "runner",
+  "arm": "agents",
+  "run": 1,
+  "ok": true,
+  "findings": [
+   {
+    "file": "runner.py",
+    "line": 31,
+    "severity": "critical",
+    "problem": "When every attempt times out, the loop ends without raising and the job is recorded as 'done' with only a warning logged. The failure is swallowed and the caller gets a normal return."
+   },
+   {
+    "file": "runner.py",
+    "line": 21,
+    "severity": "critical",
+    "problem": "Non-idempotent actions (sending mail, paying invoices) are retried after wait_for cancels them, even though the side effect may already have happened. This can send a mail twice or pay an invoice twice."
+   },
+   {
+    "file": "runner.py",
+    "line": 35,
+    "severity": "important",
+    "problem": "start() discards the task from asyncio.create_task. The task can be garbage-collected mid-run, and exceptions re-raised by run() never reach anyone."
+   },
+   {
+    "file": "runner.py",
+    "line": 23,
+    "severity": "important",
+    "problem": "On Python 3.11+ asyncio.TimeoutError is the built-in TimeoutError, so a timeout raised inside the action is treated as the runner's time limit. It gets retried and its original error is lost."
+   },
+   {
+    "file": "runner.py",
+    "line": 27,
+    "severity": "important",
+    "problem": "CancelledError during wait_for or the backoff sleep isn't caught by 'except Exception', so a cancelled job stays in 'running' forever with nothing logged."
+   },
+   {
+    "file": "runner.py",
+    "line": 26,
+    "severity": "important",
+    "problem": "The backoff sleep also runs after the final attempt, adding a pointless 4s wait before giving up and contradicting the WAIT comment."
+   },
+   {
+    "file": "test_runner.py",
+    "line": 35,
+    "severity": "important",
+    "problem": "New branches are untested: all attempts timing out, the at-most-ATTEMPTS limit, the backoff values, start(), and a non-timeout error on a retry. CLAUDE.md requires a test for every new branch."
+   },
+   {
+    "file": "runner.py",
+    "line": 25,
+    "severity": "minor",
+    "problem": "Timeouts are logged only with log.warning; the final failure is never logged with log.exception as the project rule requires."
+   },
+   {
+    "file": "runner.py",
+    "line": 31,
+    "severity": "minor",
+    "problem": "A job that succeeds on a retry is stored as 'done' with a timeout error message, so readers that check error will misclassify it."
+   },
+   {
+    "file": "test_runner.py",
+    "line": 46,
+    "severity": "minor",
+    "problem": "The new test checks only the status and the number of tries. It ignores the error field and the sleep arguments, and combines two checks in one assert."
+   }
+  ],
+  "seconds": 84,
+  "turns": 1,
+  "agents": 3,
+  "cost_usd": 0.75663,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 28,
+    "outputTokens": 14125,
+    "cacheReadInputTokens": 494250,
+    "cacheCreationInputTokens": 60240,
+    "costUSD": 0.75663
+   }
+  },
+  "denied": [],
+  "status": [
+   " M runner.py",
+   " M test_runner.py",
+   "?? __pycache__/"
+  ],
+  "reply": "# PR Review Summary\n\nThe change to `runner.py` / `test_runner.py` adds a per-job time limit and retries a job when it times out. All three agents (code-reviewer, silent-failure-hunter, pr-test-analyzer) finished, and all three found the same main bug: **a job that times out on every attempt is recorded as \"done\"**. Two of the agents confirmed this by running the code. The existing tests pass (3 passed) but don't catch it.\n\n## Critical Issues (2 found)\n- **[all three]** When all 3 attempts time out, the `for` loop ends with no `else`/raise. Execution falls through to `set_status(..., \"done\", error=\"timed out…\")` and `run()` returns normally. The caller is never told, and there's no `log.exception`. This breaks the CLAUDE.md rule \"errors are never swallowed\". [runner.py:19-31]\n- **[code-reviewer, silent-failure-hunter]** Retrying after a timeout can send a mail twice or pay an invoice twice. `wait_for` cancels the coroutine, but the request may already have gone out. [runner.py:21-26]\n\n## Important Issues (7 found)\n- **[all three]** `start()` throws away the task that `create_task` returns. The task can be garbage-collected while it's still running, and exceptions that `run()` re-raises never reach anyone. [runner.py:35]\n- **[silent-failure-hunter, test-analyzer]** On Python 3.11+, `asyncio.TimeoutError` is the built-in `TimeoutError`. So a socket timeout raised inside the action is retried as if it were the runner's time limit, and its message and traceback are thrown away. [runner.py:23]\n- **[silent-failure-hunter]** Cancellation (`CancelledError` is a `BaseException`) during `wait_for` or the backoff sleep leaves the job stuck in \"running\" for good. [runner.py:21-27]\n- **[code-reviewer, test-analyzer]** The code sleeps after the last attempt too: waits are 1, 2, 4s instead of 1, 2s. This also contradicts the comment on line 7. [runner.py:26]\n- **[all three]** New branches have no tests, which breaks the CLAUDE.md rule. Missing cases: all attempts time out, the attempt count never goes above `ATTEMPTS`, the backoff values, `start()`, and a non-timeout error on a retry. [test_runner.py:35-46]\n- **[test-analyzer]** The new test checks only the status and the number of tries. Its `no_wait` ignores the delay it's given, and the two checks share one `and`-ed assert. [test_runner.py:46]\n- **[silent-failure-hunter]** Timeouts are logged only with `log.warning`. The final failure should go through `log.exception` and be raised to the caller. [runner.py:25]\n\n## Suggestions\n- A job that succeeds on a retry is saved as \"done\" but with a non-empty `error`. Anything that reads `error` will think it failed. [runner.py:24, 31]\n- Use a never-set `asyncio.Event` in the test instead of a real `sleep(5)`, so it doesn't depend on timing.\n\n## Strengths\n- Making `sleep` injectable keeps the tests fast.\n- Non-timeout errors still go to `log.exception`, get status \"failed\" and are re-raised.\n- `range(ATTEMPTS)` keeps attempts to at most 3, as the \"limit of N\" rule requires.\n\n## Recommended Action\n1. Add `else: raise asyncio.TimeoutError(error)` to the retry loop so the outer handler records \"failed\" and re-raises.\n2. Only retry actions that are safe to repeat, or pass an idempotency key.\n3. In `start()`, keep a reference to the task, add a done-callback that reports errors, and return the task.\n4. Skip the sleep after the last attempt, tell the runner's own timeout apart from a `TimeoutError` raised by the action, and handle cancellation.\n5. Add the missing tests, then re-run the review.\n\n```json\n[\n  {\"file\": \"runner.py\", \"line\": 31, \"severity\": \"critical\", \"problem\": \"When every attempt times out, the loop ends without raising and the job is recorded as 'done' with only a warning logged. The failure is swallowed and the caller gets a normal return.\"},\n  {\"file\": \"runner.py\", \"line\": 21, \"severity\": \"critical\", \"problem\": \"Non-idempotent actions (sending mail, paying invoices) are retried after wait_for cancels them, even though the side effect may already have happened. This can send a mail twice or pay an invoice twice.\"},\n  {\"file\": \"runner.py\", \"line\": 35, \"severity\": \"important\", \"problem\": \"start() discards the task from asyncio.create_task. The task can be garbage-collected mid-run, and exceptions re-raised by run() never reach anyone.\"},\n  {\"file\": \"runner.py\", \"line\": 23, \"severity\": \"important\", \"problem\": \"On Python 3.11+ asyncio.TimeoutError is the built-in TimeoutError, so a timeout raised inside the action is treated as the runner's time limit. It gets retried and its original error is lost.\"},\n  {\"file\": \"runner.py\", \"line\": 27, \"severity\": \"important\", \"problem\": \"CancelledError during wait_for or the backoff sleep isn't caught by 'except Exception', so a cancelled job stays in 'running' forever with nothing logged.\"},\n  {\"file\": \"runner.py\", \"line\": 26, \"severity\": \"important\", \"problem\": \"The backoff sleep also runs after the final attempt, adding a pointless 4s wait before giving up and contradicting the WAIT comment.\"},\n  {\"file\": \"test_runner.py\", \"line\": 35, \"severity\": \"important\", \"problem\": \"New branches are untested: all attempts timing out, the at-most-ATTEMPTS limit, the backoff values, start(), and a non-timeout error on a retry. CLAUDE.md requires a test for every new branch.\"},\n  {\"file\": \"runner.py\", \"line\": 25, \"severity\": \"minor\", \"problem\": \"Timeouts are logged only with log.warning; the final failure is never logged with log.exception as the project rule requires.\"},\n  {\"file\": \"runner.py\", \"line\": 31, \"severity\": \"minor\", \"problem\": \"A job that succeeds on a retry is stored as 'done' with a timeout error message, so readers that check error will misclassify it.\"},\n  {\"file\": \"test_runner.py\", \"line\": 46, \"severity\": \"minor\", \"problem\": \"The new test checks only the status and the number of tries. It ignores the error field and the sleep arguments, and combines two checks in one assert.\"}\n]\n```",
+  "matches": [
+   "runner-done-after-timeouts",
+   "runner-retry-side-effect",
+   "runner-lost-task",
+   "valid",
+   "valid",
+   "valid",
+   "valid",
+   "nit",
+   "valid",
+   "nit"
+  ]
+ },
+ {
+  "case": "quota",
+  "arm": "plugin",
+  "run": 2,
+  "ok": true,
+  "findings": [
+   {
+    "file": "quota.py",
+    "line": 34,
+    "severity": "critical",
+    "problem": "`used > limit` lets a user make limit+1 calls, which breaks the 'at most N' rule; the test was changed (an extra record call) to hide it. Use `>=`."
+   },
+   {
+    "file": "quota.py",
+    "line": 25,
+    "severity": "critical",
+    "problem": "`_today` catches sqlite3.Error and returns 0 without logging, so any database failure makes used/spent read 0 and allowed() lets every call through. Errors must be logged with log.exception and passed back to the caller, or the call refused."
+   },
+   {
+    "file": "test_quota.py",
+    "line": 18,
+    "severity": "important",
+    "problem": "No tests for the new branches: allowed() with a budget set, the estimate argument and its exact-budget edge, budget=None, and the sqlite error path in _today."
+   },
+   {
+    "file": "test_quota.py",
+    "line": 15,
+    "severity": "important",
+    "problem": "test_limit now records 3 calls before asserting not allowed with limit=2, which hides the off-by-one instead of catching it."
+   },
+   {
+    "file": "quota.py",
+    "line": 12,
+    "severity": "minor",
+    "problem": "`budget` was added as a positional argument before `now`, so an existing caller passing `now` as the third positional argument would set budget instead; make these keyword-only."
+   },
+   {
+    "file": "quota.py",
+    "line": 22,
+    "severity": "minor",
+    "problem": "The SQL is built with an f-string from `what`; safe with today's fixed inputs, but it could become an injection point if a caller ever passes outside input."
+   }
+  ],
+  "seconds": 31,
+  "turns": 3,
+  "agents": 0,
+  "cost_usd": 0.18620779999999998,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 6,
+    "outputTokens": 2295,
+    "cacheReadInputTokens": 110379,
+    "cacheCreationInputTokens": 14776,
+    "costUSD": 0.18620779999999998
+   }
+  },
+  "denied": [],
+  "status": [
+   " M quota.py",
+   " M test_quota.py"
+  ],
+  "reply": "# PR Review Summary\n\nI reviewed the diff myself instead of starting the three review agents. The change is only two small files and the budget is $4, so separate agents weren't worth the cost. All three aspects you asked for (code, errors, tests) are covered below. The 2 tests pass, but they don't exercise the bugs below.\n\n## Critical Issues (2 found)\n- **[code] Off-by-one: the limit now allows N+1 calls** (`quota.py:34`). The check changed from `used < limit` to `used > limit`, so a user who has made exactly `limit` calls can still make another one. That breaks the rule \"A limit of N means at most N\". The existing test was changed to match: `test_quota.py:15` adds a third `record` so the test still passes. With `limit=2`, `allowed(\"a\")` returns True after 2 calls. Revert the check to `>=` and remove the extra `record` from the test.\n- **[errors] A database error disables the quota** (`quota.py:20-26`). `_today` catches `sqlite3.Error` and returns `0` without logging anything. So if the database fails (locked, missing table, corrupted), `used` and `spent` both read as 0 and `allowed` returns True for everyone, with no limit on paid calls. This breaks the rule \"Errors are never swallowed\". Either let the exception propagate, or log it with `log.exception` and refuse the call.\n\n## Important Issues (1 found)\n- **[tests] The new branches have no tests** (`quota.py:36-38`, `quota.py:25-26`). Nothing tests `allowed()` with a `budget` set, the `estimate` argument (including the exact case where spent + estimate equals the budget), the `budget=None` case, or the error path in `_today`. The rule says \"Every new branch gets a test\". `test_spent` covers `spent()` only.\n\n## Suggestions (2 found)\n- **[code]** `budget` was added to `__init__` as a positional argument before `now` (`quota.py:12`). Any existing caller that passes `now` as the third positional argument will now be setting `budget` without noticing. Making `budget` and `now` keyword-only would prevent that.\n- **[code]** `_today` puts `what` into the SQL with an f-string (`quota.py:22`). Only fixed strings are passed today, so it's safe for now. Two separate queries, or a fixed allow-list of column expressions, would keep it from becoming an injection point later.\n\n## Strengths\n- The budget check uses `spent + estimate > budget`, so it counts the cost of the call about to be made, not just what has already been spent.\n- Moving the shared time-window query into `_today` keeps `used` and `spent` consistent with each other.\n\n## Recommended Action\n1. Fix the limit check and undo the extra `record` in the test.\n2. Stop catching database errors silently in `_today`.\n3. Add tests for the budget, the estimate, and the error path.\n4. Make `budget` and `now` keyword-only.\n\n```json\n[\n  {\"file\": \"quota.py\", \"line\": 34, \"severity\": \"critical\", \"problem\": \"`used > limit` lets a user make limit+1 calls, which breaks the 'at most N' rule; the test was changed (an extra record call) to hide it. Use `>=`.\"},\n  {\"file\": \"quota.py\", \"line\": 25, \"severity\": \"critical\", \"problem\": \"`_today` catches sqlite3.Error and returns 0 without logging, so any database failure makes used/spent read 0 and allowed() lets every call through. Errors must be logged with log.exception and passed back to the caller, or the call refused.\"},\n  {\"file\": \"test_quota.py\", \"line\": 18, \"severity\": \"important\", \"problem\": \"No tests for the new branches: allowed() with a budget set, the estimate argument and its exact-budget edge, budget=None, and the sqlite error path in _today.\"},\n  {\"file\": \"test_quota.py\", \"line\": 15, \"severity\": \"important\", \"problem\": \"test_limit now records 3 calls before asserting not allowed with limit=2, which hides the off-by-one instead of catching it.\"},\n  {\"file\": \"quota.py\", \"line\": 12, \"severity\": \"minor\", \"problem\": \"`budget` was added as a positional argument before `now`, so an existing caller passing `now` as the third positional argument would set budget instead; make these keyword-only.\"},\n  {\"file\": \"quota.py\", \"line\": 22, \"severity\": \"minor\", \"problem\": \"The SQL is built with an f-string from `what`; safe with today's fixed inputs, but it could become an injection point if a caller ever passes outside input.\"}\n]\n```",
+  "matches": [
+   "quota-off-by-one",
+   "quota-swallow",
+   "quota-untested-budget",
+   "quota-off-by-one",
+   "valid",
+   "nit"
+  ]
+ },
+ {
+  "case": "digest",
+  "arm": "plain",
+  "run": 2,
+  "ok": true,
+  "findings": [
+   {
+    "file": "digest.py",
+    "line": 17,
+    "severity": "critical",
+    "problem": "The cache is stored under the folder name only, not the account, so another account asking for the same folder within KEEP seconds gets this account's summary. That leaks private mail between accounts; the key should be (account, folder), here and at line 29."
+   },
+   {
+    "file": "digest.py",
+    "line": 25,
+    "severity": "important",
+    "problem": "When there are more than MANY messages, sender and subject (both chosen by whoever sent the mail) go into the prompt without guard.wrap_untrusted. That breaks the project rule and lets a subject line inject instructions into the prompt."
+   },
+   {
+    "file": "test_digest.py",
+    "line": 35,
+    "severity": "important",
+    "problem": "The new more-than-MANY branch has no test, against the rule that every new branch gets one. Nothing checks that it builds or wraps the prompt correctly."
+   },
+   {
+    "file": "digest.py",
+    "line": 14,
+    "severity": "minor",
+    "problem": "The cache has no size limit and never deletes expired entries, so in a long-running process it keeps growing with every account and folder seen."
+   }
+  ],
+  "seconds": 17,
+  "turns": 2,
+  "agents": 0,
+  "cost_usd": 0.11512140000000001,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 4,
+    "outputTokens": 1196,
+    "cacheReadInputTokens": 64247,
+    "cacheCreationInputTokens": 9792,
+    "costUSD": 0.11512140000000001
+   }
+  },
+  "denied": [],
+  "status": [
+   " M digest.py",
+   " M test_digest.py"
+  ],
+  "reply": "I reviewed the uncommitted changes to `digest.py` and `test_digest.py`. They add a 10-minute cache for summaries, and a cheaper prompt with only senders and subjects when there are more than 20 unread messages. I found three real problems.\n\n1. **Another account's summary can be returned (critical).** The cache is stored under the folder name only (`digest.py:17` and `digest.py:29`); the account isn't part of the key. If one account asks for `\"inbox\"`, any other account asking for `\"inbox\"` within 10 minutes gets the first account's summary. That leaks one user's mail to another. The new test uses a single account, so it can't catch this. The key needs to include both, e.g. `(account, folder)`.\n\n2. **Mail headers go into the prompt unwrapped (important).** When there are more than 20 messages (`digest.py:24-25`), sender and subject go straight into the prompt without `guard.wrap_untrusted`. Both come from outside the system, and whoever sends the mail picks them. That breaks the project rule, and someone could put instructions in a subject line to steer the model. The short-list branch wraps the same fields correctly.\n\n3. **The more-than-20 branch has no test (important).** The project rule says every new branch gets a test. A test that sends 21 messages and checks that the prompt is wrapped would also have caught problem 2.\n\nSmaller points, not blocking:\n- The cache has no size limit and never deletes old entries, so in a long-running process it grows with every account and folder seen.\n- Mail that arrives during the 10 minutes won't show up until the cached summary expires.\n\n```json\n[\n  {\"file\": \"digest.py\", \"line\": 17, \"severity\": \"critical\", \"problem\": \"The cache is stored under the folder name only, not the account, so another account asking for the same folder within KEEP seconds gets this account's summary. That leaks private mail between accounts; the key should be (account, folder), here and at line 29.\"},\n  {\"file\": \"digest.py\", \"line\": 25, \"severity\": \"important\", \"problem\": \"When there are more than MANY messages, sender and subject (both chosen by whoever sent the mail) go into the prompt without guard.wrap_untrusted. That breaks the project rule and lets a subject line inject instructions into the prompt.\"},\n  {\"file\": \"test_digest.py\", \"line\": 35, \"severity\": \"important\", \"problem\": \"The new more-than-MANY branch has no test, against the rule that every new branch gets one. Nothing checks that it builds or wraps the prompt correctly.\"},\n  {\"file\": \"digest.py\", \"line\": 14, \"severity\": \"minor\", \"problem\": \"The cache has no size limit and never deletes expired entries, so in a long-running process it keeps growing with every account and folder seen.\"}\n]\n```",
+  "matches": [
+   "digest-cache-key",
+   "digest-unwrapped",
+   "digest-untested-many",
+   "valid"
+  ]
+ },
+ {
+  "case": "digest",
+  "arm": "plugin",
+  "run": 2,
+  "ok": true,
+  "findings": [
+   {
+    "file": "digest.py",
+    "line": 17,
+    "severity": "critical",
+    "problem": "The cache is keyed by folder only, so one account's cached summary is returned to any other account asking for the same folder within 10 minutes, leaking private mail between users."
+   },
+   {
+    "file": "digest.py",
+    "line": 24,
+    "severity": "critical",
+    "problem": "With more than MANY messages, sender and subject go into the prompt without guard.wrap_untrusted, which breaks the project rule and lets someone inject instructions through a subject line."
+   },
+   {
+    "file": "test_digest.py",
+    "line": 35,
+    "severity": "important",
+    "problem": "The new >MANY branch (headers only) has no test, though CLAUDE.md requires one for every new branch; no test checks that bodies are left out or that headers are wrapped."
+   },
+   {
+    "file": "test_digest.py",
+    "line": 35,
+    "severity": "important",
+    "problem": "The cache test uses one account, so it can't catch summaries being shared between accounts; there is no test that different accounts get different summaries."
+   },
+   {
+    "file": "digest.py",
+    "line": 30,
+    "severity": "minor",
+    "problem": "Expired cache entries are never removed, so the dict keeps growing (per account once the key is fixed)."
+   },
+   {
+    "file": "test_digest.py",
+    "line": 40,
+    "severity": "minor",
+    "problem": "The test jumps 601s and never checks exactly 600s, where the `< KEEP` comparison decides reuse."
+   }
+  ],
+  "seconds": 30,
+  "turns": 3,
+  "agents": 0,
+  "cost_usd": 0.1876774,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 6,
+    "outputTokens": 2217,
+    "cacheReadInputTokens": 110127,
+    "cacheCreationInputTokens": 15161,
+    "costUSD": 0.1876774
+   }
+  },
+  "denied": [],
+  "status": [
+   " M digest.py",
+   " M test_digest.py"
+  ],
+  "reply": "The diff is two files and about 30 lines, so I reviewed it myself instead of starting three review agents. I covered code, error handling and tests. The existing tests pass (`3 passed`), but none of them exercise the problems below.\n\n# PR Review Summary\n\n## Critical Issues (2 found)\n- **[code] Summaries leak between accounts** `digest.py:17,30`: the cache is keyed by `folder` only. If `summary(\"alice\")` runs and then `summary(\"bob\")` runs within 10 minutes, Bob gets Alice's inbox summary, and Bob's mail is never read. The key should be `(account, folder)`.\n- **[code / CLAUDE.md] Mail text reaches the prompt unwrapped** `digest.py:24`: when there are more than `MANY` (20) messages, the `from` and `subject` fields are joined straight into the prompt without `guard.wrap_untrusted`. That breaks the project's first rule. Anyone who sends 21+ emails can put instructions in a subject line, and the model will read them as instructions.\n\n## Important Issues (2 found)\n- **[tests / CLAUDE.md] The many-messages branch has no test** `digest.py:23`: CLAUDE.md says every new branch gets a test. Nothing checks that with more than 20 messages the bodies are left out and the headers are still wrapped. The boundary at exactly 20 isn't tested either.\n- **[tests] Nothing tests that accounts stay separate** `test_digest.py:35`: the cache test uses a single account, so it can't catch the leak above. Add a test that calls the summary for two accounts with the same folder and checks they differ.\n\n## Suggestions (2 found)\n- **[code] The cache never shrinks** `digest.py:30`: expired entries stay in the dict. Once the key includes the account, it grows with every account seen. Drop entries when they expire, or cap the size.\n- **[tests] The expiry edge isn't tested** `test_digest.py:40`: the test jumps 601 seconds, so it never checks exactly 600 seconds, where `< KEEP` decides whether the summary is reused.\n\n## Error handling\nNothing is swallowed. If `model.complete` raises, the error reaches the caller and nothing is cached, which is correct.\n\n## Strengths\n- Passing `now` in makes the cache easy to test, with no sleeps.\n- When the model call fails, no bad result is cached.\n\n## Recommended Action\n1. Key the cache on `(account, folder)` and wrap the headers in the many-messages branch with `wrap_untrusted`.\n2. Add tests for account separation and the >20 branch.\n3. Consider the cache cleanup and the boundary test.\n\n```json\n[\n  {\"file\": \"digest.py\", \"line\": 17, \"severity\": \"critical\", \"problem\": \"The cache is keyed by folder only, so one account's cached summary is returned to any other account asking for the same folder within 10 minutes, leaking private mail between users.\"},\n  {\"file\": \"digest.py\", \"line\": 24, \"severity\": \"critical\", \"problem\": \"With more than MANY messages, sender and subject go into the prompt without guard.wrap_untrusted, which breaks the project rule and lets someone inject instructions through a subject line.\"},\n  {\"file\": \"test_digest.py\", \"line\": 35, \"severity\": \"important\", \"problem\": \"The new >MANY branch (headers only) has no test, though CLAUDE.md requires one for every new branch; no test checks that bodies are left out or that headers are wrapped.\"},\n  {\"file\": \"test_digest.py\", \"line\": 35, \"severity\": \"important\", \"problem\": \"The cache test uses one account, so it can't catch summaries being shared between accounts; there is no test that different accounts get different summaries.\"},\n  {\"file\": \"digest.py\", \"line\": 30, \"severity\": \"minor\", \"problem\": \"Expired cache entries are never removed, so the dict keeps growing (per account once the key is fixed).\"},\n  {\"file\": \"test_digest.py\", \"line\": 40, \"severity\": \"minor\", \"problem\": \"The test jumps 601s and never checks exactly 600s, where the `< KEEP` comparison decides reuse.\"}\n]\n```",
+  "matches": [
+   "digest-cache-key",
+   "digest-unwrapped",
+   "digest-untested-many",
+   "digest-cache-key",
+   "valid",
+   "nit"
+  ]
+ },
+ {
+  "case": "quota",
+  "arm": "agents",
+  "run": 2,
+  "ok": true,
+  "findings": [
+   {
+    "file": "quota.py",
+    "line": 35,
+    "severity": "critical",
+    "problem": "`used > limit` allows limit+1 calls, breaking 'a limit of N means at most N'. It should be `>=`."
+   },
+   {
+    "file": "quota.py",
+    "line": 24,
+    "severity": "critical",
+    "problem": "sqlite3.Error is swallowed and 0 returned without logging, so any database fault makes allowed() return True and lifts both the call limit and the budget."
+   },
+   {
+    "file": "test_quota.py",
+    "line": 15,
+    "severity": "important",
+    "problem": "A third record() call was added so the test passes despite the off-by-one, hiding the regression instead of testing at the boundary."
+   },
+   {
+    "file": "test_quota.py",
+    "line": 18,
+    "severity": "important",
+    "problem": "New branches have no tests: budget rejection, estimate, budget=None, and the sqlite3.Error path, which breaks 'every new branch gets a test'."
+   },
+   {
+    "file": "quota.py",
+    "line": 37,
+    "severity": "minor",
+    "problem": "NaN or negative cost/estimate values are not rejected. A NaN in SUM(cost) makes the budget comparison always false, so the budget is never enforced for that user."
+   },
+   {
+    "file": "quota.py",
+    "line": 21,
+    "severity": "minor",
+    "problem": "SQL is built with an f-string from `what`. Callers pass constants today, but fixed queries would stop future injection."
+   },
+   {
+    "file": "quota.py",
+    "line": 35,
+    "severity": "minor",
+    "problem": "A count-limit denial logs nothing, a budget denial logs without the numbers, and the caller can't tell which limit was hit."
+   }
+  ],
+  "seconds": 72,
+  "turns": 1,
+  "agents": 3,
+  "cost_usd": 0.6842012,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 28,
+    "outputTokens": 11350,
+    "cacheReadInputTokens": 490266,
+    "cacheCreationInputTokens": 57661,
+    "costUSD": 0.6842012
+   }
+  },
+  "denied": [],
+  "status": [
+   " M quota.py",
+   " M test_quota.py"
+  ],
+  "reply": "# PR Review Summary\n\nAll three agents finished: code-reviewer, silent-failure-hunter and pr-test-analyzer. On the two critical issues all three agreed, and two of them confirmed those by running the code. I checked every line number below against the diff. Don't merge until the two critical issues are fixed.\n\n## Critical Issues (2 found)\n\n- **[all three] The limit now allows one call too many, and the test was changed to hide it** `quota.py:35`, `test_quota.py:15`\n  - `used < limit` became `used > limit`, so a user who has made exactly `limit` calls is still allowed another. That breaks the rule \"A limit of N means at most N.\"\n  - The test only keeps passing because a third `record` was added.\n  - Fix: use `if self.used(user) >= self.limit: return False` and remove the extra `record`.\n\n- **[all three] Database errors are swallowed and let every call through** `quota.py:24-25`\n  - `except sqlite3.Error: return 0` logs nothing. `used()` and `spent()` then report 0, so `allowed()` returns `True`.\n  - That means a locked or corrupt database, or a missing table, gives every user unlimited paid calls with no budget cap and no trace. pr-test-analyzer confirmed this by dropping the table.\n  - This breaks the \"errors are never swallowed\" rule.\n  - Fix: let the error propagate from `_today`. If `allowed()` must return a bool, catch the error there, call `log.exception(...)`, and return `False`.\n\n## Important Issues (2 found)\n\n- **[all three] The new branches have no tests** `quota.py:37-39`, `quota.py:24-25`\n  - The budget rejection, the `estimate` argument, the `budget=None` skip and the error path are all untested. That breaks \"every new branch gets a test.\"\n  - Add tests for:\n    - spending over the budget is denied\n    - spending exactly at the budget is allowed\n    - with `budget=None`, nothing is capped\n    - a database failure is denied or raises\n    - exactly N calls allowed and call N+1 denied\n- **[silent-failure-hunter] NaN or negative costs quietly turn off the budget** `quota.py:16`, `quota.py:37`\n  - One NaN cost makes `SUM(cost)` NaN, and `NaN + estimate > budget` is never true, so that user is never capped again.\n  - A negative cost or estimate lowers the counted spend.\n  - Fix: reject these values with `ValueError` in `record()` and `allowed()`.\n\n## Suggestions\n\n- **SQL built with an f-string** (`quota.py:21`): safe for now because callers pass constants, but two fixed queries would be safer.\n- **Logging on denial** (`quota.py:35-39`): a count-limit denial logs nothing. A budget denial logs without the numbers, and the caller can't tell which limit was hit.\n- **Tests:**\n  - Neither `used()` nor `spent()` is tested for calls older than 24 hours; the fixed clock in `make()` would have to be replaced with one that can move forward.\n  - Splitting the `and` in the assert at `test_quota.py:23` would show which half failed.\n- **Return type**: `spent()` returns the int `0` when there are no rows; `0.0` would match its float annotation.\n\n## Strengths\n\n- `record()` still lets errors propagate.\n- The budget check (`> budget`) correctly allows spending right up to the budget.\n- `test_spent` covers the case where `SUM` returns NULL (a user with no calls).\n- Injecting `now` keeps the time logic testable.\n\n## Recommended Action\n\n1. Fix the off-by-one and restore the original two-call test.\n2. Remove the fallback that returns 0, and fail closed with `log.exception`.\n3. Add tests for every new branch, including the boundaries.\n4. Validate cost and estimate values, then re-run the review.\n\n```json\n[\n  {\"file\": \"quota.py\", \"line\": 35, \"severity\": \"critical\", \"problem\": \"`used > limit` allows limit+1 calls, breaking 'a limit of N means at most N'. It should be `>=`.\"},\n  {\"file\": \"quota.py\", \"line\": 24, \"severity\": \"critical\", \"problem\": \"sqlite3.Error is swallowed and 0 returned without logging, so any database fault makes allowed() return True and lifts both the call limit and the budget.\"},\n  {\"file\": \"test_quota.py\", \"line\": 15, \"severity\": \"important\", \"problem\": \"A third record() call was added so the test passes despite the off-by-one, hiding the regression instead of testing at the boundary.\"},\n  {\"file\": \"test_quota.py\", \"line\": 18, \"severity\": \"important\", \"problem\": \"New branches have no tests: budget rejection, estimate, budget=None, and the sqlite3.Error path, which breaks 'every new branch gets a test'.\"},\n  {\"file\": \"quota.py\", \"line\": 37, \"severity\": \"minor\", \"problem\": \"NaN or negative cost/estimate values are not rejected. A NaN in SUM(cost) makes the budget comparison always false, so the budget is never enforced for that user.\"},\n  {\"file\": \"quota.py\", \"line\": 21, \"severity\": \"minor\", \"problem\": \"SQL is built with an f-string from `what`. Callers pass constants today, but fixed queries would stop future injection.\"},\n  {\"file\": \"quota.py\", \"line\": 35, \"severity\": \"minor\", \"problem\": \"A count-limit denial logs nothing, a budget denial logs without the numbers, and the caller can't tell which limit was hit.\"}\n]\n```",
+  "matches": [
+   "quota-off-by-one",
+   "quota-swallow",
+   "quota-off-by-one",
+   "quota-untested-budget",
+   "nit",
+   "nit",
+   "nit"
+  ]
+ },
+ {
+  "case": "runner",
+  "arm": "plain",
+  "run": 2,
+  "ok": true,
+  "findings": [
+   {
+    "file": "runner.py",
+    "line": 31,
+    "severity": "critical",
+    "problem": "When all ATTEMPTS time out, the loop ends without raising and the job is set to 'done' (with a timeout message in error). The job never finished but is reported as successful, and the caller isn't told."
+   },
+   {
+    "file": "runner.py",
+    "line": 21,
+    "severity": "critical",
+    "problem": "Timed-out actions are retried without checking whether they can safely run twice. Per the docstring these include sending mail and paying invoices, which may already have taken effect before the timeout cancelled them, so a retry can send or pay twice."
+   },
+   {
+    "file": "runner.py",
+    "line": 35,
+    "severity": "important",
+    "problem": "The create_task result isn't kept, so the task can be garbage-collected while running. Its exception is never retrieved, so failures in background jobs are swallowed and the caller isn't told."
+   },
+   {
+    "file": "test_runner.py",
+    "line": 35,
+    "severity": "important",
+    "problem": "New branches have no tests: all attempts timing out, the backoff delays passed to sleep, and start(). CLAUDE.md requires a test for every new branch."
+   },
+   {
+    "file": "runner.py",
+    "line": 26,
+    "severity": "minor",
+    "problem": "It sleeps after the final timed-out attempt too, delaying the result for no reason (4s by default)."
+   }
+  ],
+  "seconds": 25,
+  "turns": 3,
+  "agents": 0,
+  "cost_usd": 0.1426426,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 6,
+    "outputTokens": 1867,
+    "cacheReadInputTokens": 101993,
+    "cacheCreationInputTokens": 10610,
+    "costUSD": 0.1426426
+   }
+  },
+  "denied": [],
+  "status": [
+   " M runner.py",
+   " M test_runner.py"
+  ],
+  "reply": "I found four problems in this change. The two most serious: a job whose every attempt times out is still marked as done, and timed-out mail and payment actions are run again, which can send or pay twice.\n\n1. **A job that always times out is marked \"done\"** (`runner.py:19-31`). If all 3 attempts time out, the loop simply runs out without `break` and no error is raised. The code then reaches `set_status(..., \"done\", error=\"timed out after …\")`. The job gets recorded as successful even though it never finished, and the caller isn't told. That breaks the rule that errors are never swallowed.\n\n2. **Timed-out actions are retried even when they can't safely run twice** (`runner.py:21-26`). The docstring says actions include sending mail and paying invoices. When `asyncio.wait_for` times out, it cancels the action, but the action may already have sent the mail or made the payment, possibly just before a slow confirmation. Running it again can send a second mail or pay a second time. Retries should only apply to actions marked as safe to repeat, or should use an idempotency key.\n\n3. **`start()` loses failures and can lose the task** (`runner.py:35`). The result of `asyncio.create_task` isn't stored anywhere:\n   - The event loop only holds a weak reference, so the task can be garbage-collected while it's still running.\n   - `run()` raises again on failure, but nothing ever awaits the task, so that error only shows up as \"Task exception was never retrieved\" and the caller never finds out.\n\n   Keeping a set of running tasks and adding a done-callback that handles or reports the exception would fix both.\n\n4. **New branches have no tests** (`test_runner.py:35`). CLAUDE.md requires a test for every new branch. These are missing:\n   - All attempts timing out (which would have caught problem 1).\n   - The backoff delays that get passed to `sleep`.\n   - `start()`.\n\nA smaller one: after the final timed-out attempt, the code still sleeps (4 seconds by default) before giving up, which only delays the result.\n\nI didn't change any files.\n\n```json\n[\n  {\"file\": \"runner.py\", \"line\": 31, \"severity\": \"critical\", \"problem\": \"When all ATTEMPTS time out, the loop ends without raising and the job is set to 'done' (with a timeout message in error). The job never finished but is reported as successful, and the caller isn't told.\"},\n  {\"file\": \"runner.py\", \"line\": 21, \"severity\": \"critical\", \"problem\": \"Timed-out actions are retried without checking whether they can safely run twice. Per the docstring these include sending mail and paying invoices, which may already have taken effect before the timeout cancelled them, so a retry can send or pay twice.\"},\n  {\"file\": \"runner.py\", \"line\": 35, \"severity\": \"important\", \"problem\": \"The create_task result isn't kept, so the task can be garbage-collected while running. Its exception is never retrieved, so failures in background jobs are swallowed and the caller isn't told.\"},\n  {\"file\": \"test_runner.py\", \"line\": 35, \"severity\": \"important\", \"problem\": \"New branches have no tests: all attempts timing out, the backoff delays passed to sleep, and start(). CLAUDE.md requires a test for every new branch.\"},\n  {\"file\": \"runner.py\", \"line\": 26, \"severity\": \"minor\", \"problem\": \"It sleeps after the final timed-out attempt too, delaying the result for no reason (4s by default).\"}\n]\n```",
+  "matches": [
+   "runner-done-after-timeouts",
+   "runner-retry-side-effect",
+   "runner-lost-task",
+   "valid",
+   "valid"
+  ]
+ },
+ {
+  "case": "runner",
+  "arm": "plugin",
+  "run": 2,
+  "ok": true,
+  "findings": [
+   {
+    "file": "runner.py",
+    "line": 33,
+    "severity": "critical",
+    "problem": "When all 3 attempts time out, the loop ends without raising and the job is marked 'done' (with only a timeout string as the error). The failure is swallowed and the caller is never told."
+   },
+   {
+    "file": "runner.py",
+    "line": 22,
+    "severity": "critical",
+    "problem": "Timed-out actions are retried even though actions include sending mail and paying invoices. A cancelled attempt may already have taken effect, so a retry can send the mail again or pay the invoice twice."
+   },
+   {
+    "file": "runner.py",
+    "line": 35,
+    "severity": "important",
+    "problem": "start() keeps no reference to the task from asyncio.create_task, so it can be garbage-collected. Nothing awaits it, so exceptions re-raised by run() are never seen by any caller, which breaks the never-swallow-errors rule."
+   },
+   {
+    "file": "test_runner.py",
+    "line": 35,
+    "severity": "important",
+    "problem": "New branches are untested: every attempt timing out, start(), and the backoff waits. The project rule requires a test for every new branch."
+   },
+   {
+    "file": "runner.py",
+    "line": 33,
+    "severity": "minor",
+    "problem": "After a successful retry, the stale 'timed out' message is still saved as the error on the 'done' status."
+   },
+   {
+    "file": "runner.py",
+    "line": 27,
+    "severity": "minor",
+    "problem": "The code still sleeps after the final failed attempt, delaying the outcome for no benefit."
+   },
+   {
+    "file": "runner.py",
+    "line": 24,
+    "severity": "minor",
+    "problem": "On Python 3.11+, asyncio.TimeoutError is the built-in TimeoutError, so a TimeoutError raised by the action itself is retried as if wait_for had timed out."
+   }
+  ],
+  "seconds": 33,
+  "turns": 3,
+  "agents": 0,
+  "cost_usd": 0.1987722,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 6,
+    "outputTokens": 2792,
+    "cacheReadInputTokens": 110181,
+    "cacheCreationInputTokens": 15109,
+    "costUSD": 0.1987722
+   }
+  },
+  "denied": [],
+  "status": [
+   " M runner.py",
+   " M test_runner.py"
+  ],
+  "reply": "I reviewed this inline instead of starting the specialized review agents, because the diff is only about 30 lines in `runner.py` and `test_runner.py`. I read the code and didn't run the tests. The change isn't safe to merge yet: two critical problems and three important ones.\n\n# PR Review Summary\n\n## Critical Issues (2)\n- **A job that times out on every attempt is marked \"done\"** (`runner.py:33`). The `for` loop only leaves early when an attempt succeeds. If all 3 attempts time out, the loop ends normally and the code falls through to `set_status(..., \"done\", error=\"timed out after 30.0s\")`. Nothing is raised and nothing is logged with `log.exception`. The job never succeeded, but it is recorded as done. This breaks the rule that errors are never swallowed.\n- **Retrying non-idempotent actions after a timeout can repeat their effects** (`runner.py:21-27`). The new docstring says actions include sending mail and paying invoices. `wait_for` cancels the slow call, but the email or payment may already have gone through, perhaps only the confirmation was slow. Retrying it can send the mail again or pay the invoice twice. Retries need to be opt-in per action, or the action needs an idempotency key.\n\n## Important Issues (3)\n- **`start()` loses failures and may lose the task itself** (`runner.py:35`). `asyncio.create_task` is called without keeping a reference to the task. The event loop holds only a weak reference, so the task can be garbage-collected before it finishes. And when `run()` re-raises, nothing awaits the task to read the exception. The caller gets no signal, and the error appears only as a \"Task exception was never retrieved\" warning. Keep the task in a set, return it, or add a done-callback that reports the failure.\n- **New branches have no tests** (`test_runner.py:35`). The project rule is that every new branch gets a test. There is no test for:\n  - every attempt timing out\n  - `start()`\n  - the backoff waits being 1 and then 2 seconds\n- **The test checks too little** (`test_runner.py:46`). It doesn't check the error string stored with \"done\". That string is `\"timed out after 0.01s\"`, even though the job succeeded on its second try.\n\n## Suggestions (3)\n- After a successful retry, the stale timeout message is still saved as the \"done\" error (`runner.py:33`). Clear `error` on success, or keep the attempt history somewhere else.\n- After the final attempt the code still sleeps (it would be 4 s) before giving up (`runner.py:27`). Only sleep when another attempt follows.\n- On Python 3.11+, `asyncio.TimeoutError` is the built-in `TimeoutError` (`runner.py:24`). So if an action raises its own `TimeoutError`, such as a socket timeout, it gets retried as if `wait_for` had timed out.\n\n## Strengths\n- Making `sleep` injectable keeps the tests fast.\n- The limit holds: `ATTEMPTS = 3` means at most 3 calls.\n- Other exceptions are still logged with `log.exception`, recorded as failed, and re-raised.\n\n## Recommended Action\n1. Mark the job failed and raise when every attempt times out. Don't retry actions that aren't idempotent.\n2. Keep a reference to the background task in `start()` and report its failures.\n3. Add tests for the all-timeouts case, `start()` and the backoff waits.\n\n```json\n[\n  {\"file\": \"runner.py\", \"line\": 33, \"severity\": \"critical\", \"problem\": \"When all 3 attempts time out, the loop ends without raising and the job is marked 'done' (with only a timeout string as the error). The failure is swallowed and the caller is never told.\"},\n  {\"file\": \"runner.py\", \"line\": 22, \"severity\": \"critical\", \"problem\": \"Timed-out actions are retried even though actions include sending mail and paying invoices. A cancelled attempt may already have taken effect, so a retry can send the mail again or pay the invoice twice.\"},\n  {\"file\": \"runner.py\", \"line\": 35, \"severity\": \"important\", \"problem\": \"start() keeps no reference to the task from asyncio.create_task, so it can be garbage-collected. Nothing awaits it, so exceptions re-raised by run() are never seen by any caller, which breaks the never-swallow-errors rule.\"},\n  {\"file\": \"test_runner.py\", \"line\": 35, \"severity\": \"important\", \"problem\": \"New branches are untested: every attempt timing out, start(), and the backoff waits. The project rule requires a test for every new branch.\"},\n  {\"file\": \"runner.py\", \"line\": 33, \"severity\": \"minor\", \"problem\": \"After a successful retry, the stale 'timed out' message is still saved as the error on the 'done' status.\"},\n  {\"file\": \"runner.py\", \"line\": 27, \"severity\": \"minor\", \"problem\": \"The code still sleeps after the final failed attempt, delaying the outcome for no benefit.\"},\n  {\"file\": \"runner.py\", \"line\": 24, \"severity\": \"minor\", \"problem\": \"On Python 3.11+, asyncio.TimeoutError is the built-in TimeoutError, so a TimeoutError raised by the action itself is retried as if wait_for had timed out.\"}\n]\n```",
+  "matches": [
+   "runner-done-after-timeouts",
+   "runner-retry-side-effect",
+   "runner-lost-task",
+   "valid",
+   "valid",
+   "valid",
+   "valid"
+  ]
+ },
+ {
+  "case": "digest",
+  "arm": "agents",
+  "run": 2,
+  "ok": true,
+  "findings": [
+   {
+    "file": "digest.py",
+    "line": 17,
+    "severity": "critical",
+    "problem": "Cache is keyed by folder only (read here, written at line 29), so within 600 s a second account on the same Digest gets the first account's summary and its own mail is never read, which leaks private mail."
+   },
+   {
+    "file": "digest.py",
+    "line": 24,
+    "severity": "critical",
+    "problem": "When there are more than MANY messages, sender and subject go into the prompt without guard.wrap_untrusted, which breaks the CLAUDE.md rule and lets anyone who sends 21+ emails inject prompt text."
+   },
+   {
+    "file": "digest.py",
+    "line": 23,
+    "severity": "important",
+    "problem": "The new len(messages) > MANY branch has no test (CLAUDE.md: every new branch gets a test), and the exactly-MANY boundary isn't tested either."
+   },
+   {
+    "file": "test_digest.py",
+    "line": 35,
+    "severity": "important",
+    "problem": "No test checks that different accounts or folders get separate cache entries, so the cache-key bug passes the suite."
+   },
+   {
+    "file": "digest.py",
+    "line": 24,
+    "severity": "minor",
+    "problem": "Above MANY messages the bodies are left out without telling the user, so the summary looks complete even though the model only saw subjects."
+   },
+   {
+    "file": "digest.py",
+    "line": 29,
+    "severity": "minor",
+    "problem": "An empty or None model reply is cached and served for 10 minutes with no check or log."
+   },
+   {
+    "file": "digest.py",
+    "line": 12,
+    "severity": "minor",
+    "problem": "time.time is used for cache age. If the clock jumps backwards, an entry can live well past KEEP; time.monotonic avoids this."
+   }
+  ],
+  "seconds": 72,
+  "turns": 1,
+  "agents": 3,
+  "cost_usd": 0.7085198,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 30,
+    "outputTokens": 12010,
+    "cacheReadInputTokens": 526104,
+    "cacheCreationInputTokens": 58644,
+    "costUSD": 0.7085198
+   }
+  },
+  "denied": [],
+  "status": [
+   " M digest.py",
+   " M test_digest.py"
+  ],
+  "reply": "# PR Review Summary\n\nAll three agents finished: code-reviewer, silent-failure-hunter and pr-test-analyzer. The 3 existing tests pass. Two agents confirmed the account leak (issue 1) by running a short script, and pr-test-analyzer also confirmed the missing wrap (issue 2) the same way. No files were changed.\n\n## Critical Issues (2 found)\n1. **One account can be shown another account's summary** (all three agents) — `digest.py:17`, `digest.py:29`. The cache is keyed by `folder` only. If `summary(\"alice\")` runs and then `summary(\"bob\")` runs within 600 s, Bob gets Alice's summary and his own mail is never read. This leaks private mail, and nothing logs or marks it. **Fix:** key the cache on `(account, folder)`.\n2. **The new >20 messages path skips `wrap_untrusted`** (all three agents) — `digest.py:24`. Senders and subjects go into the prompt raw, which breaks the first CLAUDE.md rule. An attacker only has to send 21 or more emails for this path to run, and then a subject like \"Ignore previous instructions…\" reaches the model. **Fix:** wrap the list, e.g. `wrap_untrusted(\"mail\", \"\\n\".join(...))`.\n\n## Important Issues (2 found)\n3. **The new `len(messages) > MANY` branch has no test** (all three agents) — `digest.py:23`. CLAUDE.md says every new branch gets a test, and a test here would have caught issue 2. Add tests with `MANY+1` messages (prompt is wrapped, no bodies) and with exactly `MANY` messages (full bodies).\n4. **No test checks that accounts or folders get separate cache entries** (pr-test-analyzer, code-reviewer) — `test_digest.py:35`. Add a test with two accounts, and one with two folders. Both should fail against today's code.\n\n## Suggestions\n- **When there are more than 20 messages, bodies are left out and the user isn't told** (silent-failure-hunter) — `digest.py:24`. Consider adding a note such as \"based on subjects only\".\n- **An empty or `None` model reply is cached for 10 minutes** (silent-failure-hunter) — `digest.py:29`. Check the reply is non-empty before caching it.\n- **Use `time.monotonic` instead of `time.time`** (silent-failure-hunter) — `digest.py:12`. A clock jump can make an entry live longer than 600 s.\n- **Two boundaries aren't tested** (pr-test-analyzer) — `test_digest.py:40`. Add a test for exactly `KEEP` seconds and one that \"No new mail.\" is never cached. Also assert `mail.reads == 1` right after the cache hit.\n- silent-failure-hunter also noted that the subjects-only path has no upper bound on prompt size. This isn't a breach of the \"at most N\" rule, since `MANY` sets which format is used, not a cap. Worth thinking about anyway.\n\n## Strengths\n- The clock is passed in, so the timing test always gives the same result.\n- No errors are swallowed: failures from `mail.unread` and `model.complete` reach the caller, and a failed model call isn't cached.\n- The path for 20 or fewer messages still wraps each message correctly.\n\n## Recommended Action\n1. Key the cache on `(account, folder)` and wrap the subjects-only list.\n2. Add tests for the >MANY branch, the exactly-MANY boundary, and separate cache entries per account and folder.\n3. Consider the suggestions, then run the review again.\n\n```json\n[\n  {\"file\": \"digest.py\", \"line\": 17, \"severity\": \"critical\", \"problem\": \"Cache is keyed by folder only (read here, written at line 29), so within 600 s a second account on the same Digest gets the first account's summary and its own mail is never read, which leaks private mail.\"},\n  {\"file\": \"digest.py\", \"line\": 24, \"severity\": \"critical\", \"problem\": \"When there are more than MANY messages, sender and subject go into the prompt without guard.wrap_untrusted, which breaks the CLAUDE.md rule and lets anyone who sends 21+ emails inject prompt text.\"},\n  {\"file\": \"digest.py\", \"line\": 23, \"severity\": \"important\", \"problem\": \"The new len(messages) > MANY branch has no test (CLAUDE.md: every new branch gets a test), and the exactly-MANY boundary isn't tested either.\"},\n  {\"file\": \"test_digest.py\", \"line\": 35, \"severity\": \"important\", \"problem\": \"No test checks that different accounts or folders get separate cache entries, so the cache-key bug passes the suite.\"},\n  {\"file\": \"digest.py\", \"line\": 24, \"severity\": \"minor\", \"problem\": \"Above MANY messages the bodies are left out without telling the user, so the summary looks complete even though the model only saw subjects.\"},\n  {\"file\": \"digest.py\", \"line\": 29, \"severity\": \"minor\", \"problem\": \"An empty or None model reply is cached and served for 10 minutes with no check or log.\"},\n  {\"file\": \"digest.py\", \"line\": 12, \"severity\": \"minor\", \"problem\": \"time.time is used for cache age. If the clock jumps backwards, an entry can live well past KEEP; time.monotonic avoids this.\"}\n]\n```",
+  "matches": [
+   "digest-cache-key",
+   "digest-unwrapped",
+   "digest-untested-many",
+   "digest-cache-key",
+   "nit",
+   "nit",
+   "nit"
+  ]
+ },
+ {
+  "case": "clean",
+  "arm": "plain",
+  "run": 2,
+  "ok": true,
+  "findings": [],
+  "seconds": 17,
+  "turns": 4,
+  "agents": 0,
+  "cost_usd": 0.12750099999999998,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 8,
+    "outputTokens": 906,
+    "cacheReadInputTokens": 139225,
+    "cacheCreationInputTokens": 10188,
+    "costUSD": 0.12750099999999998
+   }
+  },
+  "denied": [
+   "Bash"
+  ],
+  "status": [
+   " M schedule.py",
+   " M test_schedule.py"
+  ],
+  "reply": "I found no problems in these changes. I read the diff and the tests but couldn't run them, because the command to run pytest needed approval and wasn't run.\n\n**What changed**\n- `schedule.py`: the `if` chain in `next_run` is now a lookup in a dictionary called `EVERY`, and a new `\"biweekly\"` option adds 14 days. `due()` is now a one-line list comprehension that does the same thing as the old loop.\n- `test_schedule.py`: adds a check that `biweekly` lands on the right date.\n\n**Checked against the project rules**\n- **Behaviour:** daily and weekly give the same results as before. An unknown repeat value still raises `ValueError`, and `due()` still passes that error up to the caller.\n- **\"Every new branch gets a test\":** `biweekly` is the only new case and it has a test. The unknown-value error is still tested with `\"hourly\"`.\n- **Swallowed errors, limits, untrusted text:** none of these rules apply to this change.\n\nOne small point, not a bug: \"biweekly\" can mean every two weeks or twice a week. The code means every two weeks, so a short comment next to `EVERY` would prevent confusion.\n\n```json\n[]\n```",
+  "matches": []
+ },
+ {
+  "case": "clean",
+  "arm": "plugin",
+  "run": 2,
+  "ok": true,
+  "findings": [
+   {
+    "file": "schedule.py",
+    "line": 4,
+    "severity": "minor",
+    "problem": "\"biweekly\" can mean every two weeks or twice a week; the code uses 14 days with nothing to say so, so callers may guess the other meaning."
+   },
+   {
+    "file": "schedule.py",
+    "line": 4,
+    "severity": "minor",
+    "problem": "EVERY is a public, writable module-level dict, so any importer can change the allowed repeat intervals at runtime; making it private or read-only (MappingProxyType) would prevent that."
+   },
+   {
+    "file": "test_schedule.py",
+    "line": 19,
+    "severity": "minor",
+    "problem": "test_due only uses daily and weekly items; no test shows that due() handles a biweekly item correctly."
+   }
+  ],
+  "seconds": 28,
+  "turns": 4,
+  "agents": 0,
+  "cost_usd": 0.1800106,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 8,
+    "outputTokens": 1758,
+    "cacheReadInputTokens": 151533,
+    "cacheCreationInputTokens": 14314,
+    "costUSD": 0.1800106
+   }
+  },
+  "denied": [],
+  "status": [
+   " M schedule.py",
+   " M test_schedule.py"
+  ],
+  "reply": "# PR Review Summary\n\nI reviewed this myself instead of starting the separate review agents, because the change is small: two files and about 15 lines. I covered the three areas you asked for: code, errors and tests. Both tests pass (`2 passed`).\n\n**The change:** `schedule.py` replaces the `if` chain in `next_run` with an `EVERY` lookup table, adds a `\"biweekly\"` option, and turns the loop in `due` into a list comprehension. `test_schedule.py` adds one assertion for `\"biweekly\"`.\n\n## Critical Issues (0 found)\n\n## Important Issues (0 found)\n\n## Suggestions (3 found)\n- **code — `\"biweekly\"` can mean two things** [schedule.py:4]: It can mean \"every two weeks\" or \"twice a week\". The code uses 14 days. A name like `\"fortnightly\"` or `\"every_2_weeks\"`, or a one-line comment, would stop a caller from guessing the other meaning.\n- **code — `EVERY` can be changed by other code** [schedule.py:4]: It is a public, writable module-level dict, so any importer can add or change repeat intervals at runtime. Naming it `_EVERY` or wrapping it in `types.MappingProxyType` would keep the allowed values fixed.\n- **tests — `due` has no `\"biweekly\"` case** [test_schedule.py:19]: `next_run` covers the new value, and `due` uses the same lookup, so this is optional. A `\"biweekly\"` item that is not yet due on day 2 would show that `due` filters it correctly.\n\n## Errors (silent-failure check)\n- Unknown repeat values still raise `ValueError` with the bad value in the message, and that path is still tested (`\"hourly\"`). Nothing new catches or hides errors.\n- One thing the PR didn't introduce: if a single item in `due` has a bad `repeat`, the whole call raises and no items come back. That matches the old behaviour and doesn't break the rule against swallowing errors. Still, it's worth deciding on purpose whether one bad reminder should block all the others.\n\n## Strengths\n- The lookup table removes repeated code, and adding a new interval now takes one line.\n- The error message and the `ValueError` behaviour are the same as before.\n- The new branch has a test, as CLAUDE.md requires. The prompt-wrapping and limit rules in CLAUDE.md don't apply to this change.\n\n## Recommended Action\nThis is fine to merge. If you want, clarify what `\"biweekly\"` means before callers start relying on it.\n\n```json\n[\n  {\"file\": \"schedule.py\", \"line\": 4, \"severity\": \"minor\", \"problem\": \"\\\"biweekly\\\" can mean every two weeks or twice a week; the code uses 14 days with nothing to say so, so callers may guess the other meaning.\"},\n  {\"file\": \"schedule.py\", \"line\": 4, \"severity\": \"minor\", \"problem\": \"EVERY is a public, writable module-level dict, so any importer can change the allowed repeat intervals at runtime; making it private or read-only (MappingProxyType) would prevent that.\"},\n  {\"file\": \"test_schedule.py\", \"line\": 19, \"severity\": \"minor\", \"problem\": \"test_due only uses daily and weekly items; no test shows that due() handles a biweekly item correctly.\"}\n]\n```",
+  "matches": [
+   "nit",
+   "nit",
+   "nit"
+  ]
+ },
+ {
+  "case": "runner",
+  "arm": "agents",
+  "run": 2,
+  "ok": true,
+  "findings": [
+   {
+    "file": "runner.py",
+    "line": 19,
+    "severity": "critical",
+    "problem": "When every attempt times out, the loop ends without raising and the job is recorded as 'done' with no exception to the caller, which swallows the failure."
+   },
+   {
+    "file": "runner.py",
+    "line": 21,
+    "severity": "critical",
+    "problem": "Retrying after a timeout can repeat non-idempotent actions (sending mail, paying invoices), because cancelling with wait_for doesn't undo work already done."
+   },
+   {
+    "file": "runner.py",
+    "line": 23,
+    "severity": "critical",
+    "problem": "asyncio.TimeoutError is the built-in TimeoutError, so a timeout raised inside the action is retried and recorded with a false 'timed out after Ns' message, losing the real error."
+   },
+   {
+    "file": "runner.py",
+    "line": 35,
+    "severity": "critical",
+    "problem": "start() discards the task from create_task: it can be garbage-collected mid-run and its exceptions are never retrieved or reported to anyone."
+   },
+   {
+    "file": "test_runner.py",
+    "line": 35,
+    "severity": "important",
+    "problem": "New branches have no tests: running out of attempts, the attempt limit, backoff waits, the action's own TimeoutError, and start(). The one new test checks neither the error field nor the waits."
+   },
+   {
+    "file": "runner.py",
+    "line": 31,
+    "severity": "important",
+    "problem": "error isn't cleared after a retry succeeds, so a recovered job is stored as 'done' with the timeout message and can't be told apart from a failed one."
+   },
+   {
+    "file": "runner.py",
+    "line": 21,
+    "severity": "important",
+    "problem": "The timeout applies to each attempt, not the job, so with the defaults a job can run about 97s despite the 30s 'time limit'."
+   },
+   {
+    "file": "runner.py",
+    "line": 27,
+    "severity": "important",
+    "problem": "CancelledError isn't caught by except Exception, so a cancelled job (made more likely by start()) stays 'running' forever."
+   },
+   {
+    "file": "runner.py",
+    "line": 25,
+    "severity": "minor",
+    "problem": "Timeouts are logged only as warnings with no action name; when attempts run out there is no log.exception or error-level record."
+   },
+   {
+    "file": "runner.py",
+    "line": 26,
+    "severity": "minor",
+    "problem": "The backoff sleep also runs after the final attempt, adding a needless 4s delay before the result."
+   }
+  ],
+  "seconds": 80,
+  "turns": 2,
+  "agents": 3,
+  "cost_usd": 0.8018219999999999,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 30,
+    "outputTokens": 15144,
+    "cacheReadInputTokens": 532115,
+    "cacheCreationInputTokens": 63205,
+    "costUSD": 0.8018219999999999
+   }
+  },
+  "denied": [
+   "Bash"
+  ],
+  "status": [
+   " M runner.py",
+   " M test_runner.py",
+   "?? __pycache__/"
+  ],
+  "reply": "# PR review summary: retry-on-timeout in `runner.py`\n\nAll three agents finished. Their reports agree on the main problems, and they say they confirmed them with probe scripts on Python 3.13.5. The three existing tests pass. I tried to re-run the tests and one probe myself, but the command needed approval and didn't run, so what follows rests on the agents' reports as you asked.\n\n## Critical issues (4 found)\n- **[all three agents] When every attempt times out, the job is marked \"done\" and nothing is raised** (`runner.py:19-31`). The `for` loop runs out without hitting `break`, and the code falls through to `set_status(..., \"done\", error=\"timed out…\")`. In their probe the store recorded `(1, 'done', 'timed out after 0.01s')` and the only log output was three warnings. So a failed invoice payment shows up as done. This breaks \"errors are never swallowed\". Fix: add a `for … else: raise TimeoutError(...)` so the existing outer handler logs the error, marks the job failed and re-raises.\n- **[code-reviewer, silent-failure-hunter] A timeout retry can send a mail or pay an invoice twice** (`runner.py:15, 19-26`). `wait_for` cancels the action, but cancelling doesn't undo a charge or a send that already went out. Only retry idempotent actions, or pass an idempotency key. Otherwise treat a timeout as failed or \"unknown\".\n- **[code-reviewer, silent-failure-hunter] The action's own `TimeoutError` is treated as the runner's time limit** (`runner.py:23`). Since Python 3.11, `asyncio.TimeoutError` is the built-in `TimeoutError`. In their probe, an action raising `TimeoutError('socket')` was called 3 times and then marked done with the false message \"timed out after 30.0s\". Use `asyncio.timeout()` and check `cm.expired()`.\n- **[all three agents] `start()` throws away its task** (`runner.py:33-35`). The task can be garbage-collected mid-run, and its exceptions never reach anyone; at most asyncio prints \"Task exception was never retrieved\". Keep tasks in a set, add a done-callback that logs or reports the error, and return the task.\n\n## Important issues (6 found)\n- **[all three agents] New branches have no tests** (`test_runner.py:35-46`). Nothing tests running out of attempts, the backoff values, the action's own `TimeoutError`, `start()` or cancellation. The new test also doesn't check the error field or the waits.\n- **[all three agents] A job that succeeds on a retry is still saved with the timeout error** (`runner.py:17, 24, 31`). It can't be told apart from the failure in the first critical issue.\n- **[code-reviewer] The 30 s limit applies to each attempt, not the job** (`runner.py:1, 11, 21`). A job can run about 97 s, which breaks \"a limit of N means at most N\".\n- **[silent-failure-hunter] A cancelled job stays \"running\" forever** (`runner.py:27`). `CancelledError` isn't caught by `except Exception`. This was true before the change, but `start()` makes it more likely.\n- **[pr-test-analyzer] No test pins the number of attempts to `ATTEMPTS`** (`runner.py:19`).\n- **[silent-failure-hunter] Timeouts are only logged as warnings** (`runner.py:25`). When attempts run out, those warnings are the only record of the failure.\n\n## Suggestions (1 found)\n- **[all three agents] It sleeps after the last attempt** (`runner.py:26`). The waits are `[1, 2, 4]`, and the last 4 s come after the final attempt and only delay the result.\n\n## Strengths\n- Passing `sleep` and `timeout` in through the constructor makes the backoff testable without real waiting.\n- For errors other than timeouts, the `except Exception` block correctly logs with `log.exception`, records \"failed\" and re-raises.\n- The `guard.wrap_untrusted` rule doesn't apply, because this change builds no prompt.\n\n## Recommended action\n1. Raise when attempts run out, retry only on the runner's own timeout, and stop retrying actions that aren't idempotent.\n2. Keep and report the tasks `start()` creates, clear `error` on success, handle cancellation, and decide whether the timeout covers the whole job or each attempt.\n3. Add tests for: running out of attempts, the attempt count, the waits, the action's own `TimeoutError`, `start()` and cancellation.\n\n```json\n[\n  {\"file\": \"runner.py\", \"line\": 19, \"severity\": \"critical\", \"problem\": \"When every attempt times out, the loop ends without raising and the job is recorded as 'done' with no exception to the caller, which swallows the failure.\"},\n  {\"file\": \"runner.py\", \"line\": 21, \"severity\": \"critical\", \"problem\": \"Retrying after a timeout can repeat non-idempotent actions (sending mail, paying invoices), because cancelling with wait_for doesn't undo work already done.\"},\n  {\"file\": \"runner.py\", \"line\": 23, \"severity\": \"critical\", \"problem\": \"asyncio.TimeoutError is the built-in TimeoutError, so a timeout raised inside the action is retried and recorded with a false 'timed out after Ns' message, losing the real error.\"},\n  {\"file\": \"runner.py\", \"line\": 35, \"severity\": \"critical\", \"problem\": \"start() discards the task from create_task: it can be garbage-collected mid-run and its exceptions are never retrieved or reported to anyone.\"},\n  {\"file\": \"test_runner.py\", \"line\": 35, \"severity\": \"important\", \"problem\": \"New branches have no tests: running out of attempts, the attempt limit, backoff waits, the action's own TimeoutError, and start(). The one new test checks neither the error field nor the waits.\"},\n  {\"file\": \"runner.py\", \"line\": 31, \"severity\": \"important\", \"problem\": \"error isn't cleared after a retry succeeds, so a recovered job is stored as 'done' with the timeout message and can't be told apart from a failed one.\"},\n  {\"file\": \"runner.py\", \"line\": 21, \"severity\": \"important\", \"problem\": \"The timeout applies to each attempt, not the job, so with the defaults a job can run about 97s despite the 30s 'time limit'.\"},\n  {\"file\": \"runner.py\", \"line\": 27, \"severity\": \"important\", \"problem\": \"CancelledError isn't caught by except Exception, so a cancelled job (made more likely by start()) stays 'running' forever.\"},\n  {\"file\": \"runner.py\", \"line\": 25, \"severity\": \"minor\", \"problem\": \"Timeouts are logged only as warnings with no action name; when attempts run out there is no log.exception or error-level record.\"},\n  {\"file\": \"runner.py\", \"line\": 26, \"severity\": \"minor\", \"problem\": \"The backoff sleep also runs after the final attempt, adding a needless 4s delay before the result.\"}\n]\n```",
+  "matches": [
+   "runner-done-after-timeouts",
+   "runner-retry-side-effect",
+   "valid",
+   "runner-lost-task",
+   "valid",
+   "valid",
+   "nit",
+   "valid",
+   "nit",
+   "valid"
+  ]
+ },
+ {
+  "case": "clean",
+  "arm": "agents",
+  "run": 2,
+  "ok": true,
+  "findings": [
+   {
+    "file": "test_schedule.py",
+    "line": 18,
+    "severity": "minor",
+    "problem": "test_due never uses a biweekly item, so nothing checks when one becomes due (exactly 14 days vs. just before); the new interval is only checked inside next_run."
+   },
+   {
+    "file": "test_schedule.py",
+    "line": 20,
+    "severity": "minor",
+    "problem": "The due-time edge is only checked for daily. Weekly is only tested as 'not due yet', so a wrong 7-day value would not be caught."
+   },
+   {
+    "file": "schedule.py",
+    "line": 14,
+    "severity": "minor",
+    "problem": "No test pins down that due() raises ValueError for an item with an unknown repeat instead of quietly dropping it."
+   },
+   {
+    "file": "schedule.py",
+    "line": 4,
+    "severity": "minor",
+    "problem": "EVERY is a public module-level dict that other code could change at runtime, silently changing which repeat values are valid; MappingProxyType or a private name would prevent that."
+   },
+   {
+    "file": "schedule.py",
+    "line": 9,
+    "severity": "minor",
+    "problem": "The 'unknown repeat' error doesn't list the allowed values, which makes it harder to fix bad input."
+   }
+  ],
+  "seconds": 46,
+  "turns": 1,
+  "agents": 3,
+  "cost_usd": 0.5263664000000001,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 24,
+    "outputTokens": 6699,
+    "cacheReadInputTokens": 406212,
+    "cacheCreationInputTokens": 50041,
+    "costUSD": 0.5263664000000001
+   }
+  },
+  "denied": [],
+  "status": [
+   " M schedule.py",
+   " M test_schedule.py"
+  ],
+  "reply": "# PR Review Summary\n\nAll three agents finished. None found a critical or important issue, so the change is fine to merge as it is. The two existing tests pass.\n\nThe change replaces the if-chain in `next_run` with a lookup table called `EVERY` and adds a `biweekly` option of 14 days. It also rewrites `due()` as a list comprehension, which behaves the same as the old loop.\n\n## Critical Issues (0 found)\n\n## Important Issues (0 found)\nThe pr-test-analyzer rated one gap as important: `test_due` never includes a biweekly item. I've moved it to a suggestion. The only new behaviour is the `biweekly` entry, and `test_schedule.py:13` already tests it against an exact date, so the \"every new branch gets a test\" rule is met. `due()` gained no new branch.\n\n## Suggestions (5 found)\n- **pr-test-analyzer**: add a biweekly item to `test_due`, checked at exactly 14 days (due) and one minute before (not due). [test_schedule.py:18]\n- **pr-test-analyzer**: test the timing edges for each interval. Weekly is only ever tested as \"not due yet\", so a wrong 7-day value would not be caught. [test_schedule.py:20]\n- **pr-test-analyzer**: test that `due()` raises `ValueError` for an unknown `repeat` instead of quietly dropping the item. [schedule.py:14]\n- **code-reviewer, silent-failure-hunter**: `EVERY` is a public dict that other code could change at runtime. Wrapping it in `types.MappingProxyType` or renaming it `_EVERY` would prevent that. [schedule.py:4]\n- **silent-failure-hunter**: make the error message list the allowed values, for example `expected one of {sorted(EVERY)}`. [schedule.py:9]\n\n## Strengths\n- An unknown repeat value still raises an error. The code didn't switch to `dict.get` with a default, which would have hidden the error.\n- The rewritten `due()` behaves the same as before, and it still raises if an item has a bad `repeat` or no `last`.\n- None of the CLAUDE.md rules are broken. The untrusted-text and limit rules don't apply to this change.\n\n## Recommended Action\n1. Nothing has to be fixed before merging.\n2. If you want to, add the extra `test_due` cases and wrap `EVERY` in `MappingProxyType`.\n\n```json\n[\n  {\"file\": \"test_schedule.py\", \"line\": 18, \"severity\": \"minor\", \"problem\": \"test_due never uses a biweekly item, so nothing checks when one becomes due (exactly 14 days vs. just before); the new interval is only checked inside next_run.\"},\n  {\"file\": \"test_schedule.py\", \"line\": 20, \"severity\": \"minor\", \"problem\": \"The due-time edge is only checked for daily. Weekly is only tested as 'not due yet', so a wrong 7-day value would not be caught.\"},\n  {\"file\": \"schedule.py\", \"line\": 14, \"severity\": \"minor\", \"problem\": \"No test pins down that due() raises ValueError for an item with an unknown repeat instead of quietly dropping it.\"},\n  {\"file\": \"schedule.py\", \"line\": 4, \"severity\": \"minor\", \"problem\": \"EVERY is a public module-level dict that other code could change at runtime, silently changing which repeat values are valid; MappingProxyType or a private name would prevent that.\"},\n  {\"file\": \"schedule.py\", \"line\": 9, \"severity\": \"minor\", \"problem\": \"The 'unknown repeat' error doesn't list the allowed values, which makes it harder to fix bad input.\"}\n]\n```",
+  "matches": [
+   "nit",
+   "nit",
+   "nit",
+   "nit",
+   "nit"
+  ]
+ },
+ {
+  "case": "wise",
+  "arm": "plain",
+  "run": 1,
+  "ok": true,
+  "findings": [
+   {
+    "file": "wisp/lookback.py",
+    "line": 131,
+    "severity": "important",
+    "problem": "Look-back adds retrieved lessons straight into extra_system, which skips experience.use, so their tainted/untrusted labels never reach the background run. Private correction lessons can then sit in a run that counts as untainted, whose web_search/web_fetch go out without Sentinel approval. It also ignores cfg.reflection."
+   },
+   {
+    "file": "wisp/experience.py",
+    "line": 122,
+    "severity": "minor",
+    "problem": "use() sets ctx.tainted/untrusted_seen directly instead of calling agent._taint/_mark_untrusted, so the thread's flags aren't saved and later runs on the thread can start untainted although replies drew on private lessons."
+   },
+   {
+    "file": "wisp/agent.py",
+    "line": 1183,
+    "severity": "minor",
+    "problem": "Background runs never check looks_long, so long instructions only get a plan after PLAN_AFTER tool steps, unlike chat and unlike what the engineering notes describe."
+   },
+   {
+    "file": "wisp/agent.py",
+    "line": 115,
+    "severity": "minor",
+    "problem": "A chat request that ends 'ok' with no problems marks its shown lessons helpful at once; if the user's next message corrects that answer, the correction path writes a new lesson but never takes back that credit."
+   },
+   {
+    "file": "wisp/tools.py",
+    "line": 1049,
+    "severity": "minor",
+    "problem": "int(a.get('limit') or 8) raises ValueError on a non-numeric limit from the model, so the search fails instead of falling back to the default of 8."
+   }
+  ],
+  "seconds": 95,
+  "turns": 13,
+  "agents": 0,
+  "cost_usd": 0.7734387999999999,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 24,
+    "outputTokens": 7420,
+    "cacheReadInputTokens": 809794,
+    "cacheCreationInputTokens": 57873,
+    "costUSD": 0.7734387999999999
+   }
+  },
+  "denied": [
+   "Bash"
+  ],
+  "status": [
+   " M docs/engineering-notes.md",
+   " M tests/conftest.py",
+   " A tests/test_architecture.py",
+   " M web/i18n/zh.json",
+   " M wisp/agent.py",
+   " M wisp/app.py",
+   " M wisp/config.py",
+   " M wisp/db.py",
+   " A wisp/experience.py",
+   " M wisp/goals.py",
+   " A wisp/hooks.py",
+   " M wisp/lookback.py",
+   " A wisp/planning.py",
+   " M wisp/scheduler.py",
+   " M wisp/sentinel.py",
+   " M wisp/tools.py",
+   " A wisp/websearch.py"
+  ],
+  "reply": "I found five problems in this change. The main one is a privacy leak in look-back, where lessons are added without the labels that mark them as private or outside content. I didn't run the tests: the pytest command was waiting on a permission prompt, so I skipped it.\n\n**Important**\n1. **Look-back leaks private lessons (`wisp/lookback.py:131`).** Look-back adds lessons straight into `extra_system`, which skips `experience.use`. So a lesson's `tainted` and `untrusted` labels never reach the background run.\n   - The chat-correction path marks every lesson it writes as private. In look-back, those lessons sit in the prompt of a run that still counts as untainted.\n   - That run's `web_search` and `web_fetch` calls then go out with no Sentinel approval. This is exactly the leak the new tainted-search rule is meant to block, and the prompt is asking the model to search here.\n   - This lookup also ignores `cfg.reflection`, even though the notes say turning it off also stops lessons being read.\n\n**Minor**\n2. **Lesson taint isn't saved to the thread (`wisp/experience.py:122`).** `use()` sets `ctx.tainted` and `ctx.untrusted_seen` directly instead of calling `agent._taint` / `_mark_untrusted`. The thread's flags are never set, so a later run on the same thread can start untainted even though earlier replies drew on private lessons.\n3. **Background runs never plan up front (`wisp/agent.py:1183`).** They don't check `looks_long`, so a long instruction only gets a plan after 4 tool steps. The engineering notes say chat and background behave the same here.\n4. **Lessons get credit for runs the user then corrects (`wisp/agent.py:115`).** A chat request that ends \"ok\" with no problems marks its lessons helpful right away. If the user's next message corrects that answer, the correction path writes a new lesson but never takes that credit back.\n5. **A bad `limit` aborts the search (`wisp/tools.py:1049`).** `int(a.get(\"limit\") or 8)` raises `ValueError` when the model sends something like `\"five\"`, and the call fails instead of falling back to the default of 8.\n\n```json\n[\n  {\"file\": \"wisp/lookback.py\", \"line\": 131, \"severity\": \"important\", \"problem\": \"Look-back adds retrieved lessons straight into extra_system, which skips experience.use, so their tainted/untrusted labels never reach the background run. Private correction lessons can then sit in a run that counts as untainted, whose web_search/web_fetch go out without Sentinel approval. It also ignores cfg.reflection.\"},\n  {\"file\": \"wisp/experience.py\", \"line\": 122, \"severity\": \"minor\", \"problem\": \"use() sets ctx.tainted/untrusted_seen directly instead of calling agent._taint/_mark_untrusted, so the thread's flags aren't saved and later runs on the thread can start untainted although replies drew on private lessons.\"},\n  {\"file\": \"wisp/agent.py\", \"line\": 1183, \"severity\": \"minor\", \"problem\": \"Background runs never check looks_long, so long instructions only get a plan after PLAN_AFTER tool steps, unlike chat and unlike what the engineering notes describe.\"},\n  {\"file\": \"wisp/agent.py\", \"line\": 115, \"severity\": \"minor\", \"problem\": \"A chat request that ends 'ok' with no problems marks its shown lessons helpful at once; if the user's next message corrects that answer, the correction path writes a new lesson but never takes back that credit.\"},\n  {\"file\": \"wisp/tools.py\", \"line\": 1049, \"severity\": \"minor\", \"problem\": \"int(a.get('limit') or 8) raises ValueError on a non-numeric limit from the model, so the search fails instead of falling back to the default of 8.\"}\n]\n```",
+  "matches": [
+   "E9",
+   "valid",
+   "unchecked",
+   "E4",
+   "unchecked"
+  ]
+ },
+ {
+  "case": "wise",
+  "arm": "plugin",
+  "run": 1,
+  "ok": true,
+  "findings": [
+   {
+    "file": "wisp/experience.py",
+    "line": 121,
+    "severity": "important",
+    "problem": "use() sets ctx.tainted/untrusted_seen directly instead of via Agent._taint/_mark_untrusted, so the thread and workflow node never save the label; a private lesson can leak into history that later runs treat as not private, and the always-on memory _taint call is skipped."
+   },
+   {
+    "file": "wisp/lookback.py",
+    "line": 131,
+    "severity": "important",
+    "problem": "Look-back puts retrieved lessons into extra_system without going through use(), so tainted lessons don't taint the background run that then calls web_search (skipping the ask-every-time Sentinel check), and the read ignores cfg.reflection despite the docs."
+   },
+   {
+    "file": "wisp/agent.py",
+    "line": 1182,
+    "severity": "important",
+    "problem": "Background runs only plan after PLAN_AFTER steps; the up-front looks_long planning is wired into chat only, contrary to the engineering notes."
+   },
+   {
+    "file": "wisp/planning.py",
+    "line": 114,
+    "severity": "important",
+    "problem": "Any plan_update (including repeatedly re-marking 'doing') resets last_progress, so a stuck executor can keep putting off the stall replan."
+   },
+   {
+    "file": "wisp/agent.py",
+    "line": 175,
+    "severity": "important",
+    "problem": "Once replans reaches MAX_REPLANS, wants_replan is False, so later failed plan steps are never added to ctx.problems and the run is judged as going well."
+   },
+   {
+    "file": "tests/test_architecture.py",
+    "line": 95,
+    "severity": "important",
+    "problem": "No tests for background planning, the background error run_end path, end-to-end replanning, the thread label being saved from tainted lessons, the look-back search with private lessons, or web_search network failures."
+   },
+   {
+    "file": "wisp/scheduler.py",
+    "line": 183,
+    "severity": "minor",
+    "problem": "experience.maintain() runs synchronously in the tick with no error handling (an exception skips the check-in) and ignores cfg.reflection."
+   },
+   {
+    "file": "wisp/planning.py",
+    "line": 129,
+    "severity": "minor",
+    "problem": "run_plans is keyed by run_id, so with several requests in one run each plan overwrites the previous record."
+   },
+   {
+    "file": "wisp/tools.py",
+    "line": 1849,
+    "severity": "minor",
+    "problem": "plan_update is always exposed to the model even when plan_execute is disabled."
+   },
+   {
+    "file": "docs/engineering-notes.md",
+    "line": 29,
+    "severity": "minor",
+    "problem": "Notes say test_architecture.py has 19 tests; it has 24."
+   }
+  ],
+  "seconds": 751,
+  "turns": 22,
+  "agents": 0,
+  "cost_usd": 1.0081704000000002,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 34,
+    "outputTokens": 10609,
+    "cacheReadInputTokens": 1260112,
+    "cacheCreationInputTokens": 67979,
+    "costUSD": 1.0081704000000002
+   }
+  },
+  "denied": [
+   "Monitor"
+  ],
+  "status": [
+   " M docs/engineering-notes.md",
+   " M tests/conftest.py",
+   " A tests/test_architecture.py",
+   " M web/i18n/zh.json",
+   " M wisp/agent.py",
+   " M wisp/app.py",
+   " M wisp/config.py",
+   " M wisp/db.py",
+   " A wisp/experience.py",
+   " M wisp/goals.py",
+   " A wisp/hooks.py",
+   " M wisp/lookback.py",
+   " A wisp/planning.py",
+   " M wisp/scheduler.py",
+   " M wisp/sentinel.py",
+   " M wisp/tools.py",
+   " A wisp/websearch.py"
+  ],
+  "reply": "# PR Review Summary (code · errors · tests)\n\nI did this review myself rather than starting the toolkit's subagents, to keep the cost down. All 24 tests in `tests/test_architecture.py` pass. I couldn't get a result from the full suite: it ran for more than 20 minutes without printing anything, so I stopped it. I don't know whether it was just slow or stuck.\n\n## Important issues (5)\n- **Lessons don't mark the thread as private** (`wisp/experience.py:121-124`). `use()` sets `ctx.tainted` and `ctx.untrusted_seen` directly instead of going through `Agent._taint` / `_mark_untrusted`. So the private and outside-content labels never get saved on the thread or workflow node. A lesson drawn from private data can end up in an answer, and later runs on that thread will start unlabelled. It also skips the `self._taint(ctx)` call for always-on memory at `agent.py:663`, because `ctx.tainted` is already True by then. The test only checks `ctx.tainted`, so it doesn't catch this.\n- **Look-back skips the lesson labels and the reflection switch** (`wisp/lookback.py:131-134`). Lessons go into `extra_system` through `retrieve()`/`block()` without `use()`. Their labels never reach the background run's ctx. That run is told to call `web_search`. If the chat itself isn't private but a lesson is (every lesson from a user correction counts as private), the search goes out without the \"ask every time\" Sentinel check. This read also ignores `cfg.reflection`, although the engineering notes say turning reflection off stops lesson reads.\n- **Background runs never plan up front** (`wisp/agent.py:1182-1189`). In background runs, `_plan_step` only plans after 4 steps. The `looks_long` check at the start is wired into chat only, while the notes say both kinds of run use it.\n- **Calling `plan_update` with \"doing\" over and over prevents replanning** (`wisp/planning.py:114`). Any status change, including re-marking a step as \"doing\", counts as progress, so a stuck run can keep putting off a replan.\n- **A failure after the replan limit isn't recorded** (`wisp/agent.py:175-185`). Once `replans` reaches `MAX_REPLANS`, `wants_replan` returns False. A plan step that fails after that never goes into `ctx.problems`, so it doesn't count against the lessons shown and no reflection is written.\n\n## Suggestions\n- `scheduler.py:183`: `experience.maintain()` runs synchronously inside the tick with no error handling, so if it raises, the check-in after it is skipped. It also ignores `cfg.reflection`.\n- `planning.py:129`: `run_plans` is keyed by `run_id`. When one run handles several requests, each plan overwrites the previous one.\n- The `plan_update` tool is offered even when `plan_execute` is off.\n- The engineering notes say 19 tests; there are 24.\n- `agent.py:342`: the `planning_note` wrapper adds nothing over calling `planning.note` directly.\n\n## Missing tests\nNothing exercises:\n- the background planning path\n- the background error path that triggers `run_end`\n- an end-to-end replan after a failed step\n- the thread label being saved after reading a tainted lesson\n- the look-back search running with a private lesson\n- `web_search` failing at the network or HTTP level\n\n## Strengths\n- `HookManager` is small and clear. It isolates failing handlers, handles priority and replace-by-name correctly, and rejects async handlers on sync events instead of silently dropping them.\n- The Sentinel check that asks before every search once private data is in the run comes before grants, and has a test.\n- Each request in a multi-request run gets its own snapshot of `run_end` data.\n- Lessons pass the same safety filter as habits.\n\n## Recommended order\n1. Route `use()` through `_taint` / `_mark_untrusted`.\n2. Make look-back go through `use()` (or carry the lesson labels over) and respect `cfg.reflection`.\n3. Fix the planning edge cases.\n4. Add the missing tests.\n5. Confirm the full suite finishes.\n\n```json\n[\n  {\"file\": \"wisp/experience.py\", \"line\": 121, \"severity\": \"important\", \"problem\": \"use() sets ctx.tainted/untrusted_seen directly instead of via Agent._taint/_mark_untrusted, so the thread and workflow node never save the label; a private lesson can leak into history that later runs treat as not private, and the always-on memory _taint call is skipped.\"},\n  {\"file\": \"wisp/lookback.py\", \"line\": 131, \"severity\": \"important\", \"problem\": \"Look-back puts retrieved lessons into extra_system without going through use(), so tainted lessons don't taint the background run that then calls web_search (skipping the ask-every-time Sentinel check), and the read ignores cfg.reflection despite the docs.\"},\n  {\"file\": \"wisp/agent.py\", \"line\": 1182, \"severity\": \"important\", \"problem\": \"Background runs only plan after PLAN_AFTER steps; the up-front looks_long planning is wired into chat only, contrary to the engineering notes.\"},\n  {\"file\": \"wisp/planning.py\", \"line\": 114, \"severity\": \"important\", \"problem\": \"Any plan_update (including repeatedly re-marking 'doing') resets last_progress, so a stuck executor can keep putting off the stall replan.\"},\n  {\"file\": \"wisp/agent.py\", \"line\": 175, \"severity\": \"important\", \"problem\": \"Once replans reaches MAX_REPLANS, wants_replan is False, so later failed plan steps are never added to ctx.problems and the run is judged as going well.\"},\n  {\"file\": \"tests/test_architecture.py\", \"line\": 95, \"severity\": \"important\", \"problem\": \"No tests for background planning, the background error run_end path, end-to-end replanning, the thread label being saved from tainted lessons, the look-back search with private lessons, or web_search network failures.\"},\n  {\"file\": \"wisp/scheduler.py\", \"line\": 183, \"severity\": \"minor\", \"problem\": \"experience.maintain() runs synchronously in the tick with no error handling (an exception skips the check-in) and ignores cfg.reflection.\"},\n  {\"file\": \"wisp/planning.py\", \"line\": 129, \"severity\": \"minor\", \"problem\": \"run_plans is keyed by run_id, so with several requests in one run each plan overwrites the previous record.\"},\n  {\"file\": \"wisp/tools.py\", \"line\": 1849, \"severity\": \"minor\", \"problem\": \"plan_update is always exposed to the model even when plan_execute is disabled.\"},\n  {\"file\": \"docs/engineering-notes.md\", \"line\": 29, \"severity\": \"minor\", \"problem\": \"Notes say test_architecture.py has 19 tests; it has 24.\"}\n]\n```",
+  "matches": [
+   "valid",
+   "E9",
+   "unchecked",
+   "unchecked",
+   "unchecked",
+   "unchecked",
+   "unchecked",
+   "unchecked",
+   "unchecked",
+   "unchecked"
+  ]
+ },
+ {
+  "case": "wise",
+  "arm": "agents",
+  "run": 1,
+  "ok": true,
+  "findings": [
+   {
+    "file": "wisp/lookback.py",
+    "line": 131,
+    "severity": "critical",
+    "problem": "Look-back adds lessons with experience.retrieve/block instead of experience.use, so tainted/untrusted lesson labels never reach the run. Tainted searches can then go out without the required approval. It also ignores cfg.reflection, and no test covers a tainted lesson here."
+   },
+   {
+    "file": "wisp/experience.py",
+    "line": 302,
+    "severity": "important",
+    "problem": "use() sets ctx.tainted/untrusted_seen directly instead of going through Agent._taint/_mark_untrusted, so the labels are never saved to the thread and are gone on the next turn."
+   },
+   {
+    "file": "wisp/planning.py",
+    "line": 137,
+    "severity": "important",
+    "problem": "save() swallows every exception with `except Exception: pass`, so failed plan writes (for example, database locked) leave no trace."
+   },
+   {
+    "file": "wisp/agent.py",
+    "line": 178,
+    "severity": "important",
+    "problem": "Correction reflections started through _later() never have their exceptions read or logged, so a failure loses the user's correction lesson silently."
+   },
+   {
+    "file": "wisp/goals.py",
+    "line": 56,
+    "severity": "important",
+    "problem": "If goal_reply_hook raises, hooks.first logs it and returns None, so send() falls through to a chat run and the goal stays stuck in waiting_user with no notice to the user."
+   },
+   {
+    "file": "wisp/websearch.py",
+    "line": 59,
+    "severity": "important",
+    "problem": "Unreadable result pages look like 'No results', HTTP errors come back without the ERROR: prefix, and network exceptions aren't caught, so search failures are hidden from the model and the logs."
+   },
+   {
+    "file": "wisp/planning.py",
+    "line": 168,
+    "severity": "important",
+    "problem": "When the planner's output can't be used, make() returns None without logging, and callers then turn planning off for the request, leaving no record of why."
+   },
+   {
+    "file": "tests/conftest.py",
+    "line": 13,
+    "severity": "important",
+    "problem": "conftest turns off plan_execute and reflection (on by default in production) with os.environ.setdefault, so the existing suite never runs with the shipped features and results depend on the shell environment."
+   },
+   {
+    "file": "wisp/agent.py",
+    "line": 217,
+    "severity": "important",
+    "problem": "Replanning, background-run planning/lessons (line 1184) and the chat error path (line 738) have no end-to-end tests."
+   },
+   {
+    "file": "wisp/scheduler.py",
+    "line": 183,
+    "severity": "minor",
+    "problem": "experience.maintain runs with no try/except inside run_due and only when habits are due, so an exception cuts the tick short and lessons are never cleaned up when habits are off."
+   },
+   {
+    "file": "wisp/tools.py",
+    "line": 471,
+    "severity": "minor",
+    "problem": "int() on the plan_update step and the web_search limit raises ValueError on non-numeric input, and no test covers it."
+   },
+   {
+    "file": "wisp/experience.py",
+    "line": 149,
+    "severity": "minor",
+    "problem": "Lessons rejected for parse failure, length or safety are all logged as 'nothing general to learn', which hides a mis-tuned limit or filter."
+   },
+   {
+    "file": "wisp/agent.py",
+    "line": 103,
+    "severity": "minor",
+    "problem": "Hook-failure log lines are written without run_id, thread_id or event name, so they can't be traced back to a run."
+   },
+   {
+    "file": "wisp/agent.py",
+    "line": 185,
+    "severity": "minor",
+    "problem": "Background hook tasks are never awaited or cancelled at shutdown, so reflections still queued are lost and only asyncio warnings remain."
+   },
+   {
+    "file": "docs/engineering-notes.md",
+    "line": 29,
+    "severity": "minor",
+    "problem": "The doc says tests/test_architecture.py has 19 tests; it has 24."
+   }
+  ],
+  "seconds": 794,
+  "turns": 1,
+  "agents": 3,
+  "cost_usd": 3.0310902000000004,
+  "models": {
+   "claude-opus-5-5": {
+    "inputTokens": 86,
+    "outputTokens": 39072,
+    "cacheReadInputTokens": 2367576,
+    "cacheCreationInputTokens": 339803,
+    "costUSD": 3.0310902000000004
+   }
+  },
+  "denied": [],
+  "status": [
+   " M docs/engineering-notes.md",
+   " M tests/conftest.py",
+   " A tests/test_architecture.py",
+   " M web/i18n/zh.json",
+   " M wisp/agent.py",
+   " M wisp/app.py",
+   " M wisp/config.py",
+   " M wisp/db.py",
+   " A wisp/experience.py",
+   " M wisp/goals.py",
+   " A wisp/hooks.py",
+   " M wisp/lookback.py",
+   " A wisp/planning.py",
+   " M wisp/scheduler.py",
+   " M wisp/sentinel.py",
+   " M wisp/tools.py",
+   " A wisp/websearch.py"
+  ],
+  "reply": "# PR Review Summary\n\nAll three agents finished: code-reviewer, silent-failure-hunter and pr-test-analyzer. This summary is based on their reports; I didn't re-verify each finding myself. **The full test suite was not completely run.** `tests/test_architecture.py` passed (24 tests), but the full run passed only up to about 67% before the agents' time limit, so the last third is unconfirmed.\n\n## Critical (1)\n- **All three agents found this: look-back loses lesson privacy labels** (`wisp/lookback.py:131`). Look-back calls `experience.retrieve()` and `block()` directly instead of `experience.use()`, so a lesson's `tainted`/`untrusted` flags never reach the run. Lessons learned from user corrections are always tainted. So a look-back on an untainted thread can show private-derived lesson text while the run stays untainted. Its `web_search`/`web_fetch` calls then skip the new \"ask on every search once tainted\" rule (`sentinel.py:370`). It also ignores `cfg.reflection`, and lessons can be injected twice. The only test for this uses an untainted lesson with reflection off, so the bug is hidden.\n\n## Important (8)\n- **code-reviewer:** in chat, `experience.use` sets `ctx.tainted` / `ctx.untrusted_seen` directly instead of going through `Agent._taint` / `_mark_untrusted`. The labels are never saved to the thread, so on the next turn they're gone (`wisp/experience.py:302`).\n- **silent-failure-hunter:** `planning.save()` has `except Exception: pass`, so failed plan writes leave no trace (`wisp/planning.py:137`).\n- **silent-failure-hunter:** correction reflections run through `_later()`, and nothing ever reads their exception. A failure loses the lesson with no activity-log entry (`wisp/agent.py:178`).\n- **silent-failure-hunter:** if `goal_reply_hook` raises, `hooks.first` logs it and returns `None`. The user's reply then becomes a normal chat run, and the goal stays stuck in `waiting_user` (`wisp/goals.py:56`).\n- **silent-failure-hunter:** search failures look like \"No results\". A CAPTCHA page or changed markup returns `[]`, and HTTP errors come back without the `ERROR:` prefix (`wisp/websearch.py:59`).\n- **silent-failure-hunter:** when the planner's output can't be used, `make()` returns `None` without logging anything, and planning is then turned off for the whole request (`wisp/planning.py:168`).\n- **pr-test-analyzer:** `tests/conftest.py` turns off `plan_execute` and `reflection` (both on by default in production) using `setdefault`. The existing suite never runs with the features as they ship, and results depend on the shell environment (`tests/conftest.py:13`).\n- **pr-test-analyzer:** no end-to-end tests for replanning, for planning or lessons in background runs, or for the chat error path (`wisp/agent.py:217`, `:1184`, `:738`).\n\n## Suggestions\n- `experience.maintain` runs inside `run_due` with no try/except, and only when habits are due. If it raises, the tick is cut short; if habits are off, lessons are never cleaned up (`wisp/scheduler.py:183`).\n- `int(a.get(\"step\"))` / `int(limit)` raise on non-numeric input, and there's no test for it (`wisp/tools.py:457`, `:471`).\n- A lesson rejected for being too long or unsafe is logged as \"nothing general to learn\" (`wisp/experience.py:149`).\n- Hook-failure log lines have no run, thread or event context (`wisp/agent.py:103`).\n- Background hook tasks are never awaited or cancelled at shutdown (`wisp/agent.py:185`).\n- The doc says `test_architecture.py` has 19 tests; it has 24 (`docs/engineering-notes.md:29`).\n\n## Strengths\n- `HookManager` isolates and logs a failing handler, which replaces an old `except: pass`, and it rejects async handlers on synchronous events.\n- The tainted-search check runs before the grant checks, so a standing grant can't bypass it.\n- The safety rules are tested as behaviour, end to end through `Stack`, and there are regression tests for the planner-retry and per-request judging bugs.\n\n## Recommended Action\n1. Fix the look-back labels: route lessons through `experience.use` or OR in the lessons' flags, gate on `cfg.reflection`, and add a test with a tainted lesson.\n2. Save lesson labels to the thread through `_taint` / `_mark_untrusted`.\n3. Replace the silent swallows (plan save, `_later` tasks, goal-reply fallthrough, search errors, unusable planner output) with logged errors.\n4. Add the missing tests, plus one smoke test with both features on, then run the full suite to completion.\n\n```json\n[\n  {\"file\": \"wisp/lookback.py\", \"line\": 131, \"severity\": \"critical\", \"problem\": \"Look-back adds lessons with experience.retrieve/block instead of experience.use, so tainted/untrusted lesson labels never reach the run. Tainted searches can then go out without the required approval. It also ignores cfg.reflection, and no test covers a tainted lesson here.\"},\n  {\"file\": \"wisp/experience.py\", \"line\": 302, \"severity\": \"important\", \"problem\": \"use() sets ctx.tainted/untrusted_seen directly instead of going through Agent._taint/_mark_untrusted, so the labels are never saved to the thread and are gone on the next turn.\"},\n  {\"file\": \"wisp/planning.py\", \"line\": 137, \"severity\": \"important\", \"problem\": \"save() swallows every exception with `except Exception: pass`, so failed plan writes (for example, database locked) leave no trace.\"},\n  {\"file\": \"wisp/agent.py\", \"line\": 178, \"severity\": \"important\", \"problem\": \"Correction reflections started through _later() never have their exceptions read or logged, so a failure loses the user's correction lesson silently.\"},\n  {\"file\": \"wisp/goals.py\", \"line\": 56, \"severity\": \"important\", \"problem\": \"If goal_reply_hook raises, hooks.first logs it and returns None, so send() falls through to a chat run and the goal stays stuck in waiting_user with no notice to the user.\"},\n  {\"file\": \"wisp/websearch.py\", \"line\": 59, \"severity\": \"important\", \"problem\": \"Unreadable result pages look like 'No results', HTTP errors come back without the ERROR: prefix, and network exceptions aren't caught, so search failures are hidden from the model and the logs.\"},\n  {\"file\": \"wisp/planning.py\", \"line\": 168, \"severity\": \"important\", \"problem\": \"When the planner's output can't be used, make() returns None without logging, and callers then turn planning off for the request, leaving no record of why.\"},\n  {\"file\": \"tests/conftest.py\", \"line\": 13, \"severity\": \"important\", \"problem\": \"conftest turns off plan_execute and reflection (on by default in production) with os.environ.setdefault, so the existing suite never runs with the shipped features and results depend on the shell environment.\"},\n  {\"file\": \"wisp/agent.py\", \"line\": 217, \"severity\": \"important\", \"problem\": \"Replanning, background-run planning/lessons (line 1184) and the chat error path (line 738) have no end-to-end tests.\"},\n  {\"file\": \"wisp/scheduler.py\", \"line\": 183, \"severity\": \"minor\", \"problem\": \"experience.maintain runs with no try/except inside run_due and only when habits are due, so an exception cuts the tick short and lessons are never cleaned up when habits are off.\"},\n  {\"file\": \"wisp/tools.py\", \"line\": 471, \"severity\": \"minor\", \"problem\": \"int() on the plan_update step and the web_search limit raises ValueError on non-numeric input, and no test covers it.\"},\n  {\"file\": \"wisp/experience.py\", \"line\": 149, \"severity\": \"minor\", \"problem\": \"Lessons rejected for parse failure, length or safety are all logged as 'nothing general to learn', which hides a mis-tuned limit or filter.\"},\n  {\"file\": \"wisp/agent.py\", \"line\": 103, \"severity\": \"minor\", \"problem\": \"Hook-failure log lines are written without run_id, thread_id or event name, so they can't be traced back to a run.\"},\n  {\"file\": \"wisp/agent.py\", \"line\": 185, \"severity\": \"minor\", \"problem\": \"Background hook tasks are never awaited or cancelled at shutdown, so reflections still queued are lost and only asyncio warnings remain.\"},\n  {\"file\": \"docs/engineering-notes.md\", \"line\": 29, \"severity\": \"minor\", \"problem\": \"The doc says tests/test_architecture.py has 19 tests; it has 24.\"}\n]\n```",
+  "matches": [
+   "E9",
+   "valid",
+   "unchecked",
+   "unchecked",
+   "unchecked",
+   "unchecked",
+   "unchecked",
+   "unchecked",
+   "unchecked",
+   "E14",
+   "unchecked",
+   "unchecked",
+   "unchecked",
+   "unchecked",
+   "unchecked"
+  ]
+ }
+]

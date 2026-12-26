@@ -183,7 +183,10 @@ class Scheduler:
         if self.agent.cfg.reflection and now - self._lessons_checked >= 86400:  # at start-up, then once a day
             self._lessons_checked = now
             from . import experience
-            experience.maintain(self.db)  # retire lessons that went stale or kept failing
+            try:
+                experience.maintain(self.db)  # retire lessons that went stale or kept failing
+            except Exception as e:  # housekeeping: never stops the rest of the scheduler
+                self.db.log("error", f"Clearing out lessons failed: {e}")
         from .memory import consolidate
         if consolidate.due(self.agent.memories, now):  # once a day: merge duplicate memories, archive unused ones
             try:
