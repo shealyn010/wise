@@ -29,7 +29,7 @@ loaded, t2 = rss(), time.perf_counter()
 
 def encode(texts):
     with torch.no_grad():
-        x = tok(texts, padding=True, truncation=True, max_length=256, return_tensors="pt")
+        x = tok([t.lower() for t in texts], padding=True, truncation=True, max_length=256, return_tensors="pt")  # lower: "What" isn't in its vocabulary
         return torch.nn.functional.normalize(model(**x).last_hidden_state[:, 0], dim=1)  # the CLS vector, as BGE says
 
 

@@ -33,17 +33,22 @@ PROMPTS = {"v1": PROMPT, "v2": """一位用户对助手说过下面这句话。�
 这类事的关键词：{trigger}"""}
 
 
+def parse(text: str) -> list[str]:
+    """The JSON array, or every quoted string when the model got the JSON wrong (straight or Chinese quotes)."""
+    m = re.search(r"\[.*\]", text, re.S)
+    try:
+        return [str(x).strip() for x in json.loads(m.group(0))] if m else []
+    except ValueError:
+        return [x.strip() for x in re.findall(r'["“]([^"“”\[\]\n]{2,60})["”]', text)]
+
+
 def write(model: str, lesson: dict, prompt: str) -> tuple[list[str], float]:
     body = {"model": model, "stream": False, "think": False, "options": {"temperature": 0.7, "seed": 7, "num_ctx": 4096},
             "messages": [{"role": "user", "content": PROMPTS[prompt].format(**{k: lesson[k] for k in ("asked", "text", "trigger")})}]}
     t = time.perf_counter()
     req = urllib.request.Request("http://127.0.0.1:11434/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
     text = json.loads(urllib.request.urlopen(req, timeout=120).read())["message"]["content"]
-    m = re.search(r"\[.*\]", text, re.S)
-    try:
-        got = [str(x).strip() for x in json.loads(m.group(0))] if m else []
-    except ValueError:
-        got = [x.strip() for x in re.findall(r'"([^"]+)"', m.group(0))]
+    got = parse(text)
     return [x for x in dict.fromkeys(got) if 1 < len(x) <= 60][:8], time.perf_counter() - t
 
 

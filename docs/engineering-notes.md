@@ -1186,3 +1186,11 @@
 - **CI**：`evals/check.py` + `evals/baseline.json`，基线和脚本从目标分支读，批准标签绑定基线内容。
 - **数据库**：`experiences.asked`、`wf_nodes.told_time`，旧库自动升级。
 - **没改**：记忆门对改写后的用户纠正过严（见 `docs/lessons-retrieval.md` 第 6 节）。
+
+## 54. 经验检索实验：换说法（2026-12-26）
+
+- `experiments/lesson_recall/` 与生产隔离，`wisp/` 没有改动。结论见 `docs/lessons-recall-experiment.md`。
+- 换说法：现方案 0/40，混合召回 4/40，但误触发 4/81 → 9/81，不上线。
+- `bge-small-zh` 的分数分不开换说法和困难负样本（中位数都是 0.83）；再调门槛没有用。
+- `heldout2.json` 已经用过，下次选型要写新的。
+- **打开经验学习前必须修**：`memory_forget` 和设置里删除记忆，都不清理经验的正文和 `asked`。

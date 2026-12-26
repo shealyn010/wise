@@ -12,6 +12,7 @@ import itertools
 import json
 import sys
 import time
+import tracemalloc
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -39,8 +40,8 @@ def old_sets(prompt: str = "") -> list[dict]:
 
 
 def new_set(labels: str) -> dict:
-    """The new held-out set. Two people labelled it without seeing each other's labels: "first" wrote the queries,
-    "second" read them blind; "agreed" keeps the queries where both name the same lessons as relevant."""
+    """The new held-out set. Two models labelled it: "first" (Sonnet) wrote the queries,
+    "second" (Opus) was given them without labels; "agreed" keeps the queries where both name the same lessons as relevant."""
     d = load(HERE / "heldout2.json", HERE / "variants_heldout2_v1.json")
     if labels != "first":
         other = {x["n"]: x for x in json.loads((HERE / "heldout2_second_labels.json").read_text(encoding="utf-8"))}
@@ -141,11 +142,22 @@ def ranked(sets, score) -> dict:
 
 def final(s: Scorer, frozen: dict, cost: dict) -> dict:
     out = {"encoder_cost": cost, "methods": {}}
+    d = new_set("first")
+    tracemalloc.start()
+    ask([d], s.words)
+    out["memory_kb_in_use_now"] = round(tracemalloc.get_traced_memory()[1] / 1024)  # caches included, first use
+    tracemalloc.stop()
     options = methods(s)
     for name, c in frozen["chosen"].items():
         score = options[name][c["parameter"]]
         out["methods"][name] = {"parameter": c["parameter"], **{k: R.measure(ask([new_set(k)], score)) for k in ("first", "second", "agreed")}}
         out["methods"][name]["shown"] = {q["ask"]: q["got"] for q in ask([new_set("first")], score)}
+    # Not a way to choose: the best each method could do here with a threshold picked afterwards, at equal false triggers.
+    out["hindsight_at_most_4_false"] = {}
+    for name, tries in options.items():
+        got = [(m["counts"]["hit"], m["right_by_kind"]["paraphrase"], t) for t, f in tries.items()
+               if (m := R.measure(ask([d], f)))["counts"]["false"] <= 4]
+        out["hindsight_at_most_4_false"][name] = max(got) if got else None
     for name, f in (("request only", ("asked",)), ("request + phrasings", AV)):
         out.setdefault("order_without_threshold", {})[name] = ranked([new_set("agreed")], lambda q, x, f=f: s.sem(q, x, 0.0, f))
     return out
